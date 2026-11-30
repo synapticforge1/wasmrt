@@ -8,10 +8,10 @@ where the project stands: [STATE.md](STATE.md); each release's record: [release.
 
 - **W8 — before 4.0.0 (MAJOR: `6373cb9`, `b07224e` change the public API):** ✅ the five-class review over
   `v3.0.0..c64459a` (owner, 2026-11-30: "review"): two basic findings (B1 a CHANGELOG claim, B2 the licence ledger's
-  binaryang version) fixed, the re-review EMPTY in all five classes, the full suite PASSED on win-x64; committed on
-  the branch `review-4.0.0` (`review-issues.md`, "Review for 4.0.0"). LEFT: the full suite on linux-x64 — in a
-  test clone (`../workspace/tools/test-clone.ts`, platforms.md; the WSL clone is gone) — then `Review complete:`,
-  the merge of `review-4.0.0` to `main`, and the release flow (releasing.md). Open measurement, not a blocker: item 9's 2-6%
+  binaryang version) fixed, the re-review EMPTY in all five classes, the full suite PASSED on win-x64 and on
+  linux-x64 (WSL, owner: "run on linux now"; all 22 gate steps); `Review complete: 19ed10d` (the pushed
+  `review-4.0.0`; `review-issues.md`, "Review for 4.0.0"). LEFT: "merge to main", then the release flow
+  (releasing.md; the two platforms' result lines go in 4.0.0's `release.md` entry). Open measurement, not a blocker: item 9's 2-6%
   on compute-bound runs, shared by the call-free steady loop (W5, "ITEM 9 BUILT": moved 2026-11-30 to the
   gitignored `cmem/local/review-issues-archive.md`).
 

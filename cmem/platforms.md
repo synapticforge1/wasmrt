@@ -1,6 +1,6 @@
 # platforms.md — wasmrt's support matrix and platform notes
 
-Last verified: 2026-11-19. The workspace rules are `../workspace/cmem/platforms.md` (IDs, status
+Last verified: 2026-11-30. The workspace rules are `../workspace/cmem/platforms.md` (IDs, status
 values, roles, the Tested on rule, add-platform); `review-process.md` § 12 (letter H37 (g)). wasmrt
 is **tier 3, the full matrix** (native by nature). Machine names stay in `local/`.
 
@@ -92,7 +92,10 @@ the current commit, so commit first. Results are written into THIS repo's `cmem/
 git ignores comes back from a clone. wasmrt needs no `cmem/local/test-inputs.txt`: no check reads a file
 git ignores here, and S2's spec suite is the sibling `../wasmtk` checkout, which each machine's clone root
 holds. The WSL runs recorded above (a hand-made clone in the WSL home) are the record of how
-`linux-x64` was run up to 3.0.0.
+`linux-x64` was run up to 3.0.0. 🔁 2026-11-30, the 4.0.0 review (owner: "run on linux now"): from the Windows
+dev machine the tool's `linux-x64` (the guest on the Intel Mac) is not reachable (no ssh entry here), so the run
+was made the earlier way — a clone of the pushed branch in the WSL home, built there, never on the drive — and
+removed after it. From a Mac session, the tool is the way.
 
 ## Result lines
 

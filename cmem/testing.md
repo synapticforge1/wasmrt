@@ -4,11 +4,16 @@
 plus the size and speed numbers that decide inclusion. Detail:
 `docs/port/06-build-docs-licensing.md`; the test tree layout is in `tests/README.md`.
 
-## The gate today — measured 2026-11-25 (the 3.0.0 release)
+## The gate today — measured 2026-11-30 (the 4.0.0 review, `19ed10d`)
 
-- `bun scripts/gate.ts`: **22 steps** (`gate: 22 steps`, 2026-11-20 at `db6f63b`); `--release` adds 4 (the floor,
-  the CHANGELOG section, the `release.md` entry, the review gate). Workspace tests 634 / 0 on win-x64 and linux-x64
-  (3.0.0 added the one-pass equivalence test `merged_decode_validate.rs`, the C ABI re-entry test, the CLI writes).
+- `bun scripts/gate.ts`: **22 steps**, all passed on linux-x64 (a clean clone); on win-x64 21 / 22 with the review
+  fixes uncommitted (the publish dry run refuses a dirty tree). `--release` adds 4 (the floor, the CHANGELOG
+  section, the `release.md` entry, the review gate). Workspace tests 640 / 0 on win-x64, 640 / 0 / 1 ignored on
+  linux-x64. Since 3.0.0's 634, six added, none removed (`git diff v3.0.0..19ed10d`):
+  `module_level_refusals_carry_wasmtimes_offset_and_words`, `a_lane_index_past_its_shape_is_invalid_not_malformed`,
+  `many_calls_over_many_imports_are_not_quadratic`, `a_start_function_callback_may_use_the_linker_being_instantiated_from`
+  (C ABI), `a_body_is_decoded_on_its_first_call_only`, `a_hand_built_body_that_does_not_decode_traps_on_its_call`. S2 64,603 / 0 / 0; Miri PASSED on both.
+- 🔒 Every review starts by rebuilding the C ABI and running its gate (review-process.md §1a, owner 2026-11-30).
 - Self-tests: privacy gate 33, review gate 30, bump 14, previous-tests cleanup 9, release record 40, release page 55,
   crates.io 53, versions 23; `licence-copies.ts` checks 6 files in each of 3 crates. Counts in the dated sections
   below are those days' figures, not current ones.

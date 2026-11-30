@@ -1,6 +1,6 @@
 # review-process.md — wasmrt's slots in the workspace review standard
 
-Last verified: 2026-11-19. 🔒 **The process is the workspace's `../workspace/cmem/review-process.md`**
+Last verified: 2026-11-30. 🔒 **The process is the workspace's `../workspace/cmem/review-process.md`**
 (owner, 2026-11-17, "Review standard — final"; letter H37). It replaced H35's standard (the three
 review words, seven surfaces, the two record paragraphs) on 2026-11-19 for wasmrt. **It is not copied
 here.** This file fills the slots its § 12 leaves to each project. Where the two seem to disagree, the

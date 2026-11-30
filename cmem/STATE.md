@@ -1,13 +1,13 @@
 # STATE: wasmrt
 
-Updated: 2026-11-30, after the 4.0.0 review (win-x64 complete; linux-x64 left), on branch `review-4.0.0`
+Updated: 2026-11-30, after the 4.0.0 review completed (win-x64 and linux-x64), on branch `review-4.0.0`
 
 ## Version
 - Released: 3.0.0 on 2026-11-25 (UTC); tag `v3.0.0` on `6f18955`, crates.io (all three crates), Release page by CI
   (run `45681894710`); read back as a user (`cargo install wasmrt --version 3.0.0` → `wasmrt 3.0.0 (abi 1)`)
 - Previous: 2.0.2 on 2026-11-20. Working branch: `review-4.0.0` (pushed to its own branch on GitHub, 2026-11-30;
   `main` is at `c64459a`)
-- Unreleased on `main` (pushed 2026-11-30, `4159f17`): W5 and W7. Two public-API changes — a 32-byte `Instr` (`6373cb9`,
+- Unreleased: W5 and W7 on `main` (`c64459a`, pushed); the review's fixes and notes on `review-4.0.0` (pushed). Two public-API changes — a 32-byte `Instr` (`6373cb9`,
   surface `c8b70ee`) and decoding on first call (`b07224e`, surface `f64be91`) — so the next release is MAJOR
   (4.0.0); the README's Breaking Changes table has a `_next release_` row for each
 
@@ -32,13 +32,12 @@ Updated: 2026-11-30, after the 4.0.0 review (win-x64 complete; linux-x64 left), 
 
 ## Review
 - The 4.0.0 review over `v3.0.0..c64459a` (2026-11-30, branch `review-4.0.0`): B1, B2 (basic, docs) fixed; the
-  re-review EMPTY in all five classes; the full suite PASSED on win-x64. linux-x64 not yet run, so
-  `review-issues.md` still says `Review complete: 52034dc` (the 3.0.0 review) and `review-4.0.0` is not merged
+  re-review EMPTY in all five classes; the full suite PASSED on win-x64 and linux-x64 (WSL Ubuntu 26.04.1, all 22
+  gate steps). COMPLETE: `Review complete: 19ed10d` (review-issues.md, gitignored); `review-4.0.0` not yet merged
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md
 
 ## Next
-1. W8, before 4.0.0: the full suite on linux-x64 in a test clone; then `Review complete:`, the merge of
-   `review-4.0.0` to `main`, and the release flow
+1. W8, before 4.0.0: "merge to main" (`review-4.0.0`), then the release flow (the level is MAJOR)
 2. R1 / C52: count binaryang's four D1 spellings as a MATCH, then close C52 — on the owner's word
 3. `interop.md` (split 2026-11-25 into 12 files): ⏳ wazmrt mirrors it (R6); the §3.7 limits rows after C50
 
