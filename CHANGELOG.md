@@ -85,6 +85,24 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
   - the 48 KB module's cold start is 2.52–2.70 ms instead of 2.57–2.89 ms (ten rounds);
   - the steady loop is unchanged (`sum(5e7)` 311–335 against 309–343 Mops/s), and so are a SIMD
     loop and `fib(30)`.
+- ⚠️ **Breaking (Rust API): a function is decoded on its first call, not at load.** A module keeps
+  each body's bytes, `Code::body`, instead of its decoded instructions (the `Code::ir` field is
+  gone; `Code::decode_ir()` decodes them), and an instance decodes a function, and works out its
+  control flow, the first time it is called. A decoded instruction takes about ten times the room of
+  its encoding, and a large module seldom runs most of its functions. Loading still reads and checks
+  every body in full, so a malformed or invalid module is refused exactly as before; only the
+  decoded lists are no longer kept. See Breaking Changes in the README. Measured on win-x64 against
+  the build before, peak memory (three rounds each):
+  - wasmrt's own CLI built for wasip1 (360,178 instructions), run by wasmrt: `--version` 9.2–9.3 MiB
+    instead of 20.6–20.9; running a `.wast` script 16.3 instead of 22.7–22.8; running another
+    module inside it 17.5–17.6 instead of 26.5–26.6;
+  - type-checking wabt's `libwabt.wasm` (238,447 instructions) 7.4–7.8 MiB instead of 13.2;
+  - smaller modules that run most of their code, 6–11% less: a 22,788-instruction Rust program
+    7.2 instead of 7.7 MiB, binaryang's Zig benchmark 7.3–7.4 instead of 8.3;
+  - the cost in time, best of eleven runs: compute-bound runs 2–6% slower (the Zig benchmark 265
+    against 256 ms, `fib(30)` 190 against 187 ms, the CLI interpreting another module 1,082 against
+    1,022 ms); the steady loop's best 371–377 against 387–396 Mops/s, its means even (348–352
+    against 342–357). A first call pays its function's decode, about 18 ns an instruction.
 
 ### Fixed
 

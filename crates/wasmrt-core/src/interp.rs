@@ -881,9 +881,21 @@ struct FuncBody {
     /// hot path keeps its `vec![0; n]` and pays one length check. Non-null reference locals are not
     /// defaultable at all, so the validator has already refused those.
     null_locals: Box<[u32]>,
-    // The instructions are NOT held here: they are the module's (`InstanceData.module.code[i].ir`, the same
-    // instance), borrowed by each frame — a copy here held every instruction twice (efficiency review, 2026-11-24),
-    // and moving them out of the module emptied `Instance::module()` (review H1).
+    /// The body's instructions and control-flow tables, made on the function's FIRST call and kept for
+    /// the instance's life (4.0.0, W5 item 9: a function that never runs costs its bytes, not ~40 B an
+    /// instruction). A `OnceCell`: frames borrow it through `&InstanceData` while other frames run, and
+    /// once set it never changes. `Store` and `Instance` were already `!Sync`, so this costs no auto trait.
+    decoded: core::cell::OnceCell<Decoded>,
+    /// Absolute module offset of this body's first instruction, so a trap frame can report a
+    /// module offset rather than a body-relative one the consumer would have to rebase.
+    body_offset: u32,
+}
+
+/// A body ready to run: [`FuncBody::decoded`], made by [`Decoded::of`] on the function's first call.
+struct Decoded {
+    /// The body's instructions, decoded again from [`crate::module::Code::body`]. Held here, per
+    /// instance, since the module keeps bytes only (before 4.0.0 every instance borrowed the module's).
+    ir: Box<[Instr]>,
     /// For each `block`/`loop`/`if`/`else` index: the matching `end` index. `u32`: a body's instruction
     /// count is bounded by the function-size limit (efficiency review, 2026-11-24: `usize` cost 8 B more per
     /// instruction).
@@ -894,9 +906,32 @@ struct FuncBody {
     /// and optional `delegate` label. SPARSE — a dense per-instruction `Option` cost 32 B for every
     /// instruction to describe the rare `try` (efficiency review); looked up only when a throw unwinds.
     try_info: Box<[(u32, LegacyTry)]>,
-    /// Absolute module offset of this body's first instruction, so a trap frame can report a
-    /// module offset rather than a body-relative one the consumer would have to rebase.
-    body_offset: u32,
+}
+
+impl Decoded {
+    /// The first call's path: decode defined function `defined` and keep it in `body`. Out of line and
+    /// cold, so the decoder stays out of `call_function`, which every call runs.
+    #[cold]
+    #[inline(never)]
+    fn first_call<'a>(body: &'a FuncBody, module: &Module, defined: usize) -> Result<&'a Decoded> {
+        let d = Decoded::of(module.code.get(defined).ok_or(Trap::UndefinedFunc)?)?;
+        Ok(body.decoded.get_or_init(|| d))
+    }
+
+    /// Decode `code`'s body and match its control flow. Neither step can fail for a body that was
+    /// loaded through `module::decode` or `Parsed::validate` (both read every body in full); a
+    /// hand-built one that fails traps here, on its call — where the control-flow tables of an
+    /// unvalidated body already trapped before 4.0.0, at instantiation.
+    fn of(code: &crate::module::Code) -> Result<Decoded> {
+        let ir = code.decode_ir().map_err(|_| Trap::UnbalancedControl)?;
+        let cf = precompute_control_flow(&ir)?;
+        Ok(Decoded {
+            ir: ir.into_boxed_slice(),
+            end_of: cf.end_of.into_boxed_slice(),
+            else_of: cf.else_of.into_boxed_slice(),
+            try_info: cf.try_info.into_boxed_slice(),
+        })
+    }
 }
 
 /// What a host function can reach while it runs: the calling instance's linear memories, so
@@ -2228,15 +2263,12 @@ impl Store {
                 li += l.count;
             }
             let body_offset = code.body_offset;
-            // The body's control-flow tables only; its instructions stay the module's (borrowed by each frame).
-            let cf = precompute_control_flow(&code.ir)?;
+            // Instructions and control-flow tables are made on the first call (`Decoded::of`).
             func_bodies.push(FuncBody {
                 n_results: ty.results.len() as u32,
                 num_locals,
                 null_locals: null_locals.into_boxed_slice(),
-                end_of: cf.end_of.into_boxed_slice(),
-                else_of: cf.else_of.into_boxed_slice(),
-                try_info: cf.try_info.into_boxed_slice(),
+                decoded: core::cell::OnceCell::new(),
                 body_offset,
             });
         }
@@ -2644,8 +2676,9 @@ fn plain_label(is_loop: bool, arity: u32, target: usize, stack_base: usize) -> L
 }
 
 struct Frame<'a> {
-    body: &'a FuncBody,
-    /// The body's instructions — the module's own, borrowed.
+    /// The body's control-flow tables (its [`FuncBody::decoded`]).
+    body: &'a Decoded,
+    /// The body's instructions — `body.ir`, kept apart so the loop reads one field, not two.
     ir: &'a [Instr],
     locals: Vec<Value>,
     vstack: Vec<Value>,
@@ -3007,7 +3040,12 @@ fn call_function(
     }
     let defined = (func_index - imported) as usize;
     let body = data.func_bodies.get(defined).ok_or(Trap::UndefinedFunc)?;
-    let ir: &[Instr] = &data.module.code.get(defined).ok_or(Trap::UndefinedFunc)?.ir;
+    // One load and a branch once the function has run; its first call decodes it (4.0.0, W5 item 9).
+    let dec = match body.decoded.get() {
+        Some(d) => d,
+        None => Decoded::first_call(body, &data.module, defined)?,
+    };
+    let ir: &[Instr] = &dec.ir;
 
     let mut locals = store.take_values();
     locals.resize(body.num_locals as usize, 0 as Value);
@@ -3024,7 +3062,7 @@ fn call_function(
     let mut labels = store.take_labels();
     labels.push(plain_label(false, body.n_results, ir.len(), 0));
     let mut frame = Frame {
-        body,
+        body: dec,
         ir,
         locals,
         vstack: store.take_values(),
@@ -9333,10 +9371,48 @@ mod start_tests {
         )
         .unwrap();
         let first = Instance::new(m).unwrap();
-        assert!(first.module().code.iter().all(|c| !c.ir.is_empty()), "the module keeps its instructions");
+        assert!(first.module().code.iter().all(|c| !c.body.is_empty()), "the module keeps its bodies");
         let mut second = Instance::new(first.module().clone()).unwrap();
         second.invoke("set", &[]).unwrap();
         assert_eq!(second.invoke("get", &[]).unwrap(), [42], "the second instance ran the real body");
+    }
+
+    /// W5 item 9 (4.0.0): a body is decoded on its function's FIRST call, once, and a function that never
+    /// runs is never decoded. Inverted (every `decoded` filled at instantiation), the first assert fails.
+    #[test]
+    fn a_body_is_decoded_on_its_first_call_only() {
+        let m = decode(
+            &crate::wat::assemble(
+                br#"(module
+                      (func $leaf (result i32) (i32.const 7))
+                      (func (export "run") (result i32) (call $leaf))
+                      (func (export "never") (result i32) (i32.const 0)))"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let mut store = Store::new();
+        let id = store.instantiate(m, Imports::default()).unwrap();
+        let slot = store.slot(id).unwrap();
+        let filled = |s: &Store| s.code[slot].func_bodies.iter().map(|b| b.decoded.get().is_some()).collect::<Vec<_>>();
+        assert_eq!(filled(&store), [false, false, false], "nothing is decoded at instantiation");
+        let run = store.export_func(id, "run").unwrap();
+        assert_eq!(store.invoke_index(id, run, &[]), Ok(vec![7]));
+        assert_eq!(filled(&store), [true, true, false], "the callee and its caller, not the function that never ran");
+        let first = core::ptr::from_ref(&*store.code[slot].func_bodies[1].decoded.get().unwrap().ir);
+        assert_eq!(store.invoke_index(id, run, &[]), Ok(vec![7]));
+        let again = core::ptr::from_ref(&*store.code[slot].func_bodies[1].decoded.get().unwrap().ir);
+        assert_eq!(first, again, "the second call reuses the first call's decode");
+    }
+
+    /// A hand-built `Code` whose bytes do not decode instantiates (nothing is decoded then) and traps on
+    /// its call; a body loaded through `decode` was refused before it got here.
+    #[test]
+    fn a_hand_built_body_that_does_not_decode_traps_on_its_call() {
+        let mut m = decode(&crate::wat::assemble(br#"(module (func (export "f")))"#).unwrap()).unwrap();
+        m.code[0].body = Box::new([0xff]); // no such opcode, and no `end`
+        let mut inst = Instance::new(m).expect("nothing is decoded at instantiation");
+        assert_eq!(inst.invoke("f", &[]), Err(Trap::UnbalancedControl));
     }
 
     /// The frame pools (efficiency review F1, 2026-11-24): a call reuses a spare vector, and a reused one must look

@@ -9,6 +9,7 @@
 //! `Vec`/`String` fields, so it is independent of the input `bytes` and frees itself on
 //! drop — there is no `deinit`.
 
+use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
@@ -275,23 +276,25 @@ pub struct Local {
 }
 
 /// A defined function's body from the code section (§5.5.13): its declared locals and its
-/// instructions, decoded at decode time.
+/// instruction bytes. The instructions are decoded — and, through [`Parsed::validate`], checked —
+/// at load time; what is KEPT is the bytes, and an instance decodes a body again on its first call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Code {
     pub locals: Vec<Local>,
-    /// The body decoded to instructions, produced **at decode time**.
+    /// The body's instruction bytes (after its locals), up to and including its final `end`.
     ///
-    /// Two reasons it lives here rather than being decoded on demand. First, correctness of
-    /// *stage*: a malformed instruction encoding is a decode error by the spec, and while bodies
-    /// were decoded lazily the decoder accepted modules the validator then had to reject —
-    /// `assert_malformed` cases surfacing as validation failures. Second, it is less work: the
-    /// validator and every instantiation each used to decode the same bytes again.
+    /// 🆕 4.0.0 (W5 item 9, owner 2026-11-30: "build it"): this REPLACED `ir: Vec<Instr>`. A decoded
+    /// instruction holds 40 B once its control-flow tables are counted, about ten times its encoding,
+    /// and in a large module most functions never run: wasmrt's own CLI built for wasip1 held 13.7 MiB
+    /// of IR of which `--version` ran 2% (`cmem/review-issues.md` W5). So an instance decodes a body on
+    /// its first call ([`Code::decode_ir`]) and keeps that.
     ///
-    /// This **replaced** a `body: Vec<u8>` field rather than joining it. Keeping both meant a
-    /// second copy of every function body in every module, which is measurable on cold start —
-    /// cold start being mostly decode — and nothing read the bytes once the IR existed.
-    /// `body_offset` is what the raw form was actually needed for.
-    pub ir: Vec<crate::opcode::Instr>,
+    /// ⚠️ **Decoding still happens at load, every body, every time.** The 2026-09 lesson stands: a
+    /// malformed instruction encoding is a DECODE error by the spec (`assert_malformed`), so
+    /// [`decode`] and [`Parsed::validate`] read every body in full and refuse a malformed or invalid
+    /// one before anything runs. Only the decoded list is dropped. The second decode of a body that
+    /// was read once already cannot fail; a hand-built `Code` that does traps on its call.
+    pub body: Box<[u8]>,
     /// Absolute byte offset of the body within the original module binary (for truthful
     /// trap backtraces).
     pub body_offset: u32,
@@ -302,6 +305,17 @@ impl Code {
     #[must_use]
     pub fn local_count(&self) -> u64 {
         self.locals.iter().map(|l| u64::from(l.count)).sum()
+    }
+
+    /// The body decoded to instructions: the list the validator checked at load, decoded again
+    /// from [`Code::body`]. 🆕 4.0.0 (replaces reading the removed `ir` field).
+    ///
+    /// # Errors
+    ///
+    /// A [`DecodeError`] only for bytes that were never loaded through [`decode`] or
+    /// [`Parsed::validate`] (both refuse a malformed body).
+    pub fn decode_ir(&self) -> DecodeResult<Vec<crate::opcode::Instr>> {
+        crate::opcode::decode_body_at(&self.body, self.body_offset as usize)
     }
 }
 
@@ -695,6 +709,9 @@ struct Decoder {
     data_section: bool,
     /// The first function body's error and its offset, held until the module's structure is read.
     body_error: Option<(DecodeError, Option<usize>)>,
+    /// [`decode`]'s path: some body names a data segment (`memory.init`, `data.drop`, `array.new_data`,
+    /// `array.init_data`), noted as each body is decoded — the decoded list is not kept (4.0.0, W5 item 9).
+    names_data: bool,
     /// The merged path ([`decode_validated`]): each body is located, not decoded; its instructions are read
     /// later, each validated as it is read.
     defer_bodies: bool,
@@ -861,10 +878,10 @@ impl core::fmt::Debug for Parsed<'_> {
 }
 
 impl Parsed<'_> {
-    /// The module as far as it is read: everything but the function bodies' instructions (each
-    /// [`Code::ir`] is empty until [`Parsed::validate`]). For reading its imports, exports and sections
-    /// only: it is NOT validated and has no code, so a copy of it must never be instantiated — that is
-    /// what [`Parsed::validate`] returns.
+    /// The module as far as it is read: every section, each function body's bytes located but its
+    /// instructions not yet read. For reading its imports, exports and sections only: it is NOT
+    /// validated (a body may be malformed), so a copy of it must never be instantiated — that is what
+    /// [`Parsed::validate`] returns.
     #[must_use]
     pub fn module(&self) -> &Module {
         &self.module
@@ -872,17 +889,17 @@ impl Parsed<'_> {
 
     /// Validate the module against `features`: first every section outside the code, then each
     /// function body, decoded one instruction at a time and each instruction checked as soon as it is
-    /// read — so the first fault reported is the one wasmtime reports. The module, valid, with its
-    /// bodies decoded; or why not.
+    /// read — so the first fault reported is the one wasmtime reports. The module, valid; or why not.
+    ///
+    /// Each body's decoded list is dropped as soon as it is checked (4.0.0, W5 item 9): the module
+    /// keeps the bytes ([`Code::body`]), and an instance decodes a function again on its first call.
     pub fn validate(self, features: &crate::features::Features) -> Result<Module, LoadError> {
-        let Parsed { bytes, mut module, mut deferred } = self;
+        let Parsed { bytes, module, mut deferred } = self;
         let at = crate::validate::At { pos: &deferred.pos, bytes };
-        // Each body's instructions, held until every check is done: the function table borrows the module.
-        let irs = {
+        {
             let funcs = crate::validate::Funcs::new(&module);
             let refs = crate::validate::module_checks(&module, features, Some(&at), &funcs).map_err(LoadError::Invalid)?;
             let first_import = module.imported_func_count();
-            let mut irs = Vec::with_capacity(module.code.len());
             for k in 0..module.code.len() {
                 if let Some((_, e, at)) = deferred.locals_error.take_if(|(at_k, ..)| *at_k == k) {
                     crate::reader::reset_decode_at();
@@ -896,7 +913,7 @@ impl Parsed<'_> {
                     .func_sig_ref(module.functions[k])
                     .ok_or(LoadError::Invalid(crate::validate::ValidateError::UndefinedType))?;
                 let origin = u32::try_from(start).unwrap_or(u32::MAX);
-                let ir = crate::validate::decode_and_validate_body(
+                crate::validate::decode_and_validate_body(
                     &module,
                     ft,
                     &module.code[k].locals,
@@ -913,14 +930,9 @@ impl Parsed<'_> {
                         LoadError::Invalid(crate::validate::located(e, first_import + k as u32))
                     }
                 })?;
-                irs.push(ir);
             }
             // The data section follows the code section, and wasmtime checks each body as it reads it.
             crate::validate::data_checks(&module, features, Some(&at), &funcs).map_err(LoadError::Invalid)?;
-            irs
-        };
-        for (code, ir) in module.code.iter_mut().zip(irs) {
-            code.ir = ir;
         }
         Ok(module)
     }
@@ -1128,23 +1140,7 @@ fn decode_from(r: &mut Reader, deferred: Option<&mut Deferred>) -> DecodeResult<
         return Err(e);
     }
 
-    if data_count.is_none() && code
-        .iter()
-        .flat_map(|c| c.ir.iter())
-        .any(|i| {
-            matches!(
-                i.op,
-                // ⚠️ GC adds two more instructions that name a data segment. The list was written
-                // when bulk-memory was the only proposal with any, and nothing re-read it when GC
-                // landed: `array.new_data` / `array.init_data` in a data-count-less module were
-                // accepted here while wasm-tools says "data count section required".
-                crate::opcode::Op::MemoryInit
-                    | crate::opcode::Op::DataDrop
-                    | crate::opcode::Op::ArrayNewData
-                    | crate::opcode::Op::ArrayInitData
-            )
-        })
-    {
+    if data_count.is_none() && d.names_data {
         // …and when ABSENT it is required, if any body references a data segment (bulk-memory).
         // The count is what lets `memory.init`'s segment index be checked without having read the
         // data section, so its absence is a decode-stage failure rather than a validation one.
@@ -2439,35 +2435,47 @@ fn decode_code_section(d: &mut Decoder, r: &mut Reader, payload_base: usize, tru
                 } else {
                     hold(d, e);
                 }
-                list.push(Code { locals: Vec::new(), ir: Vec::new(), body_offset: 0 });
+                list.push(Code { locals: Vec::new(), body: Box::default(), body_offset: 0 });
                 continue;
             }
         };
+        // Kept: an instance decodes it again on the function's first call (4.0.0, W5 item 9).
+        let body: Box<[u8]> = entry[er.pos()..].into();
         if d.defer_bodies {
             // Located, not decoded: `decode_validated` reads it, validating as it reads.
             let start = payload_base + entry_start + er.pos();
             d.body_spans.push((start, entry_len - er.pos()));
-            list.push(Code { locals, ir: Vec::new(), body_offset: u32::try_from(start).unwrap_or(u32::MAX) });
+            list.push(Code { locals, body, body_offset: u32::try_from(start).unwrap_or(u32::MAX) });
             continue;
         }
-        // Decode the body HERE, borrowing the entry rather than copying it out first. A malformed
-        // instruction stream is a decode error by the spec, and deferring it meant `decode`
-        // accepted modules the validator then rejected — the wrong stage, and measurably so
-        // (`binary-leb128.wast` reported 15 such assertions). Doing it once also replaces two later
-        // decodes of the same bytes (the validator's, and each instantiation's).
-        let ir = match crate::opcode::decode_body_at(&entry[er.pos()..], er.abs_pos()) {
-            Ok(ir) => ir,
-            Err(e) => {
-                hold(d, e);
-                Vec::new()
+        // Decode the body HERE. A malformed instruction stream is a decode error by the spec, and
+        // deferring it meant `decode` accepted modules the validator then rejected — the wrong stage,
+        // and measurably so (`binary-leb128.wast` reported 15 such assertions). The decoded list is
+        // read for the data-count rule below and dropped: an instance decodes again on first call.
+        match crate::opcode::decode_body_at(&body, er.abs_pos()) {
+            Ok(ir) => {
+                // ⚠️ GC adds two more instructions that name a data segment. The list was written
+                // when bulk-memory was the only proposal with any, and nothing re-read it when GC
+                // landed: `array.new_data` / `array.init_data` in a data-count-less module were
+                // accepted here while wasm-tools says "data count section required".
+                d.names_data |= ir.iter().any(|i| {
+                    matches!(
+                        i.op,
+                        crate::opcode::Op::MemoryInit
+                            | crate::opcode::Op::DataDrop
+                            | crate::opcode::Op::ArrayNewData
+                            | crate::opcode::Op::ArrayInitData
+                    )
+                });
             }
-        };
+            Err(e) => hold(d, e),
+        }
         // The body starts `er.pos()` into the entry, which began at `entry_start`.
         // Saturate rather than truncate (only used to label a trap backtrace).
         let body_offset = u32::try_from(payload_base + entry_start + er.pos()).unwrap_or(u32::MAX);
         list.push(Code {
             locals,
-            ir,
+            body,
             body_offset,
         });
     }
@@ -3083,7 +3091,7 @@ mod tests {
         // The body is now stored decoded, so assert on the instructions rather than the bytes —
         // which is the stronger assertion anyway: it checks the decode, not just the slicing.
         assert_eq!(
-            md.code[0].ir.iter().map(|i| i.op).collect::<Vec<_>>(),
+            md.code[0].decode_ir().unwrap().iter().map(|i| i.op).collect::<Vec<_>>(),
             vec![
                 crate::opcode::Op::LocalGet,
                 crate::opcode::Op::LocalGet,

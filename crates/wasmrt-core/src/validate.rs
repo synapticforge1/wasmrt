@@ -1411,13 +1411,13 @@ fn validate_function(
 ) -> ValidateResult<()> {
     let locals = expand_locals(ft, &code.locals, features)?;
 
-    // Already decoded, at decode time — where a malformed instruction stream belongs. This used to
-    // call `decode_body` here, which both put the error at the wrong stage and decoded every body
-    // a second time.
-    let instrs = &code.ir;
+    // A malformed instruction stream was refused at decode time, where it belongs (`module::decode`
+    // reads every body). The module keeps the bytes only (4.0.0, W5 item 9), so they are decoded
+    // again here; a failure is only possible for a hand-built `Code`.
+    let instrs = code.decode_ir().map_err(ValidateError::Decode)?;
 
     let mut v = FuncValidator::begin(module, features, refs, funcs, ft, &locals, code.body_offset)?;
-    for instr in instrs {
+    for instr in &instrs {
         // On failure, stamp the absolute module offset of the instruction that failed:
         // `Instr::offset` is body-relative (added at T9a#7) and `Code::body_offset` is the body's
         // own position, so their sum is the number wasmtime prints as "at offset N".
@@ -4186,7 +4186,7 @@ mod tests {
         section(0x0a, &code, &mut m);
 
         let md = crate::module::decode_validated(&m, &Features::all()).expect("valid");
-        assert_eq!(md.code[0].ir.len(), CALLS + 1);
+        assert_eq!(md.code[0].decode_ir().expect("decodes").len(), CALLS + 1);
         assert_eq!(validate(&md), Ok(()), "the decode-then-validate path too");
     }
 

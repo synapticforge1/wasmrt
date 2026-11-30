@@ -1224,6 +1224,8 @@ fn branch_hint_diagnostics(bytes: &[u8], md: &crate::module::Module) -> Vec<Stri
                 return out;
             };
             let def = f.checked_sub(first_def).filter(|&d| d < md.code.len());
+            // The module keeps bytes only (4.0.0): decoded once per hinted function, not per hint.
+            let ir = def.map(|d| md.code[d].decode_ir().unwrap_or_default()).unwrap_or_default();
             for _ in 0..k {
                 let (Some(off), Some(size)) = (uleb(payload, &mut p), uleb(payload, &mut p)) else {
                     out.push(String::from("branch hint section: truncated"));
@@ -1238,7 +1240,7 @@ fn branch_hint_diagnostics(bytes: &[u8], md: &crate::module::Module) -> Vec<Stri
                 };
                 let at = entry_starts.get(d).map(|s| s + off);
                 let code = &md.code[d];
-                let hits = code.ir.iter().any(|i| {
+                let hits = ir.iter().any(|i| {
                     matches!(i.op, Op::If | Op::BrIf)
                         && Some(code.body_offset as usize + i.offset as usize) == at
                 });
