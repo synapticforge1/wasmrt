@@ -15,8 +15,10 @@ where the project stands: [STATE.md](STATE.md); each release's record: [release.
   `with_stdin_and_inherit_stdin_replace_each_other`. Checks (win-x64): workspace 646 / 0, clippy win + linux, no_std,
   C-ABI gate, S2 64,603 / 0 / 0, carry-forward vs v4.0.0 0 / 0, Miri PASSED. Surface: ONE addition
   (`WasiCtx::inherit_stdin`) — re-baseline in its own commit; the level is MINOR (4.1.0). CHANGELOG [Unreleased],
-  README (stdio, totals). Both letters answered. Next, before 4.1.0: wazmrt's answer to C58 (R7), a
-  review over `v4.0.0..`, the linux-x64 run.
+  README (stdio, totals). Both letters answered. ✅ The five-class review over `v4.0.0..4254d2e` (2026-11-30,
+  branch `review-4.1.0`): B1 (a C ABI test for `inherit_stdin`) fixed in `ded1f7c`, B2 (wazmrt) recorded and
+  relayed; re-review EMPTY; full suite PASSED on win-x64 and linux-x64; `Review complete:` at the pushed branch.
+  Next: "merge to main", wazmrt's answer to C58 (R7), then 4.1.0.
 
 - **W9 — item 9's cost on compute-bound runs, unexplained** (an open measurement, not a defect): with lazy decode,
   compute-bound runs measured 2-6% slower than the build before it (best of 11 on a loaded machine), and the bench's
