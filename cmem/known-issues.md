@@ -7,7 +7,7 @@ A fixed defect's lasting lesson: its cause, its fix and the test that pins it. L
   [archive/known-issues-to-2.0.2.md](archive/known-issues-to-2.0.2.md), verbatim; search it by ID.
 - The port's intentional divergences: [divergences.md](divergences.md).
 
-## Fixed since 2.0.2 (through 4.0.0)
+## Fixed since 2.0.2 (through 4.1.0, unreleased)
 
 - **L1 (2.0.2):** no published crate carried a licence text — cargo packages only a crate's own folder.
   Fixed: the licence set copied into each crate, held equal to the root by `scripts/licence-copies.ts`.
@@ -34,3 +34,12 @@ A fixed defect's lasting lesson: its cause, its fix and the test that pins it. L
   file reports read-only (no permission bits in preview 1), `set_permissions` is ENOSYS. Fixed: `run_tag()` (the
   pid, or a random number from `random_get` on WASI), the permission steps skipped on WASI. Verified under wasmrt
   and wasmtime by hand; no automated test (cargo does not run a wasm32-wasip1 CLI).
+- **Growth multiplied the ceiling (4.1.0, letter C57 from rsxtk):** `memory.grow` / `table.grow` compared ONE
+  object with the per-instance ceiling that instantiation sums, so N memories held N times `--max-memory`.
+  Lesson: a limit enforced at two sites must be the same rule at both — the second site was written for one
+  memory. Fixed: both grows count the defining instance's other objects. Test:
+  `the_growth_ceiling_is_summed_over_an_instances_memories_and_tables`. wazmrt has the same check (C58).
+- **A C ABI call that did nothing (4.1.0, found answering C56):** `wasmrt_wasi_config_inherit_stdin` set a flag no
+  code read — a placeholder where behaviour belongs, invisible to every gate because nothing asserted its effect.
+  Fixed: it grants the process's stdin (`WasiCtx::inherit_stdin`). Not covered by an automated C ABI test (the
+  test process's stdin is not controllable in-process); the CLI path is (`cli_wasi_stdin.rs`).

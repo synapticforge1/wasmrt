@@ -13,6 +13,11 @@ plus the size and speed numbers that decide inclusion. Detail:
   `module_level_refusals_carry_wasmtimes_offset_and_words`, `a_lane_index_past_its_shape_is_invalid_not_malformed`,
   `many_calls_over_many_imports_are_not_quadratic`, `a_start_function_callback_may_use_the_linker_being_instantiated_from`
   (C ABI), `a_body_is_decoded_on_its_first_call_only`, `a_hand_built_body_that_does_not_decode_traps_on_its_call`. S2 64,603 / 0 / 0; Miri PASSED on both.
+- 🆕 Since 4.0.0 (W10, `519d947`, win-x64 2026-11-30): workspace **646 / 0** — six more: the summed growth ceilings
+  (`the_growth_ceiling_is_summed_over_an_instances_memories_and_tables`,
+  `an_imported_memory_grows_against_its_defining_instances_budget`), the live stdin
+  (`crates/wasmrt/tests/cli_wasi_stdin.rs` ×3, `with_stdin_and_inherit_stdin_replace_each_other`). S2, Miri, C-ABI gate
+  PASSED; linux-x64 not yet run for it.
 - 🔒 Every review starts by rebuilding the C ABI and running its gate (review-process.md §1a, owner 2026-11-30).
 - Self-tests: privacy gate 33, review gate 30, bump 14, previous-tests cleanup 9, release record 40, release page 55,
   crates.io 53, versions 23; `licence-copies.ts` checks 6 files in each of 3 crates. Counts in the dated sections
