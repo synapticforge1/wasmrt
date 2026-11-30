@@ -1,13 +1,14 @@
 # STATE: wasmrt
 
-Updated: 2026-11-30, after the 4.0.0 release and the memory update that followed it
+Updated: 2026-11-30, after rsxtk's letters C56 and C57 were built and committed (W10)
 
 ## Version
 - Released: 4.0.0 on 2026-11-30 (UTC); tag `v4.0.0` on `3f6ae64`, crates.io (all three crates, trusted publishing),
   Release page by CI (run `46458609956`); read back as a user (`cargo install wasmrt --version 4.0.0` →
   `wasmrt 4.0.0 (abi 1)`); released surface `05a3193`
 - Previous: 3.0.0 on 2026-11-25. Working branch: `main`
-- Unreleased on `main`: nothing (only release records after the tag)
+- Unreleased: W10 (rsxtk's C56 and C57), committed (`519d947`, surface `2fefdb4`), not pushed; one additive API
+  (`WasiCtx::inherit_stdin`), so the next release is MINOR (4.1.0)
 
 ## Now
 - W5 CLOSED 2026-11-30: item 9, lazy per-function decode, `b07224e` (peak memory 6-55% lower, compute-bound runs
@@ -22,9 +23,9 @@ Updated: 2026-11-30, after the 4.0.0 release and the memory update that followed
   (working-rules.md § Owner commands)
 - Review rule (🔒 owner, 2026-11-30): the first check of every review rebuilds the C ABI from HEAD and runs its
   gate (review-process.md §1a); sent to wazmrt as workspace letter C55 (open)
-- Workspace letters: H44, H46 ANSWERED 2026-11-30 (bullets appended in the workspace's letters, uncommitted there:
-  the workspace session commits them); C50, C51 (to wazmrt, unanswered); C52 (to binaryang) ANSWERED 2026-11-27
-  (open-work.md R1)
+- Workspace letters: C56, C57 (rsxtk → wasmrt) ANSWERED 2026-11-30 and C58 (wasmrt → wazmrt, the summed ceilings)
+  written — uncommitted in the workspace, its session commits them; C50, C51, C55, C58 (to wazmrt, unanswered); C52
+  (to binaryang) ANSWERED 2026-11-27 (open-work.md R1)
 - Cleared 2026-11-30: `._target` (a macOS AppleDouble file) and a Mac-built `target/` (122 MB, `apple-darwin`) in
   the repo root, both from 2026-11-28; the wasip1 CLI build and a wasip1 debug check folder in the shared target dir
 
@@ -35,14 +36,16 @@ Updated: 2026-11-30, after the 4.0.0 release and the memory update that followed
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md
 
 ## Next
-1. W9 (optional): item 9's unexplained 2-6% on compute-bound runs — measure on a quiet machine
-2. R1 / C52: count binaryang's four D1 spellings as a MATCH, then close C52 — on the owner's word
-3. `interop.md` (split 2026-11-25 into 12 files): ⏳ wazmrt mirrors it (R6); the §3.7 limits rows after C50
+1. W10, before 4.1.0: wazmrt's answer to C58,
+   a review over `v4.0.0..`, and the linux-x64 run
+2. W9 (optional): item 9's unexplained 2-6% on compute-bound runs — measure on a quiet machine
+3. R1 / C52: count binaryang's four D1 spellings as a MATCH, then close C52 — on the owner's word
+4. `interop.md` (split 2026-11-25 into 12 files): ⏳ wazmrt mirrors it (R6); the §3.7 limits rows after C50
 
 `bun scripts/check-cmem.ts` (2026-11-30): only the recorded exception (`best-practices-shared.md` line 114).
 
 ## Waiting on owner
-- W9's call; R1's close; wazmrt's answer to C50 and its mirror of C51, and to C55
+- "push" (main is ahead of GitHub); W9's call; R1's close; wazmrt's answers to C50, C51 (its mirror), C55 and C58
 
 ## Read next
 - open-work.md: the open list
