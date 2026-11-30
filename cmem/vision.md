@@ -123,7 +123,9 @@ Recorded because the axes above are the *destination* and are easy to read as a 
   externref/anyref bridge at ~181 assertions. ✅ table64 is DONE.
 - Axis: **Fast** — Standing: ✅ **MEASURED 2026-08-07.** Cold start **4.48 ms** for a 48 KB module (3.5 µs for a
   toy); steady state **~237 Mops/s** on a tight `loop`/`br_if`. Bench: `cargo run --release -p wasmrt-core --example
-  bench`. · Gap: ⚠️ **A ~5% steady-state regression from the ninth T9 pass is still unattributed** and handed to T11
+  bench`. 🔁 **4.0.0 (2026-11-30, three A/B rounds against 3.0.0 built the same session):** cold start 1.80–1.81 ms
+  (3.0.0: 2.50–2.59), steady 322–404 Mops/s (271–283); sizes CLI 1,025,536 B, DLL 661,504 B (release.md 4.0.0).
+  Absolute figures move with the machine between sessions; compare within a pair. · Gap: ⚠️ **A ~5% steady-state regression from the ninth T9 pass is still unattributed** and handed to T11
   — two hypotheses were tested and rejected. That was a footnote while the oracle defined success; **under a contest
   decided on speed it is a live liability.** ~~No cross-runtime comparison has been run on this machine.~~ 🆕
   **2026-10-23: the first same-machine comparison exists** (wasmtime / Bun / Deno; `bench/README.md`). It shows the

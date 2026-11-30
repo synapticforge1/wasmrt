@@ -89,6 +89,13 @@ given). Nobody tags or publishes by hand. Each release is recorded in [release.m
 4. **Merge the notes first (U2)** — steps 1–3 are committed and pushed to `main` (the owner's
    "push" on `main`, or "merge to main" from a work branch, letter H44). That push runs the workflow's
    `checks` job only: the version is still the released one.
+   - ⚠️ **The notes may need their own re-review** (3.0.0 and 4.0.0 both hit it): `review-gate.ts` lets
+     the CHANGELOG, `cmem/` and the version files change after `Review complete:`, but NOT `README.md`
+     or `ROADMAP.md`, which step 2 edits. So after this push, re-review the notes diff
+     (`<reviewed>..HEAD`: one agent, all five classes, the C ABI first check, each claim by a run), and on
+     an empty report move `Review complete:` to the notes commit; `bun scripts/review-gate.ts` then says
+     "covers HEAD". Do it BEFORE `release.ts`: `gate.ts --release` runs the review gate as its LAST step,
+     so a missed re-review is found only after the whole gate has run.
 5. **Bump with the gate (U1–U3)** — `bun scripts/bump.ts patch|minor|major` (the level is the owner's;
    try `--dry-run` first). On a clean tree only (untracked files count), it refuses a bump below the
    floor (surface, `cargo semver-checks`, behaviour carry-forward — "THE NUMBER" above), runs the

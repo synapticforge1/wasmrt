@@ -1,6 +1,6 @@
 # STATE: wasmrt
 
-Updated: 2026-11-30, after the 4.0.0 release
+Updated: 2026-11-30, after the 4.0.0 release and the memory update that followed it
 
 ## Version
 - Released: 4.0.0 on 2026-11-30 (UTC); tag `v4.0.0` on `3f6ae64`, crates.io (all three crates, trusted publishing),

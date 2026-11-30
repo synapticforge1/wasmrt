@@ -12,7 +12,7 @@ is **tier 3, the full matrix** (native by nature). Machine names stay in `local/
 | `win-arm64` | `pending` | `aarch64-pc-windows-gnullvm` | — (arm64 Mac, not yet) |
 | `mac-x64` | `pending` | `x86_64-apple-darwin` | — (Intel Mac, not yet) |
 | `mac-arm64` | `pending` | `aarch64-apple-darwin` | — (arm64 Mac, not yet) |
-| `linux-x64` | `tested` | `x86_64-unknown-linux-gnu` | dev machine's WSL (Ubuntu 26.04.1 LTS), first 2026-11-19 |
+| `linux-x64` | `tested` | `x86_64-unknown-linux-gnu` | dev machine's WSL (Ubuntu 26.04.1 LTS), first 2026-11-19, last 2026-11-30 (4.0.0) |
 | `linux-arm64` | `pending` | `aarch64-unknown-linux-gnu` | — (arm64 Mac, not yet) |
 
 `tested`, not `shipped`: wasmrt publishes SOURCE crates to crates.io (`wasmrt-core`, `wasmrt-capi`,

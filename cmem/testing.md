@@ -4,7 +4,7 @@
 plus the size and speed numbers that decide inclusion. Detail:
 `docs/port/06-build-docs-licensing.md`; the test tree layout is in `tests/README.md`.
 
-## The gate today — measured 2026-11-30 (the 4.0.0 review, `19ed10d`)
+## The gate today — measured 2026-11-30 (the 4.0.0 review `19ed10d`, and `gate --release` 26 / 26 at the release)
 
 - `bun scripts/gate.ts`: **22 steps**, all passed on linux-x64 (a clean clone); on win-x64 21 / 22 with the review
   fixes uncommitted (the publish dry run refuses a dirty tree). `--release` adds 4 (the floor, the CHANGELOG
