@@ -4,18 +4,18 @@ version = 4
 
 [[package]]
 name = "wasmrt"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "wasmrt-core",
 ]
 
 [[package]]
 name = "wasmrt-capi"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "wasmrt-core",
 ]
 
 [[package]]
 name = "wasmrt-core"
-version = "3.0.0"
+version = "4.0.0"
