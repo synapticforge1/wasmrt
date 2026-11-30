@@ -7,12 +7,14 @@ Since 2026-08-11 the two are **independent runtimes** that stay command-line com
 replace the other. wasmrt's correctness is anchored on the official WebAssembly spec testsuite, on
 wasmtime's observable behaviour, and on a corpus of real WASI programs.
 
-> **Status: `4.0.0`.** `1.0.0` was the conformance clear-out; `2.0.0` corrects one validation rule (an
+> **Status: `4.1.0`.** `1.0.0` was the conformance clear-out; `2.0.0` corrects one validation rule (an
 > `exact` reference type needs reference-types) and holds wasmrt to binaryang's shared feature
 > rules; `3.0.0` adopts the wasmtime implementation limits it measured as needed, reports refusals in
 > wasmtime's words and almost always at its offset, decodes and validates in one pass as wasmtime does,
 > and is faster and smaller in memory; `4.0.0` decodes each function on its first call and halves the
-> decoded instruction, so a large module that runs a small part of itself needs far less memory.
+> decoded instruction, so a large module that runs a small part of itself needs far less memory; `4.1.0`
+> gives a WASI command its stdin and sums the memory and table ceilings over a module's memories and
+> tables when they grow.
 > wasmrt can **assemble**, **decode**, **type-check**, and **run**
 > WebAssembly — `wasmrt run fac.wasm fac 10` → `3628800`, `wasmrt wat mod.wat -o mod.wasm`. Execution
 > covers integer + floating-point compute, linear memory (incl. **multi-memory** and **memory64**),

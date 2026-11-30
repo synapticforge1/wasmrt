@@ -29,6 +29,34 @@ round N, date."; no release was made under that rule.)* Releases before 2026-11-
 
 ## Release History
 
+### 4.1.0 — 2026-11-30 — a WASI guest reads its stdin; growth ceilings summed per instance
+
+A minor release (owner, 2026-11-30: "release", level "Minor: 4.1.0 now", with wazmrt's answer to C58 still open, as
+C50 was at 3.0.0). From rsxtk's port to `wasmrt-core`: a WASI guest reads the process's stdin on demand
+(`WasiCtx::inherit_stdin`, on in `wasmrt wasi`; the C ABI's `wasmrt_wasi_config_inherit_stdin`, a stub until now,
+works) — letter C56; `memory.grow` / `table.grow` count all of the defining instance's memories / tables against the
+ceiling, as instantiation does — letter C57 (wazmrt still checks one object: C58). One function added; nothing
+removed or changed.
+
+Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)
+Tested on: Ubuntu 26.04.1 LTS under WSL (`linux-x64`)
+Other platforms: not yet tested.
+
+- **Review:** the five-class review over `v4.0.0..4254d2e`, each reviewer first rebuilding the C ABI: basic B1 (the
+  C ABI's `inherit_stdin` had no test) fixed `ded1f7c`, B2 (wazmrt disagrees: unsummed ceilings, several iovecs per
+  stdin read) recorded in `divergences.md` and C58; hardening, licensing, security, privacy EMPTY. Re-review 1 EMPTY
+  in all five classes. `Review complete: aea3723`, merged to `main`.
+- **Platforms verified** (nightly `708c94ef0`, `4254d2e` + the B1 test, 2026-11-30; only memory notes after):
+  - `win-x64`: workspace 647 / 0 / 1 ignored, gate 21 / 22 (publish dry run: the uncommitted test), 4.0.0's tests
+    86 / 0, C gate, Miri PASSED, S2 64,603 / 0 / 0 over 288 (0 regressed), carry-forward vs v4.0.0 0 / 0 (S1) and
+    0 / 0 over 30,023 pairs of wasmtk's corpus (S3).
+  - `linux-x64`: workspace 647 / 0 / 1 ignored, gate 21 / 22 (same), 4.0.0's tests 86 / 0, C gate, Miri PASSED, S2
+    64,603 / 0 / 0, carry-forward 0 / 0.
+- **Checklist:** floor MINOR (an addition) by the API, PATCH by behaviour (0 / 0). Size: CLI 1,031,168 B (4.0.0
+  built today the same way: 1,025,536, +0.5%), DLL 669,696 B (661,504, +1.2%). Speed (bench, three A/B rounds): cold
+  start 2.10–2.16 ms (2.14–2.18), steady 397–431 Mops/s (390–407), toy cold start within noise. Both binaries import
+  only Windows-provided DLLs; the CLI runs from an empty folder on a system-only `PATH`.
+
 ### 4.0.0 — 2026-11-30 — functions decoded on first call, a 32-byte instruction, faster and leaner
 
 A major release (owner, 2026-11-30: "release", level "Major: 4.0.0"). W5's efficiency items: a decoded

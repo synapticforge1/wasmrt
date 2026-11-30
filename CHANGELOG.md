@@ -19,6 +19,23 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ## [Unreleased]
 
+## [4.1.0] — 2026-11-30 — a WASI guest reads its stdin; growth ceilings summed per instance
+
+Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)
+Tested on: Ubuntu 26.04.1 LTS under WSL (`linux-x64`)
+Other platforms: not yet tested.
+
+Measured against 4.0.0 built today the same way: in the behaviour corpus and over wasmtk's corpus
+(30,023 accepted pairs) no module changes verdict in either direction, the spec testsuite passes
+64,603 / 0 / 0 over 288 files on both platforms above, and 4.0.0's integration tests pass against
+this release. The CLI is 1,031,168 bytes (4.0.0: 1,025,536, +0.5%) and the C ABI DLL 669,696 bytes
+(661,504, +1.2%). The cold start on the 48 KB benchmark module is 2.10–2.16 ms (4.0.0: 2.14–2.18)
+and the steady loop 397–431 Mops/s (390–407): unchanged within noise. Three A/B rounds in one
+session; compare within a pair.
+
+Both changes came from rsxtk's port to `wasmrt-core` (letters C56 and C57). Nothing is removed or
+changed in the API: one function is added.
+
 ### Added
 
 - **A WASI guest can read the process's stdin** (letter C56, from rsxtk). `WasiCtx::inherit_stdin()`
