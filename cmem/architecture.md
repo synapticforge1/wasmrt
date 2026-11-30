@@ -67,9 +67,13 @@ order is not the id order**: `DataCount` is id 12 yet precedes `Code`, and `Tag`
 disagreement, a malformed instruction or const-expression encoding, a missing terminating `end`, and more
 locals than 2^32−1. `validate` refuses an *ill-typed* one, and keeps its own resource ceilings
 (`MAX_LOCALS`) — a different statement from the decoder's representability limit and deliberately not
-merged with it. **Function bodies are decoded during `decode`**, with the IR stored in `Code` (replacing
-the raw bytes, which nothing read once the IR existed): that is what puts encoding errors at the right
-stage, and it also removed one of the two later decodes of the same bytes.
+merged with it. **Function bodies are decoded during `decode`** (and during `Parsed::validate`): that is
+what puts encoding errors at the right stage. 🆕 4.0.0 (W5 item 9, owner 2026-11-30: "build it"): the
+decoded list is no longer KEPT — `Code` holds the body's bytes (`Code::body`), and each instance decodes a
+function and its control-flow tables on its first call (`interp` `FuncBody::decoded`, a `OnceCell`;
+`Decoded::first_call`, out of line). A function that never runs costs its bytes, not ~40 B an instruction.
+(From 1.0.0 to 3.0.0 the IR was stored in `Code`, replacing the bytes; measured both ways in
+`review-issues.md` W5.)
 
 **The shared store is the load-bearing T7 shape.** `Store` holds `code: Vec<InstanceData>` and
 `pools: Pools` as **separate fields**, so a cross-instance call borrows two disjoint pieces — no `Rc`, no

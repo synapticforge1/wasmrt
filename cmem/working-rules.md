@@ -11,25 +11,38 @@ changed: [design-decisions.md](design-decisions.md); the tooling rules: [tooling
 > appending ONE bullet under the item's `## Answers` — the one write a project makes outside its repo;
 > only the item's creator closes it. Nothing is written into this repo from outside (owner, 2026-09-20).
 
-## Owner commands: "commit", "push", "release" (owner, 2026-11-10)
+## Owner commands: "commit", "push", "merge to main", "release" (owner, 2026-11-10; 2026-11-27)
 
 🔒 Written into every project by the workspace session on the owner's direction (2026-11-10:
-"please write that into each project"; workspace `cmem/working-rules.md` Tooling rule 12, letter
-H34). When the owner says:
+"please write that into each project"; letter H34), amended 2026-11-27 (letter H44, the owner:
+"pushing should mean push to the branch on github. 'merge to main' should merge the branch to main
+and prune the branch afterwards"). The rule is the workspace's Tooling rule 12
+(`../workspace/cmem/tooling-rules.md`). When the owner says:
 
 - **"commit"** — first run "update the project memory files" (re-derive this repo's `cmem/` from
-  its current state), then commit to the branch being worked on. Nothing is pushed.
-- **"push"** — perform "commit", then merge the branch into `main`, then push `main` (and the
-  working branch) to GitHub (`origin`) and read it back with `git ls-remote`.
-- **"release"** — perform "push", then the release process: the workspace's
-  `cmem/release-process.md` §§ 5–8 — the review set and every gate run LOCALLY first (H37; CI no
-  longer tests), then CI verifies the version and pushes the tag, then the GitHub
-  Release page from the tag, then the publish to the registry — recorded in `cmem/release.md`
-  § "Release History" (newest first, a summary of what changed). The level (patch / minor /
-  major) is the owner's: ask if it was not given.
+  its current state), then commit to the branch being worked on. Nothing reaches GitHub.
+- **"push"** — perform "commit", then push the working branch to ITS OWN branch on GitHub
+  (`origin`) and read it back with `git ls-remote`. Nothing is merged; `main` does not change. On
+  `main` already, "push" pushes `main`.
+- **"merge to main"** — perform "push", then in this order (owner: "the wip branch is merged to
+  main, then main is pushed to github, then the branch is deleted in that order"): (1) merge the
+  work branch into `main`; (2) push `main` to GitHub and read it back; (3) delete the work branch on
+  GitHub, then locally with `git branch -d` (which refuses an unmerged branch; never `-D`). Only
+  the branch just merged is deleted: release and review branches kept on GitHub as a record stay,
+  and clearing old branches takes the owner's word in this session. On `main` already, there is
+  nothing to merge or delete.
+- **"release"** — perform "merge to main" when the work is on a work branch, then the release
+  process from `main`: the workspace's `cmem/release-process.md` §§ 5–8 — the review set and every
+  gate run LOCALLY first (H37; CI no longer tests), then CI verifies the version and pushes the
+  tag, then the GitHub Release page from the tag, then the publish to the registry — recorded in
+  `cmem/release.md` § "Release History" (newest first, a summary of what changed). The level
+  (patch / minor / major) is the owner's: ask if it was not given.
 
 Each command includes the one before it, and none goes further than its own word (a "commit"
-never pushes, a "push" never releases). This repo's own gate and merge rules apply at each step.
+never pushes, a "push" never merges, a "merge to main" never releases). This repo's own gate and
+merge rules apply at each step. wasmrt works on `main` (its release flow, `releasing.md` U2, pushes
+the notes and the bump to `main`), so here "push" and "merge to main" both push `main` until a work
+branch is in use.
 
 **The review words** (🔒 owner, 2026-11-17; letter H37, replacing H35's three): **"review"** runs
 all five required classes — basic, hardening, licensing, security, privacy — in one fix-and-verify

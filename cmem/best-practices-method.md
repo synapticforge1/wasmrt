@@ -172,3 +172,16 @@ no-op means the mutation never happened and the gate never proved anything.
 replacement throws `MUTATION DID NOT APPLY` when the text did not change, and prints the byte delta
 when it did. Cheap, and it converts a silent wrong result into a loud stop.
 
+
+## §8.5 — **A WORKTREE THAT SHARES THE CARGO TARGET DIR IS NOT A SECOND BUILD** (2026-11-30)
+
+W5 item 9's A/B built HEAD in a `git worktree` with the shared target dir. Both trees evidently wrote the same
+artifact files (inferred from what happened, not read in cargo's source: its hash for a workspace member does not
+change with the tree's location), and the main tree then called itself fresh while holding HEAD's library (a
+rebuild "Finished in 0.01s"). Two "HEAD vs new" runs
+compared one binary with itself: first both new (9.1 MiB each), then both old (20.6 / 20.9) — and each looked like a
+clean "no change". Caught only because the same commit had measured 20.8 MiB that morning.
+
+🔒 **An A/B build gets its own target dir** (`CARGO_TARGET_DIR=<scratch>/tgt-head`, ~8 MB for the CLI), and the
+two binaries are **hashed before measuring**: identical hashes mean there is no comparison. `--example` also
+selects ONLY the example: `cargo build -p wasmrt --example bench` does not rebuild `wasmrt.exe`.

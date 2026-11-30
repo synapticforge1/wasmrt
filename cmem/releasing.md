@@ -87,7 +87,8 @@ given). Nobody tags or publishes by hand. Each release is recorded in [release.m
    - `cmem/known-issues.md` — log any new intentional divergences / deferrals from the slice.
    - any other `cmem/` file the slice touched (overview/design-decisions/security-model/…).
 4. **Merge the notes first (U2)** — steps 1–3 are committed and pushed to `main` (the owner's
-   "push"). That push runs the workflow's `checks` job only: the version is still the released one.
+   "push" on `main`, or "merge to main" from a work branch, letter H44). That push runs the workflow's
+   `checks` job only: the version is still the released one.
 5. **Bump with the gate (U1–U3)** — `bun scripts/bump.ts patch|minor|major` (the level is the owner's;
    try `--dry-run` first). On a clean tree only (untracked files count), it refuses a bump below the
    floor (surface, `cargo semver-checks`, behaviour carry-forward — "THE NUMBER" above), runs the

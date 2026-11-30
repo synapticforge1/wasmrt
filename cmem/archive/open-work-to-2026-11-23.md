@@ -196,3 +196,13 @@ the gitignored `review-issues.md`. On the local branch `review-2.0.2`, uncommitt
   `0x40` flag is refused; reference-types off: an overlong `return_call_indirect` index is accepted); the `wasm3`
   preset keeps following binaryang (no threads, contract v32's rule); `atomic.fence` with a nonzero byte stays
   refused until shared-everything-threads is in scope.
+- **W5 — the owner's calls (2026-11-25: "fix items 1")**: F2 opt-level "s" (`e4ca7db`); offsets and words
+  (`a0e24ed`); efficiency items 5 and 6 (`a7e7d48`, `no_std` fix `c0771fd`); item 7, a 32-byte `Instr` (`6373cb9`,
+  surface `c8b70ee`); item 9, lazy per-function decode — kept 2026-11-25 for more testing, tested further and then
+  built 2026-11-30 (owner: "Engine: build it"): `b07224e`, surface `f64be91`. Peak memory 6-55% lower,
+  compute-bound runs 2-6% slower (`review-issues.md` W5, "ITEM 9 BUILT"; CHANGELOG [Unreleased]).
+  ✅ CLOSED 2026-11-30 (owner: "commit"). The next release is MAJOR (4.0.0).
+- **W7 — the CLI built for wasip1 could not write a file** (found 2026-11-30 measuring item 9; owner: "research a
+  fix for the std::process::id issue", then "yes apply the fix"): `process::id` panics on WASI, every WASI file
+  looked read-only, `set_permissions` is ENOSYS. ✅ CLOSED 2026-11-30: `635ac3e` (verified under wasmrt and
+  wasmtime; `review-issues.md` W5, "W7"). Not checked: `pin` on WASI (`File::try_lock`).

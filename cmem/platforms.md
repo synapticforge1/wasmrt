@@ -81,6 +81,19 @@ gate on its `GLIBC_` symbols, plus a musl build for Alpine (workspace `platforms
   macOS's is 66**, so a WASI `rmdir` of a non-empty directory would report `IO`, not `NOTEMPTY`, on
   a Mac. Found by reading, 2026-11-19; unmeasured (no Mac yet).
 
+## How a platform run is made (letter H46, 2026-11-29)
+
+From 2026-11-29 a platform check that builds runs in a **test clone** on the test machine's own disk,
+never on the project drive (the drive is exFAT): from this repo's folder on the drive,
+`bun ../workspace/tools/test-clone.ts <machine> prepare` (then `collect`, `status`, `remove`), with
+`<machine>` one of `arm-mac`, `intel-mac`, `linux-x64` (the workspace's `cmem/local/test-machines.json`;
+the full rule is `../workspace/cmem/machine-setup.md` § "Work on a copy, not on the drive"). It checks out
+the current commit, so commit first. Results are written into THIS repo's `cmem/` on the drive; nothing
+git ignores comes back from a clone. wasmrt needs no `cmem/local/test-inputs.txt`: no check reads a file
+git ignores here, and S2's spec suite is the sibling `../wasmtk` checkout, which each machine's clone root
+holds. The WSL runs recorded above (a hand-made clone in the WSL home) are the record of how
+`linux-x64` was run up to 3.0.0.
+
 ## Result lines
 
 Per-release results go in that release's `release.md` entry ("Platforms verified"), one line each:

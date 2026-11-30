@@ -1,41 +1,46 @@
 # STATE: wasmrt
 
-Updated: 2026-11-27, after W5's items and the move-out before the project drive leaves the dev machine
+Updated: 2026-11-30, after W5 (item 9) and W7 were committed, H44 / H46 answered and the leftovers cleared
 
 ## Version
 - Released: 3.0.0 on 2026-11-25 (UTC); tag `v3.0.0` on `6f18955`, crates.io (all three crates), Release page by CI
   (run `45681894710`); read back as a user (`cargo install wasmrt --version 3.0.0` → `wasmrt 3.0.0 (abi 1)`)
 - Previous: 2.0.2 on 2026-11-20. Working branch: `main`
-- Unreleased on `main`: W5 below. `6373cb9` changes the public API (a 32-byte `Instr`), so the next release is
-  MAJOR (4.0.0); the README's Breaking Changes table has its `_next release_` row; surface re-baselined `c8b70ee`
+- Unreleased on `main` (committed, not pushed): W5 and W7. Two public-API changes — a 32-byte `Instr` (`6373cb9`,
+  surface `c8b70ee`) and decoding on first call (`b07224e`, surface `f64be91`) — so the next release is MAJOR
+  (4.0.0); the README's Breaking Changes table has a `_next release_` row for each
 
 ## Now
-- W5, the owner's calls (2026-11-25: "fix items 1"): ✅ F2 `opt-level = "s"` (`e4ca7db`); ✅ offsets and words
-  (`a0e24ed`: offset differences 234 → 56, words 9 → 2); ✅ efficiency items 5 and 6 (`a7e7d48`, `no_std` fix
-  `c0771fd`); ✅ item 7, a 32-byte `Instr` (`6373cb9`); item 9 (lazy per-function decode) KEPT for more testing
-  (open-work.md W5)
+- W5 CLOSED 2026-11-30: item 9, lazy per-function decode, `b07224e` (peak memory 6-55% lower, compute-bound runs
+  2-6% slower; `review-issues.md` W5 "ITEM 9 BUILT")
+- W7 CLOSED 2026-11-30: the CLI built for wasip1 writes files, `635ac3e` (verified under wasmrt and wasmtime)
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
   and `nightly-2026-11-04` (pinned in `rust-toolchain.toml` and release.yml, the default); gnullvm dropped. Never
   changed unasked (working-rules.md)
-- Move-out (2026-11-27, Tooling rule 15): everything of wasmrt's that lived only on this machine is in the project
-  folder — the memory-folder note (working-rules.md, and `cmem/local/environment.md`), a load-phase table
-  (`cmem/local/measurements/`), six Linux review scripts (`cmem/local/review-scripts/`). What stays behind (the
-  shared cargo target dir, the WSL toolchains and Miri sysroot) and how to rebuild it: `cmem/local/environment.md`
-- Workspace letters: C50, C51 (to wazmrt, unanswered); C52 (to binaryang) ANSWERED 2026-11-27 (open-work.md R1)
+- Platform runs (letter H46, 2026-11-29): in a test clone through `../workspace/tools/test-clone.ts`, never on the
+  drive (platforms.md § "How a platform run is made"); wasmrt needs no `cmem/local/test-inputs.txt`
+- Owner words (letter H44, 2026-11-27): "commit", "push" (the working branch), "merge to main", "release"
+  (working-rules.md § Owner commands)
+- Workspace letters: H44, H46 ANSWERED 2026-11-30 (bullets appended in the workspace's letters, uncommitted there:
+  the workspace session commits them); C50, C51 (to wazmrt, unanswered); C52 (to binaryang) ANSWERED 2026-11-27
+  (open-work.md R1)
+- Cleared 2026-11-30: `._target` (a macOS AppleDouble file) and a Mac-built `target/` (122 MB, `apple-darwin`) in
+  the repo root, both from 2026-11-28; the wasip1 CLI build and a wasip1 debug check folder in the shared target dir
 
 ## Review
 - The 3.0.0 release review over `v2.0.2..f17127e`: `Review complete: 52034dc` (review-issues.md, gitignored).
-  W5's commits are not yet reviewed: the next release's review covers them
+  W5's and W7's commits are not yet reviewed: the next release's review covers them
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md
 
 ## Next
-1. W5 item 9: test lazy decode further (larger modules, how much of a module runs), then the owner's call
+1. W8, before 4.0.0: a linux-x64 run in a test clone, the five-class review over `v3.0.0..HEAD`, the release flow
 2. R1 / C52: count binaryang's four D1 spellings as a MATCH, then close C52 — on the owner's word
 3. `interop.md` (split 2026-11-25 into 12 files): ⏳ wazmrt mirrors it (R6); the §3.7 limits rows after C50
-4. `bun scripts/check-cmem.ts`: review-issues.md (gitignored) has 44 lines over 200 characters
+
+`bun scripts/check-cmem.ts` (2026-11-30): only the recorded exception (`best-practices-shared.md` line 114).
 
 ## Waiting on owner
-- item 9's testing and call; R1's close; wazmrt's answer to C50 and its mirror of C51
+- "push" / "release" for 4.0.0; R1's close; wazmrt's answer to C50 and its mirror of C51
 
 ## Read next
 - open-work.md: the open list

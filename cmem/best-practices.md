@@ -23,7 +23,8 @@ gate · §1.9 a second authority on a grammar · §3.13 read-and-discard is not 
 outside reader is a gate · §8.1b line endings · §1.10 a grammar production has more than one site ·
 §3.14 a field recorded for one consumer · §1.11 sweep the axis · §1.12 a differential fuzz · §4.11 a
 contract row verified on parsing · §4.13 one module per feature misses the core · §4.12 a gate that
-finds its input by path · §5.10 fix a weak scorer, not the tests you wrote.
+finds its input by path · §5.10 fix a weak scorer, not the tests you wrote · §8.5 a worktree that shares
+the target dir is not a second build.
 
 **Split by subject on 2026-11-20 (memory guide, letter H38), sections moved verbatim; numbers unchanged.**
 Each appended § now sits with its subject. This file: §1 and §1.x, then §2's pointer below.
