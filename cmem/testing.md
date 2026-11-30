@@ -17,7 +17,9 @@ plus the size and speed numbers that decide inclusion. Detail:
   (`the_growth_ceiling_is_summed_over_an_instances_memories_and_tables`,
   `an_imported_memory_grows_against_its_defining_instances_budget`), the live stdin
   (`crates/wasmrt/tests/cli_wasi_stdin.rs` ×3, `with_stdin_and_inherit_stdin_replace_each_other`). S2, Miri, C-ABI gate
-  PASSED; linux-x64 not yet run for it.
+  PASSED. 🔁 4.1.0 (released 2026-11-30): **647 / 0 / 1 ignored** on win-x64 AND linux-x64 — the review's B1 added the
+  C ABI test `wasi_config_inherit_stdin_gives_the_guest_the_process_stdin` (it re-runs the test binary as a child with
+  a piped stdin; ignored under Miri, which cannot spawn); `gate --release` 26 / 26.
 - 🔒 Every review starts by rebuilding the C ABI and running its gate (review-process.md §1a, owner 2026-11-30).
 - Self-tests: privacy gate 33, review gate 30, bump 14, previous-tests cleanup 9, release record 40, release page 55,
   crates.io 53, versions 23; `licence-copies.ts` checks 6 files in each of 3 crates. Counts in the dated sections

@@ -125,6 +125,8 @@ Recorded because the axes above are the *destination* and are easy to read as a 
   toy); steady state **~237 Mops/s** on a tight `loop`/`br_if`. Bench: `cargo run --release -p wasmrt-core --example
   bench`. 🔁 **4.0.0 (2026-11-30, three A/B rounds against 3.0.0 built the same session):** cold start 1.80–1.81 ms
   (3.0.0: 2.50–2.59), steady 322–404 Mops/s (271–283); sizes CLI 1,025,536 B, DLL 661,504 B (release.md 4.0.0).
+  **4.1.0 (same day, against 4.0.0):** cold start 2.10–2.16 ms (2.14–2.18), steady 397–431 Mops/s (390–407) — even;
+  CLI 1,031,168 B (+0.5%), DLL 669,696 B (+1.2%).
   Absolute figures move with the machine between sessions; compare within a pair. · Gap: ⚠️ **A ~5% steady-state regression from the ninth T9 pass is still unattributed** and handed to T11
   — two hypotheses were tested and rejected. That was a footnote while the oracle defined success; **under a contest
   decided on speed it is a live liability.** ~~No cross-runtime comparison has been run on this machine.~~ 🆕

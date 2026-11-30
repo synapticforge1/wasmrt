@@ -7,7 +7,7 @@ A fixed defect's lasting lesson: its cause, its fix and the test that pins it. L
   [archive/known-issues-to-2.0.2.md](archive/known-issues-to-2.0.2.md), verbatim; search it by ID.
 - The port's intentional divergences: [divergences.md](divergences.md).
 
-## Fixed since 2.0.2 (through 4.1.0, unreleased)
+## Fixed since 2.0.2 (through 4.1.0)
 
 - **L1 (2.0.2):** no published crate carried a licence text — cargo packages only a crate's own folder.
   Fixed: the licence set copied into each crate, held equal to the root by `scripts/licence-copies.ts`.
