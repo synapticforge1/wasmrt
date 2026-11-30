@@ -210,3 +210,8 @@ the gitignored `review-issues.md`. On the local branch `review-2.0.2`, uncommitt
   win-x64 and linux-x64), merged to `main` at `1dad514`; the notes re-reviewed EMPTY (`Review complete: 8b1d7cb`).
   ✅ CLOSED 2026-11-30: 4.0.0 released (owner: "release", "Major: 4.0.0"; CI run 46458609956; crates.io 4.0.0 ×3;
   read back as a user) — release.md.
+- **W10 — rsxtk's letters C56 and C57**: C57, `memory.grow` / `table.grow` summed over the defining instance's
+  memories / tables; C56, `WasiCtx::inherit_stdin` (live stdin, on in `wasmrt wasi`; the C ABI's call no longer a
+  stub). `519d947`, surface `2fefdb4`; the 4.1.0 review (B1 a C ABI test `ded1f7c`, B2 relayed in C58) complete,
+  merged at `aea3723`. ✅ CLOSED 2026-11-30: 4.1.0 released (owner: "release", "Minor: 4.1.0 now"; CI run
+  46505977068; crates.io 4.1.0 ×3; read back as a user) — release.md.

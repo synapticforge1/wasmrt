@@ -56,6 +56,14 @@ Other platforms: not yet tested.
   built today the same way: 1,025,536, +0.5%), DLL 669,696 B (661,504, +1.2%). Speed (bench, three A/B rounds): cold
   start 2.10–2.16 ms (2.14–2.18), steady 397–431 Mops/s (390–407), toy cold start within noise. Both binaries import
   only Windows-provided DLLs; the CLI runs from an empty folder on a system-only `PATH`.
+- **The run** (after the bump `0b00087`, pushed by `release.ts` after `gate --release` 26 / 26; the notes re-reviewed
+  to EMPTY first, `Review complete: 152c315`): workflow run `46505977068`, all four jobs success. Tag `v4.1.0`
+  (annotated, `3146660`, by `github-actions[bot]`) on `0b00087`, read back with `ls-remote`; the Release page by
+  `github-actions[bot]` from the CHANGELOG section (no assets); crates.io 4.1.0 for `wasmrt-core`, `wasmrt-capi` and
+  `wasmrt`, none yanked, each by trusted publishing from that run at `0b00087` (read back 2026-11-30).
+- **As a user (U10):** `cargo install wasmrt --version 4.1.0 --locked` into a scratch folder: `wasmrt --version` →
+  `wasmrt 4.1.0 (abi 1)`; `echo hi from stdin | wasmrt wasi echo.wat` → `hi from stdin`. Released surface recorded
+  (`95cf594`).
 
 ### 4.0.0 — 2026-11-30 — functions decoded on first call, a 32-byte instruction, faster and leaner
 
