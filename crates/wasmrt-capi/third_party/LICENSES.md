@@ -107,7 +107,9 @@ Newest first. Copy the template below for each future adopted component.
 - **Source:** https://github.com/WebAssembly/wabt, by way of the owner's own
   https://github.com/synapticforge1/binaryang (`src/definitions/*.json`). binaryang
   populated its D1 instruction table from its wabt-ts port's opcode table.
-- **Version / commit:** binaryang `v1.14.0` (commit `7ebcee3ad055cebbf801634242930858c96763c4`).
+- **Version / commit:** binaryang `v2.2.0` (commit `6e1923397defc9def133ca0d450fcc22652a7cb9`), as
+  `definitions/binaryang/PIN.json` pins it. 🔁 2026-11-30 (release review B2): this line said `v1.14.0`
+  (commit `7ebcee3ad055`), the first pin; the pin moved to `v2.2.0` and this line was not updated.
   The license text was taken from wabt tag `1.0.41` (commit
   `03a00a1334e6121fb0cce4fccbd6bb109b68acaa`). Which wabt revision binaryang's port is based on is
   recorded in binaryang, not here.

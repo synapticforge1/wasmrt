@@ -30,11 +30,14 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
   deleting it). `wasmrt_linker_instantiate` borrows the linker only to resolve the imports, and
   that borrow ends before any guest code runs; a test run under Miri proves it. No behaviour
   changed.
-- **Every module-level refusal now carries wasmtime's offset and words.** A memory's or table's
-  limits, a page size, a shared memory without a maximum, a constant expression (each non-constant
-  instruction by wasmparser's name for it, and the value it leaves checked at its `end`), an
-  element's function, a duplicate export, the start function and a data segment's memory were all
-  refused with no offset at all. Each is now reported where wasmtime reports it. The module-level
+- **Every module-level refusal now carries wasmtime's offset, and nearly all its words.** A
+  memory's or table's limits, a page size, a shared memory without a maximum, a constant expression
+  (each non-constant instruction by wasmparser's name for it, and the value it leaves checked at its
+  `end`), an element's function, a duplicate export, the start function and a data segment's memory
+  were all refused with no offset at all. Each is now reported where wasmtime reports it. One
+  refusal still has no sentence: an element segment whose type does not match its table's is
+  reported at the right offset as `TypeMismatch`, because wasmtime's sentence names the two types in
+  a spelling wasmrt has not matched for every reference type. The module-level
   checks run in wasmtime's order too: tables, memories, tags, globals, exports, start, elements,
   then the function bodies, then the data segments. A type index past the type section, inside a
   type, is "unknown type N", reported at its rec group.
