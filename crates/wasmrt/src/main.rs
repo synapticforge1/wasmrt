@@ -1094,7 +1094,10 @@ fn run_wasi_loaded(loaded: &Loaded, flags: &HostFlags, guest_argv: &[String], pa
         // ⚠️ ONE call: `WasiCtx::with_env` ASSIGNS rather than appends, so a second call replaces
         // the first (2026-09-19, when the guest still inherited the host and a second call wiped
         // it). Since v35 the guest sees only `--env`, so there is nothing else to layer.
-        .with_env(guest_env(&flags.env));
+        .with_env(guest_env(&flags.env))
+        // A command's stdin is its stdin, as its stdout and stderr already are (letter C56, 4.1.0: it read
+        // nothing). wazmrt's CLI and wasmtime give a command its stdin too.
+        .inherit_stdin();
     // **The guest reaches nothing it was not explicitly granted.** With no `--dir`, every
     // path call returns BADF; there is no implicit cwd preopen.
     for p in &flags.preopens {

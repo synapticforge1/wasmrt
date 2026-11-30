@@ -1208,6 +1208,12 @@ capi! {
         let mut ctx = ctx.with_args(c.args.iter()).with_env(
             c.env.iter().map(|(k, v)| (k.clone(), v.clone())),
         );
+        // `wasmrt_wasi_config_inherit_stdin` was a stub until 4.1.0: it set this flag and nothing read
+        // it, so the guest's stdin stayed empty (found answering letter C56). stdout and stderr are
+        // inherited by default, so their two calls stay as harmless as they were.
+        if c.inherit_stdin {
+            ctx = ctx.inherit_stdin();
+        }
         for (host, guest, ro) in &c.preopens {
             let rights = if *ro {
                 wasmrt_core::wasi::fs::rights::READ_ONLY

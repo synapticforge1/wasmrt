@@ -107,6 +107,9 @@ pub struct WasiCtx {
     env: Vec<Vec<u8>>,
     stdin: Vec<u8>,
     stdin_pos: usize,
+    /// Read the PROCESS's stdin at each `fd_read(0, …)` instead of `stdin` (letter C56, 4.1.0;
+    /// [`WasiCtx::inherit_stdin`]). Off by default: a library embedder decides what a guest reads.
+    stdin_inherit: bool,
     stdout: Sink,
     stderr: Sink,
     rng: ChaCha20Rng,
@@ -129,6 +132,7 @@ impl WasiCtx {
             env: Vec::new(),
             stdin: Vec::new(),
             stdin_pos: 0,
+            stdin_inherit: false,
             stdout: Sink::Inherit,
             stderr: Sink::Inherit,
             rng: ChaCha20Rng::from_os()?,
@@ -146,6 +150,7 @@ impl WasiCtx {
             env: Vec::new(),
             stdin: Vec::new(),
             stdin_pos: 0,
+            stdin_inherit: false,
             stdout: Sink::Capture(Vec::new()),
             stderr: Sink::Capture(Vec::new()),
             rng: ChaCha20Rng::from_seed(seed, [0u8; 12]),
@@ -185,6 +190,21 @@ impl WasiCtx {
     #[must_use]
     pub fn with_stdin(mut self, bytes: impl AsRef<[u8]>) -> WasiCtx {
         self.stdin = bytes.as_ref().to_vec();
+        self.stdin_inherit = false;
+        self
+    }
+
+    /// Give the guest the PROCESS's stdin, read on demand: each `fd_read(0, …)` does one read of the
+    /// host's stdin straight into the guest's first non-empty buffer, so an interactive guest gets a
+    /// line as it is typed, and a pipe's bytes as they arrive (EOF when the host's stdin ends). 🆕
+    /// 4.1.0 (letter C56, rsxtk: a guest's `std::io::stdin().read_line(..)` read nothing). Replaces
+    /// any [`WasiCtx::with_stdin`] bytes; the last of the two called wins. The CLI's `wasi` mode turns
+    /// it on, as wasmtime and wazmrt give a command its stdin.
+    #[must_use]
+    pub fn inherit_stdin(mut self) -> WasiCtx {
+        self.stdin = Vec::new();
+        self.stdin_pos = 0;
+        self.stdin_inherit = true;
         self
     }
 
@@ -384,6 +404,33 @@ fn fd_write(
     errno(results, ERRNO_SUCCESS)
 }
 
+/// `fd_read(0, …)` with [`WasiCtx::inherit_stdin`]: ONE read of the host's stdin, straight into the first
+/// non-empty iovec (C56). One read, not one per iovec: a second would block an interactive guest that
+/// already has its line. Into guest memory directly, so the guest's lengths size no host buffer, and
+/// a bad pointer is refused (FAULT) BEFORE anything is read — no byte is consumed that the guest
+/// did not receive. 0 bytes is end-of-file; an interrupted read is retried; any other error is IO.
+fn fd_read_live_stdin(c: &mut Caller<'_>, vecs: &[(u32, u32)], nread: u32, results: &mut [Value]) -> Result<(), Trap> {
+    use std::io::Read as _;
+    let mut total: u32 = 0;
+    if let Some(&(ptr, len)) = vecs.iter().find(|&&(_, len)| len != 0) {
+        let Some(dst) = c.write(MEM, u64::from(ptr), len as usize) else {
+            return errno(results, ERRNO_FAULT);
+        };
+        let got = loop {
+            match std::io::stdin().lock().read(dst) {
+                Ok(k) => break k,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return errno(results, errno::IO),
+            }
+        };
+        total = u32::try_from(got).unwrap_or(len);
+    }
+    if write_u32(c, nread, total).is_none() {
+        return errno(results, ERRNO_FAULT);
+    }
+    errno(results, ERRNO_SUCCESS)
+}
+
 fn fd_read(
     ctx: &SharedCtx,
     c: &mut Caller<'_>,
@@ -402,6 +449,9 @@ fn fd_read(
     let Some(vecs) = read_iovecs(c, iovs, n) else {
         return errno(results, ERRNO_FAULT);
     };
+    if ctx.borrow().stdin_inherit {
+        return fd_read_live_stdin(c, &vecs, nread, results);
+    }
     let mut total: u32 = 0;
     for (ptr, len) in vecs {
         // An EMPTY iovec is not end-of-file — skip it rather than reporting EOF on a stream that
@@ -933,6 +983,19 @@ mod tests {
         let ctx = WasiCtx::deterministic([0; 32]).with_stdin("hey");
         let (_c, r) = run_wasi(src, ctx);
         assert_eq!(i32_of(&r), 3 * 1000 + i32::from(b'h'));
+    }
+
+    /// C56: `inherit_stdin` and `with_stdin` replace each other — the last call wins, so a buffer given
+    /// after inheriting is what the guest reads (the process's stdin is not touched), and inheriting after
+    /// a buffer drops it. (Reading the live stdin itself is the CLI's test, `cli_wasi_stdin.rs`.)
+    #[test]
+    fn with_stdin_and_inherit_stdin_replace_each_other() {
+        let ctx = WasiCtx::deterministic([0; 32]).inherit_stdin().with_stdin("ok");
+        assert!(!ctx.stdin_inherit);
+        assert_eq!(ctx.stdin, b"ok");
+        let ctx = WasiCtx::deterministic([0; 32]).with_stdin("dropped").inherit_stdin();
+        assert!(ctx.stdin_inherit);
+        assert!(ctx.stdin.is_empty());
     }
 
     #[test]

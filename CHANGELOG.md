@@ -19,6 +19,27 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ## [Unreleased]
 
+### Added
+
+- **A WASI guest can read the process's stdin** (letter C56, from rsxtk). `WasiCtx::inherit_stdin()`
+  makes each `fd_read` on fd 0 read the host's stdin on demand, straight into the guest's buffer, so
+  an interactive program gets a line as it is typed and a pipe's bytes as they arrive (end of file
+  when the host's stdin ends). `wasmrt wasi` turns it on, as wasmtime and wazmrt give a command its
+  stdin: `echo hi | wasmrt wasi echo.wasm` printed nothing and now prints `hi`. A library embedder
+  still decides: without the call a guest's stdin is empty, or what `with_stdin` gave it.
+
+### Fixed
+
+- **`memory.grow` and `table.grow` now count all of an instance's memories, or tables, against
+  the ceiling** (letter C57, from rsxtk). `--max-memory` and `--max-table-elems`
+  (`ResourceLimits::max_memory_bytes` / `max_table_elems`) are totals per instance, and
+  instantiation summed them, but growth compared one memory or table with the whole ceiling: a
+  module with two memories grew both to 601 pages (75 MiB) under `--max-memory 64M`. Now refused
+  (`-1`). A memory or table imported from another instance counts against the instance that defined
+  it. (wasmtime's own `max-memory-size` is per memory; rsxtk sums it with a limiter of its own.)
+- **C ABI: `wasmrt_wasi_config_inherit_stdin` works.** It was accepted and ignored, so a guest's
+  stdin stayed empty; it now gives the guest the process's stdin, as above.
+
 ## [4.0.0] — 2026-11-30 — functions decoded on first call, a 32-byte instruction, faster and leaner
 
 Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)

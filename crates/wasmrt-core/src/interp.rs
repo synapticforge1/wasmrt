@@ -544,6 +544,14 @@ struct Pools {
     globals: Vec<Value>,
     memories: Vec<Memory>,
     tables: Vec<Table>,
+    /// Parallel to `memories`: for each slot, the run `(start, len)` of slots its DEFINING instance's
+    /// memories occupy. [`ResourceLimits::max_memory_bytes`] is that instance's budget summed over the
+    /// run, so `memory.grow` counts the others in it (letter C57, 4.1.0: it compared one memory with the
+    /// whole ceiling, and N memories could hold N times it). An instance's defined memories are appended
+    /// together at instantiation, so the run is contiguous; an imported memory counts where it was defined.
+    mem_group: Vec<(usize, usize)>,
+    /// Parallel to `tables`: the same run for [`ResourceLimits::max_table_elems`] (C57).
+    table_group: Vec<(usize, usize)>,
     /// `data_dropped[i]` marks a data segment consumed — active segments are dropped once
     /// instantiation copies them in (§4.5.4); `data.drop` marks a passive one.
     data_dropped: Vec<bool>,
@@ -2329,6 +2337,11 @@ impl Store {
                     .collect()
             },
         };
+        // Each defined memory / table records its instance's run, for the summed ceiling at growth (C57).
+        let run = (self.pools.memories.len(), memories.len());
+        self.pools.mem_group.extend(core::iter::repeat_n(run, memories.len()));
+        let run = (self.pools.tables.len(), tables.len());
+        self.pools.table_group.extend(core::iter::repeat_n(run, tables.len()));
         self.pools.memories.extend(memories);
         self.pools.tables.extend(tables);
         self.pools.globals.extend(defined_globals);
@@ -3770,8 +3783,13 @@ fn run(
                     let delta = usize::try_from(frame.pop_table(is64)).unwrap_or(usize::MAX);
                     let init = frame.pop();
                     // Read the ceiling before borrowing the table: `limits` and `tables` are
-                    // sibling fields, so taking `&mut` on one would block reading the other.
-                    let ceiling = store.limits.max_table_elems;
+                    // sibling fields, so taking `&mut` on one would block reading the other. It is
+                    // the defining instance's budget, so what its OTHER tables hold comes off it (C57).
+                    let ceiling = store.limits.max_table_elems.saturating_sub(others_in_group(
+                        store.table_group.get(ti).copied(),
+                        ti,
+                        |k| store.tables.get(k).map_or(0, |t| t.entries.len()),
+                    ));
                     let table = store.tables.get_mut(ti).ok_or(Trap::NoTable)?;
                     let old = table.entries.len();
                     let limit = table.max.map_or(ceiling, |m| m as usize).min(ceiling);
@@ -4463,6 +4481,17 @@ fn exec_memory(frame: &mut Frame, store: &mut Pools, maps: &IndexMaps, instr: &I
     Ok(())
 }
 
+/// What slot `slot`'s siblings hold — the other memories (or tables) of the instance that defined it —
+/// as `size_of(k)` reports each, summed (saturating). `group` is the slot's `(start, len)` run from
+/// `Pools::mem_group` / `table_group`; none (a slot made outside instantiation) has no siblings.
+fn others_in_group(group: Option<(usize, usize)>, slot: usize, size_of: impl Fn(usize) -> usize) -> usize {
+    let Some((start, len)) = group else { return 0 };
+    (start..start.saturating_add(len))
+        .filter(|&k| k != slot)
+        .map(size_of)
+        .fold(0, usize::saturating_add)
+}
+
 fn memory_grow(frame: &mut Frame, store: &mut Pools, maps: &IndexMaps, instr: &Instr) -> Result<()> {
     let Imm::MemIndex(mi) = instr.imm else {
         return Err(Trap::UnsupportedInstruction);
@@ -4470,7 +4499,13 @@ fn memory_grow(frame: &mut Frame, store: &mut Pools, maps: &IndexMaps, instr: &I
     let mi = maps.mem(mi);
     let is64 = store.memories.get(mi).ok_or(Trap::NoMemory)?.is64;
     let delta = frame.pop_mem(is64);
-    let byte_ceiling = store.limits.max_memory_bytes; // read before the &mut borrow below
+    // Read before the &mut borrow below. The defining instance's budget, so what its OTHER memories
+    // hold comes off it (C57: one memory was compared with the whole ceiling).
+    let byte_ceiling = store.limits.max_memory_bytes.saturating_sub(others_in_group(
+        store.mem_group.get(mi).copied(),
+        mi,
+        |k| store.memories.get(k).map_or(0, |m| m.bytes.len()),
+    ));
     let mem = &mut store.memories[mi];
     let old_pages = mem.pages();
     // The ceiling is the validator's, for this memory's page size — one rule, `max_pages`. With
@@ -8994,6 +9029,63 @@ mod tests {
         .unwrap();
         // `memory.grow` reports refusal as -1; it does not trap.
         assert_eq!(as_i32(inst.invoke("g", &[]).unwrap()[0]), -1);
+    }
+
+    /// Letter C57 (rsxtk, 2026-11-30): the ceiling is the instance's, SUMMED over its memories and
+    /// over its tables, at growth as at instantiation. Each grow compared one object with the whole
+    /// ceiling, so two memories could hold twice it. Under a 4-page budget each of two memories may
+    /// grow to 2 pages, but the second's growth past the shared total is refused; tables the same with
+    /// a 10-entry budget. Inverted (the per-object check back), the third and sixth asserts fail.
+    #[test]
+    fn the_growth_ceiling_is_summed_over_an_instances_memories_and_tables() {
+        let md = wat_module(
+            r#"(module (memory $a 1) (memory $b 1) (table $t 1 funcref) (table $u 1 funcref)
+                 (func (export "ga") (param i32) (result i32) (memory.grow $a (local.get 0)))
+                 (func (export "gb") (param i32) (result i32) (memory.grow $b (local.get 0)))
+                 (func (export "tt") (param i32) (result i32) (table.grow $t (ref.null func) (local.get 0)))
+                 (func (export "tu") (param i32) (result i32) (table.grow $u (ref.null func) (local.get 0))))"#,
+        );
+        let mut inst = Instance::new_with(
+            md,
+            Imports::new(),
+            ResourceLimits {
+                max_memory_bytes: 4 * 65536,
+                max_table_elems: 10,
+                ..ResourceLimits::defaults()
+            },
+        )
+        .unwrap();
+        let call = |inst: &mut Instance, f: &str, n: i32| as_i32(inst.invoke(f, &[i32_value(n)]).unwrap()[0]);
+        assert_eq!(call(&mut inst, "ga", 1), 1, "a: 1 -> 2 pages, total 3 of 4");
+        assert_eq!(call(&mut inst, "gb", 1), 1, "b: 1 -> 2 pages, total 4 of 4");
+        assert_eq!(call(&mut inst, "gb", 1), -1, "b: a 5th page in total is refused, though b alone would fit");
+        assert_eq!(call(&mut inst, "tt", 4), 1, "t: 1 -> 5 entries, total 6 of 10");
+        assert_eq!(call(&mut inst, "tu", 4), 1, "u: 1 -> 5 entries, total 10 of 10");
+        assert_eq!(call(&mut inst, "tu", 1), -1, "u: an 11th entry in total is refused, though u alone would fit");
+    }
+
+    /// C57's other half: a memory IMPORTED from another instance counts against its DEFINING instance's
+    /// budget, as at instantiation — not against the importer's, and not twice.
+    #[test]
+    fn an_imported_memory_grows_against_its_defining_instances_budget() {
+        let mut store = Store::with_limits(ResourceLimits { max_memory_bytes: 3 * 65536, ..ResourceLimits::defaults() });
+        let exporter = store
+            .instantiate(wat_module(r#"(module (memory (export "m") 1))"#), Imports::new())
+            .unwrap();
+        let imports = Imports::new().with_instance_memory(exporter, 0);
+        let importer = store
+            .instantiate(
+                wat_module(
+                    r#"(module (import "x" "m" (memory 1)) (memory 2)
+                         (func (export "g") (param i32) (result i32) (memory.grow 0 (local.get 0))))"#,
+                ),
+                imports,
+            )
+            .unwrap();
+        // The importer's own memory (2 pages) is not the exporter's: the imported memory may grow to 3.
+        let g = store.export_func(importer, "g").unwrap();
+        assert_eq!(store.invoke_index(importer, g, &[i32_value(2)]).map(|r| as_i32(r[0])), Ok(1));
+        assert_eq!(store.invoke_index(importer, g, &[i32_value(1)]).map(|r| as_i32(r[0])), Ok(-1));
     }
 
     #[test]

@@ -32,10 +32,11 @@ wasmtime's observable behaviour, and on a corpus of real WASI programs.
 > consume. Handles are checked, so one from the wrong store is refused rather than followed.
 >
 > It also runs **real WASI programs** — `wasmrt wasi prog.wasm`, or just `wasmrt prog.wasm` — with
-> stdio, args, environ (only what `--env` passes), clocks, `random_get` and a **sandboxed filesystem**. A guest reaches only what
+> stdio (the process's own stdin, stdout and stderr), args, environ (only what `--env` passes), clocks, `random_get` and a **sandboxed filesystem**. A guest reaches only what
 > you preopen: `--dir <host>[:<guest>]`, or `--ro-dir` for read-only (which propagates to the whole
 > subtree). With no `--dir`, every path call returns `BADF` — there is no implicit working directory.
-> `--max-memory`, `--max-table-elems` and `--max-iterations` cap what it may consume, and
+> `--max-memory`, `--max-table-elems` and `--max-iterations` cap what it may consume (the first two are
+> totals over all of a module's memories, or all of its tables, when it grows them as when it starts), and
 > `--features <list>` restricts which proposals it may use.
 >
 > **A runaway guest is stopped rather than hanging the host**: one loop back-edge or one tail-call hop

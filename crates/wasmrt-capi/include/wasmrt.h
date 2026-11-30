@@ -370,6 +370,9 @@ wasmrt_error_t *wasmrt_linker_instantiate(wasmrt_linker_t *, wasmrt_store_t *,
 wasmrt_wasi_config_t *wasmrt_wasi_config_new(void);
 void wasmrt_wasi_config_delete(wasmrt_wasi_config_t *);
 
+/* stdout and stderr are the process's by default (these two calls change nothing). stdin is EMPTY
+ * unless inherit_stdin is called: then each fd_read(0) reads the process's stdin on demand
+ * (since 4.1.0; before it, this call was accepted and ignored). */
 void wasmrt_wasi_config_inherit_stdout(wasmrt_wasi_config_t *);
 void wasmrt_wasi_config_inherit_stderr(wasmrt_wasi_config_t *);
 void wasmrt_wasi_config_inherit_stdin(wasmrt_wasi_config_t *);
