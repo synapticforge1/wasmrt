@@ -1,6 +1,6 @@
 # STATE: wasmrt
 
-Updated: 2026-11-30, after W5 (item 9) and W7 were committed, H44 / H46 answered and the leftovers cleared
+Updated: 2026-11-30, after the 4.0.0 review (win-x64 complete; linux-x64 left), on branch `review-4.0.0`
 
 ## Version
 - Released: 3.0.0 on 2026-11-25 (UTC); tag `v3.0.0` on `6f18955`, crates.io (all three crates), Release page by CI
@@ -12,7 +12,7 @@ Updated: 2026-11-30, after W5 (item 9) and W7 were committed, H44 / H46 answered
 
 ## Now
 - W5 CLOSED 2026-11-30: item 9, lazy per-function decode, `b07224e` (peak memory 6-55% lower, compute-bound runs
-  2-6% slower; `review-issues.md` W5 "ITEM 9 BUILT")
+  2-6% slower; W5 "ITEM 9 BUILT", now in the gitignored `cmem/local/review-issues-archive.md`)
 - W7 CLOSED 2026-11-30: the CLI built for wasip1 writes files, `635ac3e` (verified under wasmrt and wasmtime)
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
   and `nightly-2026-11-04` (pinned in `rust-toolchain.toml` and release.yml, the default); gnullvm dropped. Never
@@ -21,6 +21,8 @@ Updated: 2026-11-30, after W5 (item 9) and W7 were committed, H44 / H46 answered
   drive (platforms.md § "How a platform run is made"); wasmrt needs no `cmem/local/test-inputs.txt`
 - Owner words (letter H44, 2026-11-27): "commit", "push" (the working branch), "merge to main", "release"
   (working-rules.md § Owner commands)
+- Review rule (🔒 owner, 2026-11-30): the first check of every review rebuilds the C ABI from HEAD and runs its
+  gate (review-process.md §1a); sent to wazmrt as workspace letter C55 (open)
 - Workspace letters: H44, H46 ANSWERED 2026-11-30 (bullets appended in the workspace's letters, uncommitted there:
   the workspace session commits them); C50, C51 (to wazmrt, unanswered); C52 (to binaryang) ANSWERED 2026-11-27
   (open-work.md R1)
@@ -28,12 +30,14 @@ Updated: 2026-11-30, after W5 (item 9) and W7 were committed, H44 / H46 answered
   the repo root, both from 2026-11-28; the wasip1 CLI build and a wasip1 debug check folder in the shared target dir
 
 ## Review
-- The 3.0.0 release review over `v2.0.2..f17127e`: `Review complete: 52034dc` (review-issues.md, gitignored).
-  W5's and W7's commits are not yet reviewed: the next release's review covers them
+- The 4.0.0 review over `v3.0.0..c64459a` (2026-11-30, branch `review-4.0.0`): B1, B2 (basic, docs) fixed; the
+  re-review EMPTY in all five classes; the full suite PASSED on win-x64. linux-x64 not yet run, so
+  `review-issues.md` still says `Review complete: 52034dc` (the 3.0.0 review) and `review-4.0.0` is not merged
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md
 
 ## Next
-1. W8, before 4.0.0: a linux-x64 run in a test clone, the five-class review over `v3.0.0..HEAD`, the release flow
+1. W8, before 4.0.0: the full suite on linux-x64 in a test clone; then `Review complete:`, the merge of
+   `review-4.0.0` to `main`, and the release flow
 2. R1 / C52: count binaryang's four D1 spellings as a MATCH, then close C52 — on the owner's word
 3. `interop.md` (split 2026-11-25 into 12 files): ⏳ wazmrt mirrors it (R6); the §3.7 limits rows after C50
 

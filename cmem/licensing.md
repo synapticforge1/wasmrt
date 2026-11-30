@@ -21,7 +21,7 @@ derived from wazmrt in design, and that history is real whatever the two project
   the oracle and is unaffected by the split. Adopting *anyone's* code, wazmrt's included, still triggers
   the Adoption Checklist and a ledger entry.
 - 🆕 **2026-10-23: binaryang's shared-definitions DATA is vendored** (`definitions/binaryang/*.json`,
-  pinned at `v1.14.0`), and `crates/wasmrt-core/src/definitions.rs` is generated from it (letter H10;
+  pinned at `v1.14.0` then; `v2.2.0` now, `definitions/binaryang/PIN.json`), and `crates/wasmrt-core/src/definitions.rs` is generated from it (letter H10;
   [shared-definitions.md](shared-definitions.md)). binaryang is the same owner's MIT project. The
   generated `definitions.rs` is test-only; 🔁 **since 2026-10-24 the generated `tables.rs` SHIPS**
   (owner: *"using op codes from binaryang will initially produce some licensing attribution

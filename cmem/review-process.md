@@ -20,6 +20,24 @@ review reads has changed since. A reviewing agent never commits, pushes or relea
 maps on: T9 hardening → "hardening review", T10 bug hunt → "basic review", T12 security → "security
 review", T11 (optimization, the contest's measurement) → "efficiency review" (`archive/roadmap-to-2.0.2.md`).
 
+## 1a. The first check of every review: the C ABI is rebuilt (🔒 owner, 2026-11-30)
+
+> *"One of the items that a reviewer should check is that the c abi is rebuilt, as the first check in this
+> project. and in the wazmrt project."*
+
+Before anything else, every review (each class, first review and re-review) rebuilds the C ABI library from the
+commit under review and runs its gate:
+`RUSTUP_AUTO_INSTALL=0 cargo build --release -p wasmrt-capi --locked`, then `CC=gcc bun scripts/c-gate.ts`
+(`cc` off Windows). The report says whether cargo recompiled `wasmrt-capi` (a recompile: the library was stale
+before the check) and the gate's last line. A library that does not build from HEAD, or a failing C-ABI gate, is
+a finding. The main agent adds this check to every reviewer's brief, ahead of the class's item list.
+
+Why: on 2026-11-30 the built `wasmrt_capi.dll` (09:46, the gate's build) was older than `main`'s last core
+change (`b07224e`, the first-call decode moved out of line); only `cargo build -p wasmrt` had been run since,
+which does not rebuild the C ABI. Two builds in different target dirs are not byte-identical, so comparing
+hashes cannot show a library is current: cargo's own rebuild check and the C-ABI gate can. wazmrt is asked to
+keep the same first check (workspace letter C55).
+
 ## 2. Private data a reviewer never reads
 
 `cmem/local/` (gitignored machine facts and backups) and any sibling's `cmem/local/`;

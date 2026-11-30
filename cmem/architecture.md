@@ -72,8 +72,8 @@ what puts encoding errors at the right stage. 🆕 4.0.0 (W5 item 9, owner 2026-
 decoded list is no longer KEPT — `Code` holds the body's bytes (`Code::body`), and each instance decodes a
 function and its control-flow tables on its first call (`interp` `FuncBody::decoded`, a `OnceCell`;
 `Decoded::first_call`, out of line). A function that never runs costs its bytes, not ~40 B an instruction.
-(From 1.0.0 to 3.0.0 the IR was stored in `Code`, replacing the bytes; measured both ways in
-`review-issues.md` W5.)
+(From 1.0.0 to 3.0.0 the IR was stored in `Code`, replacing the bytes; measured both ways in the W5 log,
+now in the gitignored `cmem/local/review-issues-archive.md`, and in the CHANGELOG.)
 
 **The shared store is the load-bearing T7 shape.** `Store` holds `code: Vec<InstanceData>` and
 `pools: Pools` as **separate fields**, so a cross-instance call borrows two disjoint pieces — no `Rc`, no
