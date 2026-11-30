@@ -10,8 +10,9 @@ where the project stands: [STATE.md](STATE.md); each release's record: [release.
   `v3.0.0..c64459a` (owner, 2026-11-30: "review"): two basic findings (B1 a CHANGELOG claim, B2 the licence ledger's
   binaryang version) fixed, the re-review EMPTY in all five classes, the full suite PASSED on win-x64 and on
   linux-x64 (WSL, owner: "run on linux now"; all 22 gate steps); `Review complete: 19ed10d` (the pushed
-  `review-4.0.0`; `review-issues.md`, "Review for 4.0.0"). LEFT: "merge to main", then the release flow
-  (releasing.md; the two platforms' result lines go in 4.0.0's `release.md` entry). Open measurement, not a blocker: item 9's 2-6%
+  `review-4.0.0`; `review-issues.md`, "Review for 4.0.0"); ✅ merged to `main` at `1dad514` (owner: "merge to
+  main", 2026-11-30). LEFT: the release flow on the owner's "release" (releasing.md; the two platforms' result
+  lines go in 4.0.0's `release.md` entry). Open measurement, not a blocker: item 9's 2-6%
   on compute-bound runs, shared by the call-free steady loop (W5, "ITEM 9 BUILT": moved 2026-11-30 to the
   gitignored `cmem/local/review-issues-archive.md`).
 
