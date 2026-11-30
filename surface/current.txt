@@ -1948,6 +1948,7 @@ rust:wasmrt-core	pub fn wasmrt_core::validate::validate_with_features(&wasmrt_co
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::capture_output(self) -> wasmrt_core::wasi::WasiCtx
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::deterministic([u8; 32]) -> wasmrt_core::wasi::WasiCtx
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::exit_code(&self) -> core::option::Option<i32>
+rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::inherit_stdin(self) -> wasmrt_core::wasi::WasiCtx
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::new() -> core::option::Option<wasmrt_core::wasi::WasiCtx>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::preopen_dir(&mut self, &std::path::Path, &str, u64) -> core::result::Result<i32, i32>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::stderr(&self) -> core::option::Option<&[u8]>
