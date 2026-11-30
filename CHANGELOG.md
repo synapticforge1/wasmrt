@@ -106,6 +106,14 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ### Fixed
 
+- **The CLI built for WASI (`wasm32-wasip1`) can write files.** `wat -o` panicked writing a new
+  file and refused to replace an existing one, under any runtime (wasmtime too). Three calls from
+  Rust's standard library do not work on WASI preview 1: the process id (there is none), a file's
+  read-only flag (WASI reports no permission bits, so every file looked read-only) and copying a
+  file's permissions (unsupported). The temporary file's name now takes a random number from the
+  host there, and the two permission steps are skipped; the host still refuses what it must. On a
+  Unix host a guest can therefore replace a file that is read-only there, since it cannot see the
+  flag.
 - **The freestanding build (`no_std`, `wasm32-unknown-unknown`) compiles again.** The previous
   commit's boxed tables used `Box` without importing it, so only the `std` build compiled.
 - **Validation was quadratic in imports × calls.** Validating each `call` scanned the imports and

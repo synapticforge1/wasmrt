@@ -1469,6 +1469,9 @@ fn write_replacing(path: &std::path::Path, bytes: &[u8], tag: &str) -> std::io::
     let real = resolve_link(path)?;
     let path = real.as_path();
     let old = std::fs::metadata(path).ok();
+    // Not on WASI: preview 1 reports no permission bits, so std calls EVERY file read-only there (`readonly()` is
+    // `mode & 0o222 == 0`); the host's own rename refuses what it must.
+    #[cfg(not(target_os = "wasi"))]
     if old.as_ref().is_some_and(|m| m.permissions().readonly()) {
         return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "the file is read-only"));
     }
@@ -1487,7 +1490,7 @@ fn write_replacing(path: &std::path::Path, bytes: &[u8], tag: &str) -> std::io::
     let mut tries = 0;
     let (tmp, mut f) = loop {
         let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let tmp = dir.join(format!("{TEMP_PREFIX}{tag}{}-{n}", std::process::id()));
+        let tmp = dir.join(format!("{TEMP_PREFIX}{tag}{}-{n}", run_tag()));
         let mut open = std::fs::OpenOptions::new();
         open.write(true).create_new(true);
         #[cfg(unix)]
@@ -1534,6 +1537,8 @@ enum Ready {
 /// user replacing their own file never needs a permission they lack.
 fn prepare_temp(tmp: &std::path::Path, old: Option<&std::fs::Metadata>) -> std::io::Result<Ready> {
     let Some(old) = old else { return Ok(Ready::Rename) };
+    #[cfg(target_os = "wasi")]
+    let _ = (tmp, old); // nothing to carry over: see below
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;
@@ -1544,6 +1549,8 @@ fn prepare_temp(tmp: &std::path::Path, old: Option<&std::fs::Metadata>) -> std::
             return Ok(Ready::InPlace);
         }
     }
+    // Not on WASI: preview 1 has no permission bits to copy, and std's `set_permissions` is ENOSYS there.
+    #[cfg(not(target_os = "wasi"))]
     std::fs::set_permissions(tmp, old.permissions())?;
     Ok(Ready::Rename)
 }
@@ -1567,6 +1574,22 @@ fn write_in_place(path: &std::path::Path, old: &std::fs::Metadata, bytes: &[u8])
 
 /// The temporary files `write_replacing` makes beside a target.
 const TEMP_PREFIX: &str = ".wasmrt-tmp-";
+
+/// This run's number in its temporary files' names: the process id. WASI has no process ids — std's
+/// `process::id` panics on wasip1 ("no pids on this platform") — so there it is a random number from the host
+/// (`RandomState`'s keys come from WASI's `random_get`). The name is created NEW either way, so a clash only
+/// moves on to the next name.
+fn run_tag() -> u64 {
+    #[cfg(not(target_os = "wasi"))]
+    {
+        u64::from(std::process::id())
+    }
+    #[cfg(target_os = "wasi")]
+    {
+        use std::hash::{BuildHasher as _, Hasher as _};
+        std::hash::RandomState::new().build_hasher().finish()
+    }
+}
 
 /// `path` itself, or — when it is a symlink — the file it names. A symlink to nothing is refused: following it
 /// would create a file wherever it points (security re-review, 2026-11-24).
