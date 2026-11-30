@@ -206,3 +206,7 @@ the gitignored `review-issues.md`. On the local branch `review-2.0.2`, uncommitt
   fix for the std::process::id issue", then "yes apply the fix"): `process::id` panics on WASI, every WASI file
   looked read-only, `set_permissions` is ENOSYS. ✅ CLOSED 2026-11-30: `635ac3e` (verified under wasmrt and
   wasmtime; `review-issues.md` W5, "W7"). Not checked: `pin` on WASI (`File::try_lock`).
+- **W8 — before 4.0.0**: the five-class review over `v3.0.0..c64459a` (B1, B2 fixed; re-review EMPTY; full suite on
+  win-x64 and linux-x64), merged to `main` at `1dad514`; the notes re-reviewed EMPTY (`Review complete: 8b1d7cb`).
+  ✅ CLOSED 2026-11-30: 4.0.0 released (owner: "release", "Major: 4.0.0"; CI run 46458609956; crates.io 4.0.0 ×3;
+  read back as a user) — release.md.

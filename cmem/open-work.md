@@ -6,15 +6,12 @@ where the project stands: [STATE.md](STATE.md); each release's record: [release.
 
 ## Open
 
-- **W8 — before 4.0.0 (MAJOR: `6373cb9`, `b07224e` change the public API):** ✅ the five-class review over
-  `v3.0.0..c64459a` (owner, 2026-11-30: "review"): two basic findings (B1 a CHANGELOG claim, B2 the licence ledger's
-  binaryang version) fixed, the re-review EMPTY in all five classes, the full suite PASSED on win-x64 and on
-  linux-x64 (WSL, owner: "run on linux now"; all 22 gate steps); `Review complete: 19ed10d` (the pushed
-  `review-4.0.0`; `review-issues.md`, "Review for 4.0.0"); ✅ merged to `main` at `1dad514` (owner: "merge to
-  main", 2026-11-30). LEFT: the release flow on the owner's "release" (releasing.md; the two platforms' result
-  lines go in 4.0.0's `release.md` entry). Open measurement, not a blocker: item 9's 2-6%
-  on compute-bound runs, shared by the call-free steady loop (W5, "ITEM 9 BUILT": moved 2026-11-30 to the
-  gitignored `cmem/local/review-issues-archive.md`).
+- **W9 — item 9's cost on compute-bound runs, unexplained** (an open measurement, not a defect): with lazy decode,
+  compute-bound runs measured 2-6% slower than the build before it (best of 11 on a loaded machine), and the bench's
+  call-free steady loop showed a similar dip (best 371-377 vs 387-396 Mops/s, means even), so the cause looks like
+  code layout rather than the per-call check (W5, "ITEM 9 BUILT", in the gitignored
+  `cmem/local/review-issues-archive.md`). 4.0.0 as a whole is faster than 3.0.0 (steady 322-404 vs 271-283 Mops/s).
+  Next, if the owner wants it: measure on a quiet machine, then try the layout.
 
 ## To relay — wasmrt cannot write there
 

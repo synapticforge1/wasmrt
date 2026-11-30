@@ -60,6 +60,15 @@ Other platforms: not yet tested.
   (583,680, +13.3%) — `opt-level = "s"` measured +11.2% / +11.1% on its own. Speed (bench, three A/B rounds): cold
   start 1.80–1.81 ms (2.50–2.59), steady 322–404 Mops/s (271–283), toy cold start within noise. Both binaries import
   only Windows-provided DLLs; the CLI runs from an empty folder on a system-only `PATH`.
+- **The run** (after the bump `3f6ae64`, pushed by `release.ts` after `gate --release` 26 / 26; the notes re-reviewed
+  to EMPTY first, `Review complete: 8b1d7cb`): workflow run `46458609956`, all four jobs success (checks, tag,
+  release, publish). Tag `v4.0.0` (annotated, `3f781ea`, by `github-actions[bot]`) on `3f6ae64`, read back with
+  `ls-remote`; the Release page `v4.0.0` by `github-actions[bot]`, titled and filled from the CHANGELOG section (no
+  assets); crates.io 4.0.0 for `wasmrt-core`, `wasmrt-capi` and `wasmrt`, none yanked, each published by trusted
+  publishing from run `46458609956` at `3f6ae64` (read back 2026-11-30).
+- **As a user (U10):** `cargo install wasmrt --version 4.0.0 --locked` into a scratch folder: `wasmrt --version`
+  → `wasmrt 4.0.0 (abi 1)`; `wasmrt wat` then `wasmrt run add.wasm add 2 40` → `42`. Released surface recorded
+  (`05a3193`).
 
 ### 3.0.0 — 2026-11-25 — wasmtime's refusals in its words, one-pass load, faster and leaner
 
