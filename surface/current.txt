@@ -1693,6 +1693,7 @@ rust:wasmrt-core	pub fn wasmrt_core::linker::Linker::new() -> wasmrt_core::linke
 rust:wasmrt-core	pub fn wasmrt_core::linker::Linker::resolve(&self, &wasmrt_core::interp::Store, &wasmrt_core::module::Module) -> core::result::Result<wasmrt_core::interp::Imports, wasmrt_core::linker::LinkError>
 rust:wasmrt-core	pub fn wasmrt_core::linker::host_func(impl core::ops::function::Fn(&mut wasmrt_core::interp::Caller<'_>, &[wasmrt_core::interp::Value], &mut [wasmrt_core::interp::Value]) -> wasmrt_core::interp::Result<()> + 'static) -> wasmrt_core::interp::HostFunc
 rust:wasmrt-core	pub fn wasmrt_core::module::Code::clone(&self) -> Self
+rust:wasmrt-core	pub fn wasmrt_core::module::Code::decode_ir(&self) -> wasmrt_core::types::DecodeResult<alloc::vec::Vec<wasmrt_core::opcode::Instr>>
 rust:wasmrt-core	pub fn wasmrt_core::module::Code::eq(&self, &Self) -> bool
 rust:wasmrt-core	pub fn wasmrt_core::module::Code::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 rust:wasmrt-core	pub fn wasmrt_core::module::Code::local_count(&self) -> u64
@@ -2208,8 +2209,8 @@ rust:wasmrt-core	pub wasmrt_core::linker::LinkError::UnknownImport
 rust:wasmrt-core	pub wasmrt_core::linker::LinkError::UnknownImport::module: alloc::string::String
 rust:wasmrt-core	pub wasmrt_core::linker::LinkError::UnknownImport::name: alloc::string::String
 rust:wasmrt-core	pub wasmrt_core::linker::LinkError::UnsupportedImportKind(wasmrt_core::types::ExternKind)
+rust:wasmrt-core	pub wasmrt_core::module::Code::body: alloc::boxed::Box<[u8]>
 rust:wasmrt-core	pub wasmrt_core::module::Code::body_offset: u32
-rust:wasmrt-core	pub wasmrt_core::module::Code::ir: alloc::vec::Vec<wasmrt_core::opcode::Instr>
 rust:wasmrt-core	pub wasmrt_core::module::Code::locals: alloc::vec::Vec<wasmrt_core::module::Local>
 rust:wasmrt-core	pub wasmrt_core::module::CompKind::Array
 rust:wasmrt-core	pub wasmrt_core::module::CompKind::Func
