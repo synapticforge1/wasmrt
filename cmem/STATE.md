@@ -7,7 +7,7 @@ Updated: 2026-11-30, after rsxtk's letters C56 and C57 were built and committed 
   Release page by CI (run `46458609956`); read back as a user (`cargo install wasmrt --version 4.0.0` →
   `wasmrt 4.0.0 (abi 1)`); released surface `05a3193`
 - Previous: 3.0.0 on 2026-11-25. Working branch: `main`
-- Unreleased: W10 (rsxtk's C56 and C57), committed (`519d947`, surface `2fefdb4`), not pushed; one additive API
+- Unreleased: W10 (rsxtk's C56 and C57), committed (`519d947`, surface `2fefdb4`) and pushed; one additive API
   (`WasiCtx::inherit_stdin`), so the next release is MINOR (4.1.0)
 
 ## Now
@@ -45,7 +45,7 @@ Updated: 2026-11-30, after rsxtk's letters C56 and C57 were built and committed 
 `bun scripts/check-cmem.ts` (2026-11-30): only the recorded exception (`best-practices-shared.md` line 114).
 
 ## Waiting on owner
-- "push" (main is ahead of GitHub); W9's call; R1's close; wazmrt's answers to C50, C51 (its mirror), C55 and C58
+- W9's call; R1's close; wazmrt's answers to C50, C51 (its mirror), C55 and C58
 
 ## Read next
 - open-work.md: the open list
