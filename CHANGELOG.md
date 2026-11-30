@@ -19,6 +19,27 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ## [Unreleased]
 
+## [4.0.0] — 2026-11-30 — functions decoded on first call, a 32-byte instruction, faster and leaner
+
+Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)
+Tested on: Ubuntu 26.04.1 LTS under WSL (`linux-x64`)
+Other platforms: not yet tested.
+
+Measured against 3.0.0 built today the same way: in the behaviour corpus and over wasmtk's corpus
+(30,023 accepted pairs) no module changes verdict in either direction, the spec testsuite passes
+64,603 / 0 / 0 over 288 files on both platforms above, and 3.0.0's integration tests pass against
+this release. The CLI is 1,025,536 bytes (3.0.0: 915,968, +12.0%) and the C ABI DLL 661,504 bytes
+(583,680, +13.3%): building for speed as well as size (below) measured +11.2% and +11.1% on its
+own, and the rest came with this release's other changes. The cold start on the 48 KB benchmark
+module is 1.80–1.81 ms (3.0.0: 2.50–2.59) and the steady loop 322–404 Mops/s (271–283); a 105-byte
+module's cold start is within noise (5.1–6.3 µs against 4.3–7.5). These are three A/B rounds in one
+session; compare within a pair.
+
+**A breaking release** for the Rust API only: a decoded instruction is 32 bytes with its large
+immediates boxed, and a module keeps each function body's bytes (`Code::body`) where it kept the
+decoded instructions (`Code::ir`). The C ABI's functions and every module's verdict are unchanged;
+refusals gain wasmtime's offsets and words (below). See Breaking Changes in the README (two rows).
+
 ### Changed
 
 - **Built for speed as well as size: `opt-level = "s"`** (was `"z"`; owner's decision). Measured on

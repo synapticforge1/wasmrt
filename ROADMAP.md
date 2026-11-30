@@ -56,6 +56,7 @@ Legend: ✅ done & verified · 🚧 in progress · ⬜ planned
 | **2.0.1** | Release tooling | the GitHub Release page made through the REST API, not the GitHub CLI; no code changes | ✅ |
 | **2.0.2** | Licence texts + the five-class review | every published crate carries its licence texts and notices; the first release reviewed in five classes and published by CI | ✅ |
 | **3.0.0** | wasmtime's refusals, one-pass load, efficiency | the wasmtime implementation limits measured as needed; refusals in wasmtime's words and almost always at its offset; decode and validation in one pass; function calls ~3× faster and a large module's memory a third to two thirds lower; safe CLI file writes and the pin DB's OS lock; the C ABI store guard; MSRV 1.100 | ✅ |
+| **4.0.0** | Leaner memory, faster start | functions decoded on their first call, a 32-byte decoded instruction (was 64), function types looked up once (validation no longer quadratic in imports × calls), element segments without copies, built for speed as well as size; refusals at wasmtime's offset for every module-level check; the CLI built for WASI writes files | ✅ |
 
 ## What you can do with wasmrt (use-case matrix)
 

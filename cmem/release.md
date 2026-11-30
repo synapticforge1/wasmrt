@@ -29,6 +29,38 @@ round N, date."; no release was made under that rule.)* Releases before 2026-11-
 
 ## Release History
 
+### 4.0.0 — 2026-11-30 — functions decoded on first call, a 32-byte instruction, faster and leaner
+
+A major release (owner, 2026-11-30: "release", level "Major: 4.0.0"). W5's efficiency items: a decoded
+instruction is 32 bytes (was 64) with its large immediates boxed; each function is decoded on its first call
+(`Code::body` + `Code::decode_ir()` replace `Code::ir`), so a large module that runs a small part of itself needs
+far less memory (wasmrt's own CLI built for wasip1, `--version`: 20.6–20.9 → 9.2–9.3 MiB); function types looked
+up once (validation was quadratic in imports × calls); element segments hold no copies; `opt-level = "s"`. Every
+module-level refusal at wasmtime's offset, nearly all in its words. The CLI built for WASI writes files (W7). The C
+ABI's linker may be used from a host callback (documented, proved under Miri). Breaking: the Rust API only (README
+Breaking Changes, two rows).
+
+Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)
+Tested on: Ubuntu 26.04.1 LTS under WSL (`linux-x64`)
+Other platforms: not yet tested.
+
+- **Review:** the five-class review over `v3.0.0..c64459a` (owner: "review", 2026-11-30), each reviewer first
+  rebuilding the C ABI (the owner's new first check, review-process.md §1a): basic B1 (a CHANGELOG claim) and B2
+  (the licence ledger's binaryang version), both documents; hardening, licensing, security, privacy EMPTY. Fixed;
+  re-review 1 EMPTY in all five classes. `Review complete: 19ed10d` (gitignored `review-issues.md`); merged to
+  `main` at `1dad514`.
+- **Platforms verified** (nightly `708c94ef0`, commit `19ed10d`, 2026-11-30; only memory and release notes after):
+  - `win-x64`: workspace 640 / 0, gate 21 / 22 with the fixes uncommitted (publish dry run: dirty tree), 3.0.0's
+    tests 86 / 0, C gate, Miri PASSED, S2 64,603 / 0 / 0 over 288 (0 regressed), carry-forward vs v3.0.0 0 / 0
+    (S1) and 0 / 0 over 30,023 pairs of wasmtk's corpus (S3).
+  - `linux-x64`: workspace 640 / 0 / 1 ignored, gate 22 / 22 (a clean clone), 3.0.0's tests 86 / 0, C gate, Miri
+    PASSED, S2 64,603 / 0 / 0, carry-forward 0 / 0.
+- **Checklist:** floor PATCH by behaviour (0 / 0) and MAJOR by the API (`Code::ir` removed, `Instr`'s fields and
+  `Imm`'s payloads changed). Size: CLI 1,025,536 B (3.0.0 built today the same way: 915,968, +12.0%), DLL 661,504 B
+  (583,680, +13.3%) — `opt-level = "s"` measured +11.2% / +11.1% on its own. Speed (bench, three A/B rounds): cold
+  start 1.80–1.81 ms (2.50–2.59), steady 322–404 Mops/s (271–283), toy cold start within noise. Both binaries import
+  only Windows-provided DLLs; the CLI runs from an empty folder on a system-only `PATH`.
+
 ### 3.0.0 — 2026-11-25 — wasmtime's refusals in its words, one-pass load, faster and leaner
 
 A major release (owner, 2026-11-25: "release 3.0.0"). wasmtime's implementation limits (the measured-needed
