@@ -1493,3 +1493,76 @@ fn module_new_errors_carry_the_byte_offset() {
     assert_eq!(msg, "invalid module at offset 26: type mismatch: expected i32, found i64");
     wasmrt_engine_delete(engine);
 }
+
+/// The child's flag for [`wasi_config_inherit_stdin_gives_the_guest_the_process_stdin`].
+const STDIN_CHILD: &str = "WASMRT_CAPI_STDIN_CHILD";
+
+/// Letter C56 / 4.1.0 review B1: `wasmrt_wasi_config_inherit_stdin` reaches the guest — it was accepted and ignored
+/// until 4.1.0. A test cannot feed its own process's stdin, so this test runs ITSELF as a child, with a piped stdin
+/// and [`STDIN_CHILD`] set; the child takes the C ABI path and its guest echoes what it read to stdout, which the
+/// parent checks. Inverted (the flag not wired in `wasmrt_linker_define_wasi`), the child prints nothing and this
+/// fails. Not under Miri, which cannot start a process (`bun scripts/miri-gate.ts` runs this crate's tests).
+#[test]
+#[cfg_attr(miri, ignore = "Miri cannot spawn the child process")]
+fn wasi_config_inherit_stdin_gives_the_guest_the_process_stdin() {
+    use std::io::Write as _;
+    if std::env::var_os(STDIN_CHILD).is_some() {
+        echo_stdin_through_the_c_abi();
+        return;
+    }
+    let mut child = std::process::Command::new(std::env::current_exe().expect("the test binary"))
+        .args([
+            "--exact",
+            "tests::wasi_config_inherit_stdin_gives_the_guest_the_process_stdin",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(STDIN_CHILD, "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn the child");
+    child.stdin.take().unwrap().write_all(b"hi through the C ABI\n").unwrap(); // dropped: EOF after it
+    // Bounded: a child that never finishes is killed, not waited on forever.
+    let started = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed() > std::time::Duration::from_secs(60) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the child did not finish in 60 s");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let out = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "child failed: {stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("hi through the C ABI\n"), "the guest did not echo its stdin: {stdout:?}");
+}
+
+/// The child's half: a WASI config with `inherit_stdin`, then a guest whose `_start` reads up to 100 bytes from fd 0
+/// with one `fd_read` and writes them to fd 1 (the process's stdout, which the parent reads).
+fn echo_stdin_through_the_c_abi() {
+    let f = Fixture::new(
+        r#"(module
+          (import "wasi_snapshot_preview1" "fd_read" (func $r (param i32 i32 i32 i32) (result i32)))
+          (import "wasi_snapshot_preview1" "fd_write" (func $w (param i32 i32 i32 i32) (result i32)))
+          (memory (export "memory") 1)
+          (func (export "_start")
+            (i32.store (i32.const 0) (i32.const 64)) (i32.store (i32.const 4) (i32.const 100))
+            (drop (call $r (i32.const 0) (i32.const 0) (i32.const 1) (i32.const 8)))
+            (i32.store (i32.const 4) (i32.load (i32.const 8)))
+            (drop (call $w (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 12)))))"#,
+    );
+    let cfg = wasmrt_wasi_config_new();
+    wasmrt_wasi_config_inherit_stdin(cfg);
+    let e = wasmrt_linker_define_wasi(f.linker, cfg);
+    assert!(e.is_null(), "define_wasi failed: {}", msg_of_err(e));
+    wasmrt_wasi_config_delete(cfg);
+    let inst = f.instantiate();
+    let start = f.func(inst, "_start");
+    let mut trap: *mut wasmrt_trap = core::ptr::null_mut();
+    let e = wasmrt_func_call(f.store, start, core::ptr::null(), 0, core::ptr::null_mut(), 0, &raw mut trap);
+    assert!(e.is_null(), "call failed: {}", msg_of_err(e));
+    assert!(trap.is_null(), "trap: {}", msg_of_trap(trap));
+}

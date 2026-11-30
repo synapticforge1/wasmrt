@@ -1,6 +1,6 @@
 # Divergences — the port's intentional differences
 
-What wasmrt does differently from its Zig origin on purpose, T0–T6. Last verified: 2026-11-20. Split out on 2026-11-20 (memory guide, letter H38); the
+What wasmrt does differently from its Zig origin on purpose, T0–T6. Last verified: 2026-11-30. Split out on 2026-11-20 (memory guide, letter H38); the
 sections below are moved verbatim.
 
 ## Port notes / intentional divergences (T0–T6)
@@ -114,6 +114,10 @@ sections below are moved verbatim.
   backtraces remains (T8). The `fc`/`gc` reverse maps landed with the assembler and the SIMD/atomic
   natural-align tables with the validation arms, both in v0.7.0; `natural_align_log2` landed at T4.
 - No real wasmrt *bugs* logged yet. Each release is parity-gated (ported oracle vectors) + clippy-clean.
+- 🆕 **2026-11-30 (4.1.0 review B2): one `fd_read(0)` fills ONE iovec of a live stdin; wazmrt fills several.** With
+  iovecs [0, 4, 4] over `abcdefghij` wasmrt reads 4 (`abcd`), as wasmtime does; wazmrt reads 8. Both are valid
+  WASI (a read may return less than asked). wasmrt's choice: a second read would block an interactive guest
+  that already has its line (`wasi/mod.rs` `fd_read_live_stdin`). Relayed with the growth ceilings in letter C58.
 
 ## Inherited from wazmrt — relevant to the port
 
