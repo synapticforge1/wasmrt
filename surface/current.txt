@@ -86,6 +86,7 @@ c	void wasmrt_config_all_features(wasmrt_config_t *, bool)
 c	void wasmrt_config_delete(wasmrt_config_t *)
 c	void wasmrt_config_set_max_call_depth(wasmrt_config_t *, uint32_t)
 c	void wasmrt_config_set_max_exception_boxes(wasmrt_config_t *, uint64_t)
+c	void wasmrt_config_set_max_gc_bytes(wasmrt_config_t *, uint64_t)
 c	void wasmrt_config_set_max_gc_objects(wasmrt_config_t *, uint64_t)
 c	void wasmrt_config_set_max_iterations(wasmrt_config_t *, uint64_t)
 c	void wasmrt_config_set_max_memory_bytes(wasmrt_config_t *, uint64_t)
@@ -126,6 +127,7 @@ cli	--allow-symlink
 cli	--dir <host>[:<guest>]
 cli	--env KEY=VALUE
 cli	--features <list>
+cli	--max-gc-bytes <size>
 cli	--max-iterations <count>
 cli	--max-memory <size>
 cli	--max-table-elems <count>
@@ -156,6 +158,7 @@ rust:wasmrt-capi	#[no_mangle] pub c fn wasmrt_capi::wasmrt_config_new() -> *mut 
 rust:wasmrt-capi	#[no_mangle] pub c fn wasmrt_capi::wasmrt_config_set_feature(*mut wasmrt_capi::wasmrt_config, u32, bool) -> bool
 rust:wasmrt-capi	#[no_mangle] pub c fn wasmrt_capi::wasmrt_config_set_max_call_depth(*mut wasmrt_capi::wasmrt_config, u32)
 rust:wasmrt-capi	#[no_mangle] pub c fn wasmrt_capi::wasmrt_config_set_max_exception_boxes(*mut wasmrt_capi::wasmrt_config, u64)
+rust:wasmrt-capi	#[no_mangle] pub c fn wasmrt_capi::wasmrt_config_set_max_gc_bytes(*mut wasmrt_capi::wasmrt_config, u64)
 rust:wasmrt-capi	#[no_mangle] pub c fn wasmrt_capi::wasmrt_config_set_max_gc_objects(*mut wasmrt_capi::wasmrt_config, u64)
 rust:wasmrt-capi	#[no_mangle] pub c fn wasmrt_capi::wasmrt_config_set_max_iterations(*mut wasmrt_capi::wasmrt_config, u64)
 rust:wasmrt-capi	#[no_mangle] pub c fn wasmrt_capi::wasmrt_config_set_max_memory_bytes(*mut wasmrt_capi::wasmrt_config, u64)
@@ -1454,8 +1457,10 @@ rust:wasmrt-core	pub const wasmrt_core::features::Feature::ALL: [wasmrt_core::fe
 rust:wasmrt-core	pub const wasmrt_core::features::RELAXED_SIMD_FIRST: u32
 rust:wasmrt-core	pub const wasmrt_core::features::RELAXED_SIMD_LAST: u32
 rust:wasmrt-core	pub const wasmrt_core::interp::EXTERN_TAG: wasmrt_core::interp::Value
+rust:wasmrt-core	pub const wasmrt_core::interp::GC_HEADER_BYTES: usize
 rust:wasmrt-core	pub const wasmrt_core::interp::HOST_TAG: wasmrt_core::interp::Value
 rust:wasmrt-core	pub const wasmrt_core::interp::NULL_REF: wasmrt_core::interp::Value
+rust:wasmrt-core	pub const wasmrt_core::interp::TABLE_ENTRY_BYTES: usize
 rust:wasmrt-core	pub const wasmrt_core::module::DEFAULT_PAGE_SIZE_LOG2: u32
 rust:wasmrt-core	pub const wasmrt_core::opcode::Op::ALL: &'static [wasmrt_core::opcode::Op]
 rust:wasmrt-core	pub const wasmrt_core::pin::HEX_LEN: usize
@@ -1670,6 +1675,7 @@ rust:wasmrt-core	pub fn wasmrt_core::interp::as_i64(wasmrt_core::interp::Value) 
 rust:wasmrt-core	pub fn wasmrt_core::interp::externalize(wasmrt_core::interp::Value) -> wasmrt_core::interp::Value
 rust:wasmrt-core	pub fn wasmrt_core::interp::f32_value(f32) -> wasmrt_core::interp::Value
 rust:wasmrt-core	pub fn wasmrt_core::interp::f64_value(f64) -> wasmrt_core::interp::Value
+rust:wasmrt-core	pub fn wasmrt_core::interp::gc_storage_bytes(wasmrt_core::module::StorageType) -> usize
 rust:wasmrt-core	pub fn wasmrt_core::interp::host_ref(u64) -> wasmrt_core::interp::Value
 rust:wasmrt-core	pub fn wasmrt_core::interp::i32_value(i32) -> wasmrt_core::interp::Value
 rust:wasmrt-core	pub fn wasmrt_core::interp::i64_value(i64) -> wasmrt_core::interp::Value
@@ -2145,6 +2151,7 @@ rust:wasmrt-core	pub wasmrt_core::interp::Memory::page_size_log2: u32
 rust:wasmrt-core	pub wasmrt_core::interp::Memory::shared: bool
 rust:wasmrt-core	pub wasmrt_core::interp::ResourceLimits::max_call_depth: usize
 rust:wasmrt-core	pub wasmrt_core::interp::ResourceLimits::max_exn_boxes: usize
+rust:wasmrt-core	pub wasmrt_core::interp::ResourceLimits::max_gc_bytes: usize
 rust:wasmrt-core	pub wasmrt_core::interp::ResourceLimits::max_gc_objects: usize
 rust:wasmrt-core	pub wasmrt_core::interp::ResourceLimits::max_iterations: u64
 rust:wasmrt-core	pub wasmrt_core::interp::ResourceLimits::max_memory_bytes: usize
