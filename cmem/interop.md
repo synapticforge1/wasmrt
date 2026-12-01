@@ -1,6 +1,9 @@
 # interop.md — the **wasmrt ⇄ wazmrt swappability contract**
 
-**CONTRACT VERSION: 41 — wazmrt LEADS (owner, 2026-08-19).** **v41 (2026-10-26): record-only — §3.1 `.wat` pins: a
+**CONTRACT VERSION: 42 — wazmrt LEADS (owner, 2026-08-19).** 🔒 **v42 (2026-12-01): §2.2 `--max-memory` / `--max-table-elems`
+and §3.7 — each is a TOTAL per instance AT GROWTH as at instantiation, summed over the memories (tables) of the
+instance that DEFINED them (letter C58; wasmrt 4.1.0, wazmrt `main`, unreleased)** ⏳ PENDING MIRROR. **v41 (2026-10-26):
+record-only — §3.1 `.wat` pins: a
 `(@custom "name" …)` is the only `name` section on BOTH runtimes now (wazmrt `852ff84`, I8 on wasm-tools 1.262); and
 every version through v40 is MIRRORED (the two copies' SHA-256 equal, wasmrt `2ee6628`) — the ⏳ marks on v18–v40 record
 each row's state when written** ⏳ PENDING MIRROR. **v40 (2026-10-24): a correction to v39 — wazmrt did NOT meet D2's

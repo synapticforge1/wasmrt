@@ -4,6 +4,20 @@
 
 ## 6. Change log
 
+- **42** ⏳
+  - date: 2026-12-01
+  - change: 🔒 **§2.2 `--max-memory` / `--max-table-elems` and §3.7: each ceiling is a TOTAL per instance AT GROWTH as
+    at instantiation** — a `memory.grow` (`table.grow`) sums the memories (tables) of the instance that DEFINED the one
+    growing, so an imported memory counts where it was defined. Both runtimes summed at instantiation; at growth both
+    compared the one object with the whole ceiling, so two memories could each grow to nearly the ceiling (rsxtk,
+    letter C57). wasmrt fixed it in 4.1.0 (2026-11-30) and asked wazmrt (letter C58; owner 2026-12-01: "yes").
+    wazmrt: a per-instance `Budget` the defined objects point at (`src/interp.zig`), tests `C58: memory.grow and
+    table.grow are summed …` and `C58: an imported memory grows against its defining instance's budget`
+    (`src/wat.zig`), each failing on the old check (a mutant per kind). Measured with C58's `two_wasi.wat`:
+    `64M` / `1000` → exit 0, `128M` / `2000` → 11, as on wasmrt; `64M` / `2000` → 1 and `128M` / `1000` → 10 show
+    each kind summed on its own. wazmrt's release waits for letter H47's step 1 (owner: "C58: wait on H47"), so
+    the ceilings change once. A host-made memory or table has no defining instance: wazmrt checks it alone
+    against the instance growing it; wasmrt to confirm its own. Written by wazmrt (the pen); wasmrt's copy is at v41.
 - **41** ⏳
   - date: 2026-10-26
   - change: **Record-only. (1) §3.1 `.wat` pins and workspace I8: a `(@custom "name" …)` annotation IS the `name`

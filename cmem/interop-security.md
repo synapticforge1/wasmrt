@@ -229,8 +229,14 @@ come from root.
 
 | ceiling | default | status |
 | --- | --- | --- |
-| max linear memory | **`1 << 30`** (1 GiB) | ✅ **AGREED** — verified in both, 2026-08-19 |
-| max table elements | **`1 << 27`** (128 M) | ✅ **AGREED** — verified in both, 2026-08-19 |
+| max linear memory | **`1 << 30`** (1 GiB) | ✅ **AGREED** — verified in both, 2026-08-19; v42: summed at growth too |
+| max table elements | **`1 << 27`** (128 M) | ✅ **AGREED** — verified in both, 2026-08-19; v42: summed at growth too |
+
+🔒 **v42 (2026-12-01, letter C58):** both memory and table ceilings are a TOTAL per instance, at growth as at
+instantiation: a grow sums the memories (tables) of the instance that DEFINED the one growing, so an imported memory
+counts where it was defined. A memory or table the HOST made has no defining instance and is checked alone against
+the instance growing it (wazmrt; wasmrt to confirm its own). wasmrt 4.1.0; wazmrt on `main`, unreleased (it ships with
+letter H47's step 1).
 | max call depth | **512** | ✅ **AGREED** — verified in both, 2026-08-19 |
 | an execution bound (non-termination) | **`1 << 30` iterations** per top-level call | ⚠️⚠️ **DIVERGENT AND LIVE — wazmrt shipped it 2026-08-19, wasmrt has nothing. See §3.7a.** |
 

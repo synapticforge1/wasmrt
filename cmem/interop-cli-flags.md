@@ -51,10 +51,18 @@
   - wasmrt: ✅ (measured 2026-10-24)
   - status: ✅ **AGREED (v35).** `1M` refuses a 2 MiB memory and `4M` admits it, rc 1 / rc 0 on both; an unparseable size
     (`lots`) is rc 1 on both
+  - 🔒 **v42 (2026-12-01, letter C58): the size is a TOTAL per instance, at `memory.grow` as at instantiation** — summed
+    over the memories of the instance that DEFINED them; an imported memory grows against its definer's budget. Until
+    v42 both runtimes compared the ONE memory growing with the whole ceiling. wasmrt: ✅ 4.1.0. wazmrt: ✅ on `main`,
+    unreleased (it ships with letter H47's step 1). Measured with C58's `two_wasi.wat` (two 1-page memories, each grown
+    by 600): `--max-memory 64M` refuses the second grow, `128M` grants it — exit 0 / 11 on both
 - `--max-table-elems <count>`
   - wazmrt: ✅
   - wasmrt: ✅ (measured 2026-10-24)
   - status: ✅ **AGREED (v35).** `10` refuses a 100-entry table and `1000` admits it, on both
+  - 🔒 **v42 (2026-12-01, letter C58): the count is a TOTAL per instance, at `table.grow` as at instantiation**, summed
+    over the tables of the defining instance, the same rule as `--max-memory`. C58's module, tables grown by 600 each:
+    `1000` refuses the second grow, `2000` grants it, on both. wazmrt: ✅ on `main`, unreleased
 - `--features <list>`
   - wazmrt: 🔒🆕 **v39 (2026-10-24): the VALUE-TYPE rule is D2 2.2.0's `typeRules`** (wasm-tools 1.262's rule; owner:
     "wasm-tools' rule"). **wazmrt reads it from its definitions copy.** Every rule group needs ANY one of its features
