@@ -42,6 +42,7 @@ static const any_fn SYMBOLS[] = {
     (any_fn)wasmrt_config_set_max_memory_bytes,
     (any_fn)wasmrt_config_set_max_table_elements,
     (any_fn)wasmrt_config_set_max_gc_objects,
+    (any_fn)wasmrt_config_set_max_gc_bytes,
     (any_fn)wasmrt_config_set_max_exception_boxes,
     (any_fn)wasmrt_config_set_max_call_depth,
     (any_fn)wasmrt_config_set_max_iterations,

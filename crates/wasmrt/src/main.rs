@@ -125,6 +125,8 @@ struct HostFlags {
     env: Vec<(String, String)>,
     max_memory: Option<usize>,
     max_table_elems: Option<usize>,
+    /// `--max-gc-bytes <size>` (letter H47, 5.0.0): the GC objects' notional bytes.
+    max_gc_bytes: Option<usize>,
     /// `--max-iterations <count>`; `0` means unlimited at the CLI.
     max_iterations: Option<u64>,
     features: Option<Features>,
@@ -139,6 +141,7 @@ impl HostFlags {
         self.allow_symlink |= other.allow_symlink;
         self.max_memory = self.max_memory.or(other.max_memory);
         self.max_table_elems = self.max_table_elems.or(other.max_table_elems);
+        self.max_gc_bytes = self.max_gc_bytes.or(other.max_gc_bytes);
         self.max_iterations = self.max_iterations.or(other.max_iterations);
         // `--features` is refused after the path, so at most one run can carry it.
         self.features = self.features.or(other.features);
@@ -162,6 +165,9 @@ impl HostFlags {
         }
         if let Some(t) = self.max_table_elems {
             l.max_table_elems = t;
+        }
+        if let Some(g) = self.max_gc_bytes {
+            l.max_gc_bytes = g;
         }
         if let Some(n) = self.max_iterations {
             l.max_iterations = n;
@@ -797,8 +803,8 @@ struct Preopen {
 /// The host-flag names that are an ERROR when they appear in a GUEST position.
 ///
 /// 🔒 `interop.md` §2.4a as amended by the owner (v26, v28; mirrored 2026-10-23). The list is
-/// EXACT and measured, not derived: these are the eleven names wazmrt refuses after the first
-/// guest word, rc 1. It passes `--features` (its position rule is §2.4b's, and a guest's own
+/// EXACT and measured, not derived: the eleven names wazmrt refused after the first guest word, rc 1
+/// (2026-10-23), and since 5.0.0 a twelfth, `--max-gc-bytes` (letter H47; to measure on wazmrt). It passes `--features` (its position rule is §2.4b's, and a guest's own
 /// `--features mvp` must never narrow the language the HOST accepts), `--help`/`--version`/`-h`/
 /// `-v` (first-argument-only, §2.4), and every `--name=value` spelling.
 const GUEST_POSITION_REFUSED: &[&str] = &[
@@ -807,6 +813,9 @@ const GUEST_POSITION_REFUSED: &[&str] = &[
     "--env",
     "--max-memory",
     "--max-table-elems",
+    // The twelfth (letter H47, 5.0.0): a host ceiling like the two above, so refused in a guest position
+    // as they are; wazmrt adds the same flag (contract v43) — measured on it once it has it.
+    "--max-gc-bytes",
     "--max-iterations",
     "--pins",
     "--verify",
@@ -929,17 +938,17 @@ fn take_dir_flags(
             i += 2;
             continue;
         }
-        if args[i] == "--max-memory" || args[i] == "--max-table-elems" {
+        if args[i] == "--max-memory" || args[i] == "--max-table-elems" || args[i] == "--max-gc-bytes" {
             let Some(v) = args.get(i + 1) else {
                 return Err(format!("{} needs a size", args[i]));
             };
             let Some(n) = parse_size(v) else {
                 return Err(format!("{} {v}: expected a size like 512M or 2G", args[i]));
             };
-            if args[i] == "--max-memory" {
-                hf.max_memory = Some(n);
-            } else {
-                hf.max_table_elems = Some(n);
+            match args[i].as_str() {
+                "--max-memory" => hf.max_memory = Some(n),
+                "--max-table-elems" => hf.max_table_elems = Some(n),
+                _ => hf.max_gc_bytes = Some(n),
             }
             i += 2;
             continue;
@@ -1934,8 +1943,10 @@ fn print_help() {
            --env KEY=VALUE             set one variable for the guest (repeatable; the guest\n                                \
            sees ONLY these, none of the host's; a repeated KEY\n                                \
            replaces the earlier one)\n    \
-           --max-memory <size>         linear-memory ceiling (e.g. 512M, 2G)\n    \
+           --max-memory <size>         byte budget for the memories and tables together,\n                                \
+           8 bytes a table entry (e.g. 512M, 2G)\n    \
            --max-table-elems <count>   table-entry ceiling\n    \
+           --max-gc-bytes <size>       GC objects' bytes (8 per object + their fields)\n    \
            --max-iterations <count>    stop a guest that never returns (default 1G, 0 = off;\n                                \
            one iteration = one loop back-edge or one tail call)\n\n\
          With no --dir, every path call returns BADF — there is no implicit cwd.\n\n\

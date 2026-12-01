@@ -105,10 +105,24 @@ const DEFAULT_MAX_CALL_DEPTH: usize = 512;
 /// `return_call.wast`'s million-hop chain, so `1<<30` is ~1000x the measured peak (`cmem/testing.md`).
 const DEFAULT_MAX_ITERATIONS: u64 = 1 << 30;
 
-/// Default ceiling on total linear memory per instance (summed across memories), applied at
-/// instantiation and at `memory.grow`. A tiny module can declare gigabytes, so this bounds a
-/// hostile input. 1 GiB is far above any realistic guest.
+/// Default ceiling on the bytes an instance holds — its memories' bytes plus [`TABLE_ENTRY_BYTES`] per
+/// table entry (letter H47, 5.0.0) — applied at instantiation and at `memory.grow` / `table.grow`. A tiny
+/// module can declare gigabytes, so this bounds a hostile input. 1 GiB is far above any realistic guest.
 const DEFAULT_MAX_MEMORY_BYTES: usize = 1 << 30;
+
+/// What one table entry costs against [`ResourceLimits::max_memory_bytes`]: one pointer on the 64-bit
+/// platforms, a number fixed in the contract with wazmrt (letter H47, `interop-security.md` §3.7), not
+/// read from the host — wasmrt's own slot is a 16-byte `Value`.
+pub const TABLE_ENTRY_BYTES: usize = 8;
+
+/// The notional header of one GC object against [`ResourceLimits::max_gc_bytes`] (letter H47): with each
+/// field's declared width ([`gc_storage_bytes`]) it is the size both runtimes charge, whatever each stores.
+pub const GC_HEADER_BYTES: usize = 8;
+
+/// Default ceiling on the notional bytes of a store's GC objects (letter H47, 5.0.0). Notional, not
+/// stored: wasmrt keeps every field and element in a 16-byte slot, so an `i8` array of this size takes up
+/// to 16 times it; 256 MiB keeps that within 4 GiB. Proposed to wazmrt for the contract row (v43).
+const DEFAULT_MAX_GC_BYTES: usize = 1 << 28;
 
 /// Default ceiling on total defined-table entries per instance. Each entry is an eagerly
 /// allocated `Value`, so a tiny module's unvalidated `min` (up to 2^32-1) could otherwise
@@ -322,14 +336,23 @@ const DEFAULT_MAX_EXN_BOXES: usize = 1 << 20;
 /// actually asks for the memory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResourceLimits {
-    /// Total linear-memory bytes an instance may hold, summed across its memories.
+    /// The ONE byte budget of an instance (letter H47, 5.0.0): its memories' bytes plus
+    /// [`TABLE_ENTRY_BYTES`] per table entry, summed over the memories and tables it DEFINES, at
+    /// instantiation and at every `memory.grow` / `table.grow`. Until 5.0.0 it counted memories only.
     pub max_memory_bytes: usize,
-    /// Total table entries an instance may hold, summed across its tables.
+    /// Total table entries an instance may hold, summed across its tables — an extra ceiling on top of
+    /// the byte budget, kept so a command line that sets it still means what it meant.
     pub max_table_elems: usize,
     /// Maximum guest call depth before [`Trap::CallStackExhausted`].
     pub max_call_depth: usize,
-    /// Maximum live GC objects before [`Trap::GcHeapExhausted`].
+    /// Maximum GC objects ever allocated in the store before [`Trap::GcHeapExhausted`] (nothing is
+    /// freed: there is no collector).
     pub max_gc_objects: usize,
+    /// 🆕 5.0.0 (letter H47): maximum NOTIONAL bytes of the store's GC objects before
+    /// [`Trap::GcHeapExhausted`] — [`GC_HEADER_BYTES`] per object plus each field's or element's declared
+    /// width ([`gc_storage_bytes`]), the size wazmrt charges too. A separate ceiling from
+    /// `max_memory_bytes`; checked BEFORE an array's elements are allocated.
+    pub max_gc_bytes: usize,
     /// Maximum live boxed exceptions before [`Trap::ExnStoreExhausted`].
     pub max_exn_boxes: usize,
     /// Iteration budget for one top-level invocation — loop back-edges plus tail-call hops —
@@ -351,6 +374,7 @@ impl ResourceLimits {
             max_table_elems: DEFAULT_MAX_TABLE_ELEMS,
             max_call_depth: DEFAULT_MAX_CALL_DEPTH,
             max_gc_objects: DEFAULT_MAX_GC_OBJECTS,
+            max_gc_bytes: DEFAULT_MAX_GC_BYTES,
             max_exn_boxes: DEFAULT_MAX_EXN_BOXES,
             max_iterations: DEFAULT_MAX_ITERATIONS,
         }
@@ -544,14 +568,17 @@ struct Pools {
     globals: Vec<Value>,
     memories: Vec<Memory>,
     tables: Vec<Table>,
-    /// Parallel to `memories`: for each slot, the run `(start, len)` of slots its DEFINING instance's
-    /// memories occupy. [`ResourceLimits::max_memory_bytes`] is that instance's budget summed over the
-    /// run, so `memory.grow` counts the others in it (letter C57, 4.1.0: it compared one memory with the
-    /// whole ceiling, and N memories could hold N times it). An instance's defined memories are appended
-    /// together at instantiation, so the run is contiguous; an imported memory counts where it was defined.
-    mem_group: Vec<(usize, usize)>,
-    /// Parallel to `tables`: the same run for [`ResourceLimits::max_table_elems`] (C57).
-    table_group: Vec<(usize, usize)>,
+    /// Parallel to `memories` / `tables`: each slot's [`Budget`] — that of the instance that DEFINED it (an
+    /// imported memory or table counts where it was defined). Letter C57 (4.1.0) summed each kind at growth;
+    /// letter H47 (5.0.0) joins the two kinds in one byte budget, so a grow of either reads both runs.
+    mem_owner: Vec<usize>,
+    table_owner: Vec<usize>,
+    /// One per instantiation that defined memories or tables: the slot runs they occupy (appended together
+    /// at instantiation, so each run is contiguous).
+    budgets: Vec<Budget>,
+    /// Notional bytes of every GC object allocated in this store ([`gc_object_bytes`]), against
+    /// [`ResourceLimits::max_gc_bytes`]. Only grows: nothing is freed (letter H47, step 3).
+    gc_bytes: usize,
     /// `data_dropped[i]` marks a data segment consumed — active segments are dropped once
     /// instantiation copies them in (§4.5.4); `data.drop` marks a passive one.
     data_dropped: Vec<bool>,
@@ -613,7 +640,41 @@ struct Pools {
     spare_labels: Vec<Vec<Label>>,
 }
 
+/// The memory and table slots one instantiation defined — the unit [`ResourceLimits::max_memory_bytes`]
+/// and [`ResourceLimits::max_table_elems`] are charged to (letters C57, H47).
+#[derive(Clone, Copy, Debug)]
+struct Budget {
+    mems: (usize, usize),
+    tables: (usize, usize),
+}
+
 impl Pools {
+    /// What budget `b` holds against `max_memory_bytes` — its memories' bytes plus [`TABLE_ENTRY_BYTES`]
+    /// per table entry — leaving out the memory `skip_mem` and the table `skip_table` (the one growing),
+    /// saturating. A slot with no budget has none.
+    fn budget_bytes(&self, b: Option<usize>, skip_mem: Option<usize>, skip_table: Option<usize>) -> usize {
+        let Some(b) = b.and_then(|b| self.budgets.get(b)) else { return 0 };
+        let (ms, ml) = b.mems;
+        let mem: usize = (ms..ms.saturating_add(ml))
+            .filter(|&k| Some(k) != skip_mem)
+            .map(|k| self.memories.get(k).map_or(0, |m| m.bytes.len()))
+            .fold(0, usize::saturating_add);
+        mem.saturating_add(self.entries_in(b, skip_table).saturating_mul(TABLE_ENTRY_BYTES))
+    }
+
+    /// The table entries budget `b` holds, leaving out the table `skip` (saturating).
+    fn budget_entries(&self, b: Option<usize>, skip: Option<usize>) -> usize {
+        b.and_then(|b| self.budgets.get(b)).map_or(0, |b| self.entries_in(b, skip))
+    }
+
+    fn entries_in(&self, b: &Budget, skip: Option<usize>) -> usize {
+        let (ts, tl) = b.tables;
+        (ts..ts.saturating_add(tl))
+            .filter(|&k| Some(k) != skip)
+            .map(|k| self.tables.get(k).map_or(0, |t| t.entries.len()))
+            .fold(0, usize::saturating_add)
+    }
+
     /// At most this many spares of each kind are kept…
     const SPARE_MAX: usize = 256;
     /// …and no value vector with more capacity than this: 4,096 values (16 B each) = 64 KiB…
@@ -2170,6 +2231,12 @@ impl Store {
                 .checked_add(min)
                 .filter(|&t| t <= self.pools.limits.max_table_elems)
                 .ok_or(Trap::TableLimitExceeded)?;
+            // …and the ONE byte budget the memories above share with the tables (letter H47, 5.0.0).
+            total_elems
+                .checked_mul(TABLE_ENTRY_BYTES)
+                .and_then(|t| t.checked_add(total_bytes))
+                .filter(|&t| t <= self.pools.limits.max_memory_bytes)
+                .ok_or(Trap::TableLimitExceeded)?;
             // A table declared with an initializer expression (function-references) starts
             // with every entry set to it, not null. Evaluated against the globals resolved
             // so far, exactly as a global's own initializer is.
@@ -2337,11 +2404,17 @@ impl Store {
                     .collect()
             },
         };
-        // Each defined memory / table records its instance's run, for the summed ceiling at growth (C57).
-        let run = (self.pools.memories.len(), memories.len());
-        self.pools.mem_group.extend(core::iter::repeat_n(run, memories.len()));
-        let run = (self.pools.tables.len(), tables.len());
-        self.pools.table_group.extend(core::iter::repeat_n(run, tables.len()));
+        // This instance's defined memories and tables share one budget (letters C57, H47): each slot points at
+        // it, so a grow of any of them sums them all.
+        if !memories.is_empty() || !tables.is_empty() {
+            let b = self.pools.budgets.len();
+            self.pools.budgets.push(Budget {
+                mems: (self.pools.memories.len(), memories.len()),
+                tables: (self.pools.tables.len(), tables.len()),
+            });
+            self.pools.mem_owner.extend(core::iter::repeat_n(b, memories.len()));
+            self.pools.table_owner.extend(core::iter::repeat_n(b, tables.len()));
+        }
         self.pools.memories.extend(memories);
         self.pools.tables.extend(tables);
         self.pools.globals.extend(defined_globals);
@@ -3783,13 +3856,14 @@ fn run(
                     let delta = usize::try_from(frame.pop_table(is64)).unwrap_or(usize::MAX);
                     let init = frame.pop();
                     // Read the ceiling before borrowing the table: `limits` and `tables` are
-                    // sibling fields, so taking `&mut` on one would block reading the other. It is
-                    // the defining instance's budget, so what its OTHER tables hold comes off it (C57).
-                    let ceiling = store.limits.max_table_elems.saturating_sub(others_in_group(
-                        store.table_group.get(ti).copied(),
-                        ti,
-                        |k| store.tables.get(k).map_or(0, |t| t.entries.len()),
-                    ));
+                    // sibling fields, so taking `&mut` on one would block reading the other. Two
+                    // ceilings of the defining instance: its table entries (C57), and its ONE byte
+                    // budget, which its memories share at TABLE_ENTRY_BYTES an entry (H47, 5.0.0).
+                    let b = store.table_owner.get(ti).copied();
+                    let by_entries = store.limits.max_table_elems.saturating_sub(store.budget_entries(b, Some(ti)));
+                    let by_bytes = store.limits.max_memory_bytes.saturating_sub(store.budget_bytes(b, None, Some(ti)))
+                        / TABLE_ENTRY_BYTES;
+                    let ceiling = by_entries.min(by_bytes);
                     let table = store.tables.get_mut(ti).ok_or(Trap::NoTable)?;
                     let old = table.entries.len();
                     let limit = table.max.map_or(ceiling, |m| m as usize).min(ceiling);
@@ -3933,7 +4007,7 @@ fn run(
                         .map(|(k, f)| pack_field(f.storage, frame.vstack[base + k]))
                         .collect();
                     frame.vstack.truncate(base);
-                    let r = alloc_object(store, ctx.inst, ti, obj)?;
+                    let r = alloc_object(store, ctx.module, ctx.inst, ti, obj)?;
                     frame.push(r);
                     pc += 1;
                 }
@@ -3943,7 +4017,7 @@ fn run(
                     };
                     let sf = ctx.module.struct_fields(ti).ok_or(Trap::UndefinedType)?;
                     let obj: Vec<Value> = sf.iter().map(|f| default_field(f.storage)).collect();
-                    let r = alloc_object(store, ctx.inst, ti, obj)?;
+                    let r = alloc_object(store, ctx.module, ctx.inst, ti, obj)?;
                     frame.push(r);
                     pc += 1;
                 }
@@ -3971,7 +4045,7 @@ fn run(
                         sf.iter().map(|f| default_field(f.storage)).collect()
                     };
                     obj.push(desc);
-                    let r = alloc_object(store, ctx.inst, ti, obj)?;
+                    let r = alloc_object(store, ctx.module, ctx.inst, ti, obj)?;
                     frame.push(r);
                     pc += 1;
                 }
@@ -4029,7 +4103,7 @@ fn run(
                     let f = ctx.module.array_field(ti).ok_or(Trap::UndefinedType)?;
                     let len = frame.pop_i32() as u32 as usize;
                     let init = pack_field(f.storage, frame.pop());
-                    let r = alloc_object(store, ctx.inst, ti, vec![init; len])?;
+                    let r = { gc_admit(store, gc_object_bytes(ctx.module, ti, len))?; alloc_object(store, ctx.module, ctx.inst, ti, vec![init; len]) }?;
                     frame.push(r);
                     pc += 1;
                 }
@@ -4039,7 +4113,7 @@ fn run(
                     };
                     let f = ctx.module.array_field(ti).ok_or(Trap::UndefinedType)?;
                     let len = frame.pop_i32() as u32 as usize;
-                    let r = alloc_object(store, ctx.inst, ti, vec![default_field(f.storage); len])?;
+                    let r = { gc_admit(store, gc_object_bytes(ctx.module, ti, len))?; alloc_object(store, ctx.module, ctx.inst, ti, vec![default_field(f.storage); len]) }?;
                     frame.push(r);
                     pc += 1;
                 }
@@ -4053,7 +4127,7 @@ fn run(
                         .map(|k| pack_field(f.storage, frame.vstack[base + k]))
                         .collect();
                     frame.vstack.truncate(base);
-                    let r = alloc_object(store, ctx.inst, type_index, obj)?;
+                    let r = alloc_object(store, ctx.module, ctx.inst, type_index, obj)?;
                     frame.push(r);
                     pc += 1;
                 }
@@ -4481,15 +4555,42 @@ fn exec_memory(frame: &mut Frame, store: &mut Pools, maps: &IndexMaps, instr: &I
     Ok(())
 }
 
-/// What slot `slot`'s siblings hold — the other memories (or tables) of the instance that defined it —
-/// as `size_of(k)` reports each, summed (saturating). `group` is the slot's `(start, len)` run from
-/// `Pools::mem_group` / `table_group`; none (a slot made outside instantiation) has no siblings.
-fn others_in_group(group: Option<(usize, usize)>, slot: usize, size_of: impl Fn(usize) -> usize) -> usize {
-    let Some((start, len)) = group else { return 0 };
-    (start..start.saturating_add(len))
-        .filter(|&k| k != slot)
-        .map(size_of)
-        .fold(0, usize::saturating_add)
+/// The declared width of a GC field or element, in bytes, as the contract with wazmrt counts it (letter
+/// H47): `i8` 1, `i16` 2, `i32` / `f32` 4, `i64` / `f64` 8, `v128` 16, any reference 8.
+#[must_use]
+pub fn gc_storage_bytes(s: crate::module::StorageType) -> usize {
+    use crate::module::StorageType as S;
+    match s {
+        S::I8 => 1,
+        S::I16 => 2,
+        S::Val(v) if v == crate::types::ValType::I32 || v == crate::types::ValType::F32 => 4,
+        S::Val(v) if v == crate::types::ValType::I64 || v == crate::types::ValType::F64 => 8,
+        S::Val(v) if v == crate::types::ValType::V128 => 16,
+        S::Val(_) => 8, // a reference
+    }
+}
+
+/// The notional bytes of a GC object of type `ti` in `module` with `n` fields or elements:
+/// [`GC_HEADER_BYTES`] plus each field's declared width, or the element's width times `n` (saturating).
+fn gc_object_bytes(module: &Module, ti: u32, n: usize) -> usize {
+    let body = match module.comp_types.get(ti as usize) {
+        Some(crate::module::CompType::Struct(fs)) => fs.iter().map(|f| gc_storage_bytes(f.storage)).sum(),
+        Some(crate::module::CompType::Array(f)) => gc_storage_bytes(f.storage).saturating_mul(n),
+        _ => 0,
+    };
+    GC_HEADER_BYTES.saturating_add(body)
+}
+
+/// Would one more GC object of `bytes` notional bytes fit the store's ceilings (the object count and
+/// [`ResourceLimits::max_gc_bytes`])? Checked BEFORE an array's elements are built, so a guest-chosen
+/// length cannot make the host allocate first (letter H47, 5.0.0).
+fn gc_admit(store: &Pools, bytes: usize) -> Result<()> {
+    if store.gc_heap.len() >= store.limits.max_gc_objects
+        || store.gc_bytes.saturating_add(bytes) > store.limits.max_gc_bytes
+    {
+        return Err(Trap::GcHeapExhausted);
+    }
+    Ok(())
 }
 
 fn memory_grow(frame: &mut Frame, store: &mut Pools, maps: &IndexMaps, instr: &Instr) -> Result<()> {
@@ -4499,13 +4600,12 @@ fn memory_grow(frame: &mut Frame, store: &mut Pools, maps: &IndexMaps, instr: &I
     let mi = maps.mem(mi);
     let is64 = store.memories.get(mi).ok_or(Trap::NoMemory)?.is64;
     let delta = frame.pop_mem(is64);
-    // Read before the &mut borrow below. The defining instance's budget, so what its OTHER memories
-    // hold comes off it (C57: one memory was compared with the whole ceiling).
-    let byte_ceiling = store.limits.max_memory_bytes.saturating_sub(others_in_group(
-        store.mem_group.get(mi).copied(),
-        mi,
-        |k| store.memories.get(k).map_or(0, |m| m.bytes.len()),
-    ));
+    // Read before the &mut borrow below. The defining instance's ONE byte budget, so what its OTHER memories
+    // and all its tables hold comes off it (C57 summed the memories; H47, 5.0.0, adds the tables).
+    let byte_ceiling = store
+        .limits
+        .max_memory_bytes
+        .saturating_sub(store.budget_bytes(store.mem_owner.get(mi).copied(), Some(mi), None));
     let mem = &mut store.memories[mi];
     let old_pages = mem.pages();
     // The ceiling is the validator's, for this memory's page size — one rule, `max_pages`. With
@@ -4654,7 +4754,7 @@ fn exec_array_new_seg(
         }
         vals.range(off, end)
     };
-    let r = alloc_object(store, ctx.inst, type_index, fields)?;
+    let r = alloc_object(store, ctx.module, ctx.inst, type_index, fields)?;
     frame.push(r);
     Ok(r)
 }
@@ -4854,11 +4954,15 @@ struct TailCall {
 ///
 /// `owner` is the allocating instance: `type_index` means nothing without it once the object can be
 /// read by another module (see [`HeapObject::owner`]).
-fn alloc_object(store: &mut Pools, owner: usize, type_index: u32, fields: Vec<Value>) -> Result<Value> {
+///
+/// `module` is the owner's: it gives the object's NOTIONAL size ([`gc_object_bytes`]), charged against
+/// [`ResourceLimits::max_gc_bytes`] (letter H47, 5.0.0). An array whose length the guest chooses is also
+/// checked with [`gc_admit`] before its elements are built.
+fn alloc_object(store: &mut Pools, module: &Module, owner: usize, type_index: u32, fields: Vec<Value>) -> Result<Value> {
+    let bytes = gc_object_bytes(module, type_index, fields.len());
+    gc_admit(store, bytes)?;
     let idx = store.gc_heap.len();
-    if idx >= store.limits.max_gc_objects {
-        return Err(Trap::GcHeapExhausted);
-    }
+    store.gc_bytes = store.gc_bytes.saturating_add(bytes);
     store.gc_heap.push(HeapObject {
         owner: owner as u32,
         type_index,
@@ -6831,7 +6935,7 @@ fn eval_const_expr(
                             .map(|(k, f)| pack_field(f.storage, stack[base + k]))
                             .collect();
                         stack.truncate(base);
-                        let v = alloc_object(pools, inst, ti, obj)?;
+                        let v = alloc_object(pools, module, inst, ti, obj)?;
                         stack.push(v);
                     }
                     // struct.new_desc t / struct.new_default_desc t — the descriptor on top.
@@ -6855,7 +6959,7 @@ fn eval_const_expr(
                             sf.iter().map(|f| default_field(f.storage)).collect()
                         };
                         obj.push(desc);
-                        let v = alloc_object(pools, inst, ti, obj)?;
+                        let v = alloc_object(pools, module, inst, ti, obj)?;
                         stack.push(v);
                     }
                     // struct.new_default t
@@ -6863,7 +6967,7 @@ fn eval_const_expr(
                         let ti = r.read_var_u32()?;
                         let sf = module.struct_fields(ti).ok_or(Trap::UndefinedType)?;
                         let obj: Vec<Value> = sf.iter().map(|f| default_field(f.storage)).collect();
-                        let v = alloc_object(pools, inst, ti, obj)?;
+                        let v = alloc_object(pools, module, inst, ti, obj)?;
                         stack.push(v);
                     }
                     // array.new t — (init, len)
@@ -6872,7 +6976,7 @@ fn eval_const_expr(
                         let f = module.array_field(ti).ok_or(Trap::UndefinedType)?;
                         let n = as_i32(stack.pop().ok_or(Trap::ConstantExpr)?) as u32 as usize;
                         let init = pack_field(f.storage, stack.pop().ok_or(Trap::ConstantExpr)?);
-                        let v = alloc_object(pools, inst, ti, vec![init; n])?;
+                        let v = { gc_admit(pools, gc_object_bytes(module, ti, n))?; alloc_object(pools, module, inst, ti, vec![init; n]) }?;
                         stack.push(v);
                     }
                     // array.new_default t — (len)
@@ -6880,7 +6984,7 @@ fn eval_const_expr(
                         let ti = r.read_var_u32()?;
                         let f = module.array_field(ti).ok_or(Trap::UndefinedType)?;
                         let n = as_i32(stack.pop().ok_or(Trap::ConstantExpr)?) as u32 as usize;
-                        let v = alloc_object(pools, inst, ti, vec![default_field(f.storage); n])?;
+                        let v = { gc_admit(pools, gc_object_bytes(module, ti, n))?; alloc_object(pools, module, inst, ti, vec![default_field(f.storage); n]) }?;
                         stack.push(v);
                     }
                     // array.new_fixed t n — n elements already on the stack.
@@ -6894,7 +6998,7 @@ fn eval_const_expr(
                             .map(|&v| pack_field(f.storage, v))
                             .collect();
                         stack.truncate(base);
-                        let v = alloc_object(pools, inst, ti, elems)?;
+                        let v = alloc_object(pools, module, inst, ti, elems)?;
                         stack.push(v);
                     }
                     // The externref bridge — constant per §3.3.11, and `extern.wast` opens with
@@ -9049,7 +9153,9 @@ mod tests {
             md,
             Imports::new(),
             ResourceLimits {
-                max_memory_bytes: 4 * 65536,
+                // 4 pages for the memories plus room for the tables' 10 entries, which share the byte
+                // budget since 5.0.0 (letter H47: 8 bytes an entry) — so the per-KIND sums are what is tested.
+                max_memory_bytes: 4 * 65536 + 10 * TABLE_ENTRY_BYTES,
                 max_table_elems: 10,
                 ..ResourceLimits::defaults()
             },
@@ -9086,6 +9192,79 @@ mod tests {
         let g = store.export_func(importer, "g").unwrap();
         assert_eq!(store.invoke_index(importer, g, &[i32_value(2)]).map(|r| as_i32(r[0])), Ok(1));
         assert_eq!(store.invoke_index(importer, g, &[i32_value(1)]).map(|r| as_i32(r[0])), Ok(-1));
+    }
+
+    /// Letter H47, step 1 (5.0.0): memories and tables share ONE byte budget, `max_memory_bytes`, a table
+    /// entry costing `TABLE_ENTRY_BYTES` (8). Budget: 2 pages. A 1-page memory leaves 65,536 bytes = 8,192
+    /// entries, one of which the table holds: it grows by exactly 8,191, not one more; then the memory cannot
+    /// grow at all, since the table holds the second page's worth. Inverted (tables not in the byte budget),
+    /// the second and fourth asserts fail.
+    #[test]
+    fn memories_and_tables_share_one_byte_budget() {
+        let md = wat_module(
+            r#"(module (memory 1) (table 1 funcref)
+                 (func (export "mg") (param i32) (result i32) (memory.grow (local.get 0)))
+                 (func (export "tg") (param i32) (result i32) (table.grow (ref.null func) (local.get 0))))"#,
+        );
+        let mut inst = Instance::new_with(
+            md,
+            Imports::new(),
+            ResourceLimits { max_memory_bytes: 2 * 65536, ..ResourceLimits::defaults() },
+        )
+        .unwrap();
+        let call = |inst: &mut Instance, f: &str, n: i32| as_i32(inst.invoke(f, &[i32_value(n)]).unwrap()[0]);
+        assert_eq!(call(&mut inst, "tg", 8191), 1, "table 1 -> 8192 entries: 65,536 + 65,536 bytes = the budget");
+        assert_eq!(call(&mut inst, "tg", 1), -1, "one more entry is 8 bytes past it");
+        assert_eq!(call(&mut inst, "mg", 0), 1, "growing by 0 is always granted");
+        assert_eq!(call(&mut inst, "mg", 1), -1, "a second page: the table already holds that page's bytes");
+        // At instantiation too: a 2-page memory and a 1-entry table are 8 bytes past a 2-page budget.
+        let md = wat_module("(module (memory 2) (table 1 funcref))");
+        let limits = ResourceLimits { max_memory_bytes: 2 * 65536, ..ResourceLimits::defaults() };
+        assert_eq!(Instance::new_with(md, Imports::new(), limits).err(), Some(Trap::TableLimitExceeded));
+    }
+
+    /// Letter H47, step 2 (5.0.0): the GC heap is charged NOTIONAL bytes — 8 per object plus each field's or
+    /// element's declared width — against `max_gc_bytes`. An `i8` array of n elements is 8 + n; a struct of
+    /// (i32, i64, f32) is 8 + 4 + 8 + 4 = 24. Inverted (no byte check), the refusals below are granted.
+    #[test]
+    fn the_gc_ceiling_counts_notional_bytes() {
+        let md = wat_module(
+            r#"(module (type $a (array (mut i8))) (type $s (struct (field i32) (field i64) (field f32)))
+                 (func (export "arr") (param i32) (drop (array.new_default $a (local.get 0))))
+                 (func (export "st") (drop (struct.new_default $s))))"#,
+        );
+        let mut inst = Instance::new_with(md, Imports::new(), ResourceLimits { max_gc_bytes: 132, ..ResourceLimits::defaults() })
+            .unwrap();
+        assert_eq!(inst.invoke("arr", &[i32_value(100)]), Ok(vec![]), "8 + 100 = 108 of 132");
+        assert_eq!(inst.invoke("st", &[]), Ok(vec![]), "+ 24 = 132 of 132: exactly the ceiling");
+        assert_eq!(inst.invoke("arr", &[i32_value(0)]), Err(Trap::GcHeapExhausted), "even an empty array's 8-byte header");
+    }
+
+    /// H47 step 2's other half: an array whose length the GUEST chooses is checked BEFORE its elements are
+    /// built. 2^30 `i8` elements are 1 GiB notional, past the 256 MiB default, and would be 16 GiB of
+    /// wasmrt's 16-byte slots: refused, not allocated. Inverted (the check only after building), this test
+    /// tries to allocate 16 GiB.
+    #[test]
+    fn a_huge_array_is_refused_before_it_is_allocated() {
+        let md = wat_module(
+            r#"(module (type $a (array (mut i8)))
+                 (func (export "arr") (param i32) (drop (array.new_default $a (local.get 0)))))"#,
+        );
+        let mut inst = Instance::new(md).unwrap();
+        assert_eq!(inst.invoke("arr", &[i32_value(1 << 30)]), Err(Trap::GcHeapExhausted));
+        assert_eq!(gc_object_bytes_for_test(), 8 + 4 + 8 + 4);
+    }
+
+    /// The widths in one place, checked against the contract's list (letter H47).
+    fn gc_object_bytes_for_test() -> usize {
+        use crate::module::StorageType as S;
+        use crate::types::ValType as V;
+        assert_eq!(
+            [S::I8, S::I16, S::Val(V::I32), S::Val(V::F32), S::Val(V::I64), S::Val(V::F64), S::Val(V::V128), S::Val(V::FUNCREF)]
+                .map(gc_storage_bytes),
+            [1, 2, 4, 4, 8, 8, 16, 8]
+        );
+        GC_HEADER_BYTES + gc_storage_bytes(S::Val(V::I32)) + gc_storage_bytes(S::Val(V::I64)) + gc_storage_bytes(S::Val(V::F32))
     }
 
     #[test]

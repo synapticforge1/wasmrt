@@ -194,10 +194,15 @@ bool wasmrt_config_get_feature(const wasmrt_config_t *, wasmrt_feature_t, bool *
 void wasmrt_config_all_features(wasmrt_config_t *, bool enabled);
 
 /* Resource ceilings. Each is a CEILING, not a reservation: raising one costs nothing until
- * a guest actually asks for the memory. Passing 0 leaves the current value unchanged. */
+ * a guest actually asks for the memory. Passing 0 leaves the current value unchanged.
+ * Since 5.0.0 (letter H47) max_memory_bytes is ONE budget for an instance's memories AND tables:
+ * memory bytes plus 8 bytes a table entry; max_table_elements stays an extra ceiling.
+ * max_gc_bytes (new in 5.0.0) bounds the GC objects' notional bytes: 8 per object plus each
+ * field's declared width (i8 1, i16 2, i32/f32 4, i64/f64 8, v128 16, a reference 8). */
 void wasmrt_config_set_max_memory_bytes(wasmrt_config_t *, uint64_t);
 void wasmrt_config_set_max_table_elements(wasmrt_config_t *, uint64_t);
 void wasmrt_config_set_max_gc_objects(wasmrt_config_t *, uint64_t);
+void wasmrt_config_set_max_gc_bytes(wasmrt_config_t *, uint64_t);
 void wasmrt_config_set_max_exception_boxes(wasmrt_config_t *, uint64_t);
 
 /* Guest call depth before the engine reports "call stack exhausted". Default 512.

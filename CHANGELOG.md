@@ -19,6 +19,35 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ## [Unreleased]
 
+### Changed
+
+- ⚠️ **Breaking: memories and tables share ONE byte budget** (letter H47, agreed with wazmrt for
+  the contract). `--max-memory` (`ResourceLimits::max_memory_bytes`) now bounds an instance's
+  memory bytes PLUS 8 bytes for every table entry, at instantiation and at every `memory.grow` /
+  `table.grow`; until now it counted memories only. 8 bytes is one pointer, the number fixed in the
+  contract (`TABLE_ENTRY_BYTES`), whatever either runtime stores. `--max-table-elems` stays as an
+  extra ceiling on the entries alone. Only a module near both ceilings sees the difference: under
+  the defaults (1 GiB; 2^27 entries) the two now share one GiB. A module whose declared memories
+  and tables together pass the budget is refused at instantiation ("table exceeds the instance
+  budget").
+
+### Added
+
+- **A GC ceiling in bytes: `--max-gc-bytes <size>`** (`ResourceLimits::max_gc_bytes`, the C ABI's
+  `wasmrt_config_set_max_gc_bytes`; letter H47). It bounds the NOTIONAL bytes of a store's GC
+  objects — 8 per object plus each field's or element's declared width (i8 1, i16 2, i32 / f32 4,
+  i64 / f64 8, v128 16, a reference 8; `GC_HEADER_BYTES`, `gc_storage_bytes`) — the size both
+  runtimes charge, whatever each stores. Default 256 MiB. A separate ceiling from `--max-memory`,
+  beside the object count (`max_gc_objects`), which stays. Nothing is freed yet (there is no
+  collector), so it counts every object a store has made.
+
+### Fixed
+
+- **A guest-sized GC array no longer allocates before it is checked.** `array.new` and
+  `array.new_default` built their element vector, sized by the guest, before the object ceiling
+  was consulted, so one instruction with length 2^30 asked the host for 16 GiB. The new byte
+  ceiling is checked first: refused with `GC heap exhausted`, nothing allocated.
+
 ## [4.1.0] — 2026-11-30 — a WASI guest reads its stdin; growth ceilings summed per instance
 
 Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)

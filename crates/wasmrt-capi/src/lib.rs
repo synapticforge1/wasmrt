@@ -647,6 +647,7 @@ macro_rules! limit_setter {
 limit_setter!(wasmrt_config_set_max_memory_bytes, max_memory_bytes, u64);
 limit_setter!(wasmrt_config_set_max_table_elements, max_table_elems, u64);
 limit_setter!(wasmrt_config_set_max_gc_objects, max_gc_objects, u64);
+limit_setter!(wasmrt_config_set_max_gc_bytes, max_gc_bytes, u64); // 🆕 5.0.0, letter H47
 limit_setter!(wasmrt_config_set_max_exception_boxes, max_exn_boxes, u64);
 limit_setter!(wasmrt_config_set_max_call_depth, max_call_depth, u32);
 
