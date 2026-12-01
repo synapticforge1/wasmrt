@@ -1,9 +1,43 @@
 <!-- Part of the wasmrt ⇄ wazmrt swappability contract (interop.md is its entry point and holds the CONTRACT VERSION).
      Split from the one file on 2026-11-25 by moving each section verbatim (owner: "perform the work on W3"). -->
-# interop — §6 Change log, v41 to v24
+# interop — §6 Change log, v43 to v25
 
 ## 6. Change log
 
+- **45** ⏳
+  - date: 2026-12-01
+  - change: 🔒 **§2.2 `--features`: `atomic.fence` with a NONZERO reserved byte is refused on both** (owner: "yes wazmrt
+    should refuse it also"). v44 found wazmrt reading the byte and ignoring it; it now refuses at decode
+    (`MalformedFlag`), as wasmrt has since 3.0.0. Test in `src/opcode.zig`, held by a mutant. Written by wazmrt.
+- **44** ⏳
+  - date: 2026-12-01
+  - change: 🔒 **Letter C50 items 1–2 (wasmrt 3.0.0's changes; owner 2026-12-01: "C50: yes", "proceed with C50
+    items").** (1) §2.2 `--features`: under `all,-multi-memory` an overlong `memory.size` / `memory.grow` index (`80 00`)
+    and a memarg with flag `0x40` are REFUSED; under `all,-reference-types` an overlong `return_call_indirect` table
+    index is ACCEPTED — as wasmrt 3.0.0 and wasm-tools 1.263, six cases measured. wazmrt's decoder now records both
+    encodings (`MemArg.explicit`, `MemSized.overlong`). (2) **§3.7b, new: the implementation limits**, refused at decode
+    on both, wazmrt adopting wasmrt's numbers after measuring each (5–83 times a module's size without them). Item 3
+    (wasmtime's refusal words and offsets) stays each runtime's own. ⚠️ Found while writing (1): wazmrt ACCEPTS an
+    `atomic.fence` with a nonzero reserved byte, which wasmrt refuses — recorded DIVERGENT in the row, for the owner.
+    And §3.7's table had been split by v42's paragraph; mended. Written by wazmrt (the pen); wasmrt's copy is at v41.
+- **43** ⏳
+  - date: 2026-12-01
+  - change: 🔒 **Letter H47 steps 1–2 (owner 2026-11-30; agreed by both runtimes 2026-12-01; the numbers from
+    wasmrt's letter C61).** (1) **`--max-memory` is ONE byte budget per DEFINING instance: its memories' bytes plus 8
+    bytes per table entry**, at instantiation and at every grow; at instantiation, memories and tables that together
+    exceed it are refused at the table that does not fit. `--max-table-elems` stays a separate entry ceiling; a
+    `table.grow` passes both. (2) **`--max-gc-bytes <size>`, default 256 MiB:** an 8-byte header per GC object plus
+    each field's or element's declared width (i8 1, i16 2, i32 / f32 4, i64 / f64 8, v128 16, a reference 8); the
+    object-count ceilings stay; a guest-chosen array length is checked before its elements are allocated. Charged to
+    the GC heap, per store (wasmrt) or per instance (wazmrt): the same for a one-module CLI run. (3) **§2.4a's guest
+    positions refuse a twelfth exact name, `--max-gc-bytes`.** wasmrt: built, unreleased (its 5.0.0, a public
+    `ResourceLimits` field). wazmrt: built 2026-12-01, unreleased (with C58); its `array.new` / `array.new_default`
+    allocated a guest-chosen length (up to 2^32 − 1 slots) before any ceiling, which (2) fixed. The C ABI setters are
+    not rows (§0). Step 3
+    (the GC heap joins the budget once a runtime frees objects) waits for a collector in both. Written by wazmrt
+    (the pen); wasmrt's copy is at v41. **Structure, to keep each part under 25 KB:** change-log entry 24 moved
+    VERBATIM to the top of part 2, and the §2.2m annex to the end of `interop-checks-decisions.md`; part titles and
+    this file's parts table say so. No word of either block changed.
 - **42** ⏳
   - date: 2026-12-01
   - change: 🔒 **§2.2 `--max-memory` / `--max-table-elems` and §3.7: each ceiling is a TOTAL per instance AT GROWTH as
@@ -232,22 +266,3 @@
     **The real-world `.wat` parity claim is UNCHANGED at 954/954** — none of these constructs occurs there, which is
     precisely why that corpus could not find them. 🛠️ The check is committed as `tools/emitter-diff.mjs`, optional and
     outward-reaching like the Bake Off.
-- **24** ⏳
-  - date: 2026-09-20
-  - change: ✅ **§2.1 — THE SUBCOMMAND SPELLINGS ARE IN, AND THE 2026-09-19 LIST IS NOW EMPTY** (`b35940cb`, Track B-c4).
-    `wazmrt run <module> <export> [args…]`, `wasi [flags] <module> [-- argv]`, `wat <file.wat> [-o out]`, `wast
-    <file|dir>… [-v]` — all four **additive**, with every bare-path form verified unchanged, so a command line written
-    for either runtime now runs on both. 🔑 **`run` and `wasi` are aliases onto the EXISTING paths**, not copies: they
-    set a mode and move the argument index, and everything after is parsed by the same code, so the verify gate,
-    `--features`, `--max-iterations` and Z1/Z2/Z3 apply identically whichever spelling was used. 🔒 **The named modes do
-    NOT fall back** — `run m.wasm nosuch` on a module that also exports `_start` would otherwise run `_start` with
-    `nosuch` as guest argv and exit 0, which is §2.3's failure in a new position; the bare form's guard stays narrow
-    because there the word really might be argv. 🆕 **`wat` closes §2.1's *"wazmrt must grow it"* row**; measured from
-    the sibling rather than assumed, it writes **nothing** without `-o` and only reports the size. ⚠️⚠️ **The one real
-    trap, recorded because it is fail-OPEN:** `wasi`'s leading flags are moved behind the path as `lead ++ tail` — `tail
-    ++ lead` would place them after an explicit `--`, handing `--dir` to the guest as argv so the run proceeds **with no
-    preopen and no message**. It is a named function with its own inversion-proven test, and confirmed end to end. 🧹
-    Also fixed: the unknown-flag hint advised *"use `--` to pass it to the guest"* from `.wast`, summarize, `wat` and
-    `run`, none of which have guest argv — a §2.5-class untruth in a diagnostic, now per-mode. 📏 exe +9,216, **lib +0,
-    dll +0** — none of this is in `root.zig`, so CLI convergence costs the embed artifacts nothing. ⏳ **wasmrt's copy is
-    still at 10 — PENDING MIRROR**, and §2.1's `pin` row remains wasmrt's half.

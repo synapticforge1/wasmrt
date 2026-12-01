@@ -1,6 +1,6 @@
 <!-- Part of the wasmrt ⇄ wazmrt swappability contract (interop.md is its entry point and holds the CONTRACT VERSION).
      Split from the one file on 2026-11-25 by moving each section verbatim (owner: "perform the work on W3"). -->
-# interop — §2.2 Flags, with the §2.2f and §2.2m annexes
+# interop — §2.2 Flags, with the §2.2f annex
 
 ### 2.2 Flags
 
@@ -56,6 +56,13 @@
     v42 both runtimes compared the ONE memory growing with the whole ceiling. wasmrt: ✅ 4.1.0. wazmrt: ✅ on `main`,
     unreleased (it ships with letter H47's step 1). Measured with C58's `two_wasi.wat` (two 1-page memories, each grown
     by 600): `--max-memory 64M` refuses the second grow, `128M` grants it — exit 0 / 11 on both
+  - 🔒 **v43 (2026-12-01, letter H47 step 1): ONE byte budget for the memories AND the tables of the DEFINING
+    instance** — their memories' bytes plus **8 bytes per table entry**, a fixed number (not the host's pointer
+    size), at instantiation and at every `memory.grow` / `table.grow`. At instantiation, declared memories and tables
+    that together exceed it are refused, at the table that does not fit (the memories alone are checked first, as
+    before). Measured on wasmrt: `(memory 1) (table 1 funcref)` under `--max-memory 128K` — `table.grow 8191` → `1`
+    (65,536 + 8,192 × 8 = 131,072 bytes, exactly the budget), `table.grow 8192` → `-1`. wasmrt: built, unreleased
+    (its 5.0.0). wazmrt: ✅ built 2026-12-01, unreleased; the same 128K run gives the same two answers. ⚠️ The defaults (1 GiB; 2^27 entries = 1 GiB at 8 bytes) now share it.
 - `--max-table-elems <count>`
   - wazmrt: ✅
   - wasmrt: ✅ (measured 2026-10-24)
@@ -63,6 +70,23 @@
   - 🔒 **v42 (2026-12-01, letter C58): the count is a TOTAL per instance, at `table.grow` as at instantiation**, summed
     over the tables of the defining instance, the same rule as `--max-memory`. C58's module, tables grown by 600 each:
     `1000` refuses the second grow, `2000` grants it, on both. wazmrt: ✅ on `main`, unreleased
+  - 🔒 **v43 (letter H47 step 1): it stays a SEPARATE entry ceiling** beside `--max-memory`'s byte budget, so
+    today's command lines keep working; a `table.grow` must pass both. wasmrt: built, unreleased. wazmrt: ✅ built,
+    unreleased
+- `--max-gc-bytes <size>` 🆕 **v43 (2026-12-01, letters H47 step 2, C61)**
+  - the rule: bounds the NOTIONAL bytes of the GC objects — **8 per object** (a header) plus each field's or element's
+    DECLARED width: i8 1, i16 2, i32 / f32 4, i64 / f64 8, v128 16, a reference 8; an array's element width × its
+    length. Notional, not stored: each runtime keeps its own layout. **Default 256 MiB (2^28)** (wasmrt's
+    proposal, wazmrt agreed: at most 4 GiB stored in wasmrt's 16-byte slots, 2 GiB in wazmrt's 8-byte ones). The
+    same size syntax as `--max-memory`. Each runtime's object-count ceiling stays beside it.
+  - charged to: the GC heap — per store in wasmrt, per instance in wazmrt, the SAME for a one-module CLI run (this
+    contract's scope); a run that links modules is each runtime's own
+  - 🔒 an array whose length the guest chooses is checked BEFORE its elements are allocated (wasmrt found
+    `array.new` with length 2^30 asking the host for 16 GiB first; wazmrt's `array.new` / `array.new_default`
+    allocated up to 2^32 − 1 slots before any check — fixed with this row; wazmrt measured the 2^32 − 1 case refused)
+  - wasmrt: built, unreleased (its 5.0.0). wazmrt: ✅ built 2026-12-01, unreleased (`--max-gc-bytes 1K` refuses a 2,000-element
+    i8 array, `4K` allows it)
+  - the C ABI setter each runtime adds is NOT a contract row (§0: the C ABI is out of scope)
 - `--features <list>`
   - wazmrt: 🔒🆕 **v39 (2026-10-24): the VALUE-TYPE rule is D2 2.2.0's `typeRules`** (wasm-tools 1.262's rule; owner:
     "wasm-tools' rule"). **wazmrt reads it from its definitions copy.** Every rule group needs ANY one of its features
@@ -112,6 +136,16 @@
     VOCABULARY is v32's pending migration (§2.2m: 54 of 85 matrix lines differ, by v32's direction)
   - status: ⏳ **position AGREED; vocabulary and meanings migrate ONCE, to D2, at FL1** (v32/v33). *(Until v35 this cell
     read "absent at the CLI", stale since 2026-09-21, and asked wasmrt to match v30, which v32 reversed.)*
+  - 🔒 **v44 (2026-12-01, letter C50 item 1; owner: "yes"): three ENCODING verdicts, as wasmrt 3.0.0 and wasm-tools 1.263:**
+    under `all,-multi-memory`, `memory.size` / `memory.grow` with the memory index `80 00` and a load or store whose
+    memarg flags carry `0x40` are REFUSED (multi-memory's encodings; they were accepted); under `all,-reference-types`,
+    `return_call_indirect` with an overlong table index is ACCEPTED (D2 gates only `call_indirect`'s; it was refused).
+    Measured on wazmrt with `cmem/probes/c50-feature-verdicts.ts`: all six cases (three, and their controls) agree with
+    wasm-tools; each module stays valid under `all`. Unchanged: `wasm3` excludes threads, on both (D2). ✅ **AGREED in v45:**
+    `atomic.fence` with a NONZERO reserved byte is refused on both — wasmrt since 3.0.0 (owner, 2026-11-24); wazmrt
+    accepted it until v45 (it read the byte and ignored it; owner, 2026-12-01: "yes wazmrt should refuse it also"):
+    `0xFE 0x03 0x01` is `MalformedFlag`, exit 1, at decode; `0x00` decodes. wazmrt's
+    three verdicts: on `main`, unreleased.
 - `--max-iterations <count>`
   - wazmrt: ✅ (2026-08-19)
   - wasmrt: ✅ (T9i, 2026-09-19)
@@ -233,74 +267,4 @@ on what the command DID — the verdict, the exit status, the output — in ever
 path the flag claims to govern.** §4.10's "test the spellings, not the flag" plus "and test the PATHS".
 ⏳ For wazmrt's session: worth re-running §2.2's other rows the same way (`--dir`, `--max-*`,
 `--verify`, `--env`), since a flag that is parsed and dropped looks identical to one that works.
-
-### 📎 2.2m — wasmrt ANNEX (2026-10-23, unnumbered — regime A): **the v11–v31 MIRROR, verified by running both**
-
-*Owner-directed mirror (2026-10-23: "the contract range wasmrt must adopt, now v11–v31", then v32
-the same evening).* wasmrt's copy was at **v10**. It is now wazmrt's **v32, verbatim** (mirrored from
-wazmrt's committed `cmem/interop.md`), plus two wasmrt annexes not yet folded:
-§2.2f (2026-09-20) and this one. No version number is originated here (regime A). The rows were then
-**verified by running both binaries on the same command lines**: wazmrt `1.0.3`
-(`zig-out/bin/wazmrt.exe`, built 2026-09-21) and wasmrt at the mirror commit.
-
-- **v27** `--dir` host grammar
-  - wasmrt BEFORE the mirror: ❌ **in breach**: `data`, `data:/m`, `data::/m`, `C:` and `data/../data` were accepted (rc
-    0); `C:Users` and `~/x` failed only at the filesystem
-  - now: ✅ **identical to wazmrt on 26 cases**, wording included; Windows-only drive and UNC forms
-  - evidence: `crates/wasmrt/tests/cli_contract_dir_and_guest_position.rs`, inverted
-- **v26 / v28** exact host-flag name in a guest position
-  - wasmrt BEFORE the mirror: ❌ **in breach**: all 11 names passed to the guest (rc 0), with a warning for 3
-  - now: ✅ identical on 30 cases: the 11 names are rc 1; the `=value` forms, `--features`, `--help`, `--version`, `-h`
-    and `-v` pass
-  - evidence: same file, inverted
-- **§2.4b** `--features=<list>`
-  - wasmrt BEFORE the mirror: ❌ **a swappability break the row's own table implies**: `wazmrt --features=mvp m.wasm`
-    ran, and wasmrt refused it as an unknown flag
-  - now: ✅ applied before the path; after it, rc 1 naming the position. The ONLY `=` spelling either runtime takes
-    (measured over 12 flags)
-  - evidence: same file, inverted
-- v11 unknown flag · v15 single dash · v16 position
-  - wasmrt BEFORE the mirror: ✅ already identical (19-row probe)
-  - now: ✅
-  - evidence: —
-- **v30** `--features` = wasm-tools' vocabulary and meanings
-  - wasmrt BEFORE the mirror: ❌ **NOT MET**: `cmem/probes/feature-matrix.ts` differs from wazmrt's output on **54 of 85
-    lines**. No `wasm1`/`wasm2`/`wasm3`/`lime1`/`-all`, no `floats`/`gc-types`/`call-indirect-overlong`…, and wasmrt
-    refuses CONFIGURATIONS (`all,-simd` → "relaxed-simd requires simd")
-  - now: ⏸️ **NOT implemented, by v32's direction** ("wasmrt: do NOT implement v30's wasm-tools vocabulary in the
-    meantime"). wasmrt migrates ONCE, to binaryang's D2 vocabulary, when FL1 settles the spellings. ⚠️ Two v30 points
-    are about MEANINGS rather than names (no configuration refused; module-level dependencies). 🔒 **Owner, 2026-10-23:
-    "use v32"**: wasmrt follows v32 as written, so neither is implemented until the row is rewritten at FL1, and wasmrt
-    still refuses `all,-simd` as a configuration until then
-  - evidence: the matrix, run three ways. wasmrt also measured, from wasm-tools 1.262, each instruction's required
-    feature set (492 instructions) and the bulk-memory / reference-types group splits; kept for the D2 migration
-- **v29** `.wat` pins
-  - wasmrt BEFORE the mirror: ❌ broken on purpose by wazmrt `1.0.2`'s H13 fixes: 64/528 agreed
-  - now: ✅ **RESTORED 2026-10-23**: wasmrt made H13's three encoder fixes (locals in runs, exports in source order,
-    implicit types interned in source order), plus I8 (an `@custom "name"` annotation is the only `name` section). Then
-    **`wasmrt pin` = `wazmrt pin` on 603/603 `.wat` and 584/584 `.wasm` over wasmtk's corpus**, nothing on one side
-    only, and **wasmrt's module bodies = `wasm-tools parse` on 603/603**
-  - evidence: `scripts/body-parity.ts` (new gate); both runtimes' `pin <dir>`, compared file by file
-
-⚠️ **Oracle drift, for the pen-holder.** v30's matrix is proven "identical" against wasm-tools
-**1.259**. wasm-tools **1.262** float-gates three relaxed-SIMD ops (`f32x4.relaxed_madd`,
-`i32x4.relaxed_trunc_f32x4_s`, `f64x2.relaxed_min` refused under `all,-floats`) where 1.259 did not,
-so wazmrt now differs from 1.262 on exactly those 4 matrix lines. wasmrt will target the row **as
-written** (1.259's meanings, i.e. wazmrt's output) until the row says otherwise.
-
-⚠️ **Stale wasmrt cells in §2.1/§2.2, for the pen-holder to refresh.** Several cells still describe
-wasmrt before 2026-09-19 and contradict §2.1z ("wasmrt's column is green"): §2.1's `pin` row
-("absent — a stub"), and §2.2's `--env`, `--max-memory`, `--max-table-elems`, `--max-iterations`,
-`--`, `--pins`, `--verify`, `--no-verify`/`--yes` ("absent") and `--features` ("absent at the CLI").
-All of them exist and were exercised by the probes above.
-✅ **REFRESHED by the pen holder in v35 (2026-10-24), each re-run on both binaries** (wazmrt
-2.0.0 + the v35 fix; wasmrt built from its committed `37f0187` into a scratch target, §1a). Every
-cell agreed except two, both now owner decisions: §5 #13 (`--env` inheritance; wasmrt changes) and
-§5 #14 (a missing `--pins` DB; wazmrt changed).
-
-⚠️ **Observations on wazmrt's 2026-09-21 build** (letter H8; measured, not diagnosed; re-measure on a
-current build): under `--features all,-memory64` a `(table i64 …)` module is ADMITTED; under
-`all,-function-references` (GC on) `call_ref` is ADMITTED where wasm-tools refuses; and the table
-initializer form is admitted with function-references AND GC off. **Each would breach v30** if the
-current build still does it.
 

@@ -229,14 +229,39 @@ come from root.
 
 | ceiling | default | status |
 | --- | --- | --- |
-| max linear memory | **`1 << 30`** (1 GiB) | ✅ **AGREED** — verified in both, 2026-08-19; v42: summed at growth too |
+| max linear memory | **`1 << 30`** (1 GiB) | ✅ **AGREED** — verified in both, 2026-08-19; v42: summed at growth too; v43: tables join it |
 | max table elements | **`1 << 27`** (128 M) | ✅ **AGREED** — verified in both, 2026-08-19; v42: summed at growth too |
+| max GC bytes (notional) | **`1 << 28`** (256 MiB) | 🆕 v43 — agreed 2026-12-01; both built, unreleased (§2.2 `--max-gc-bytes`) |
+| max call depth | **512** | ✅ **AGREED** — verified in both, 2026-08-19 |
+| an execution bound (non-termination) | **`1 << 30` iterations** per top-level call | ⚠️⚠️ **DIVERGENT AND LIVE — wazmrt shipped it 2026-08-19, wasmrt has nothing. See §3.7a.** |
 
 🔒 **v42 (2026-12-01, letter C58):** both memory and table ceilings are a TOTAL per instance, at growth as at
 instantiation: a grow sums the memories (tables) of the instance that DEFINED the one growing, so an imported memory
 counts where it was defined. A memory or table the HOST made has no defining instance and is checked alone against
 the instance growing it (wazmrt; wasmrt to confirm its own). wasmrt 4.1.0; wazmrt on `main`, unreleased (it ships with
-letter H47's step 1).
-| max call depth | **512** | ✅ **AGREED** — verified in both, 2026-08-19 |
-| an execution bound (non-termination) | **`1 << 30` iterations** per top-level call | ⚠️⚠️ **DIVERGENT AND LIVE — wazmrt shipped it 2026-08-19, wasmrt has nothing. See §3.7a.** |
+letter H47's step 1). *(v44: this paragraph had been written INSIDE the table above, splitting it; moved below.)*
+
+### 3.7b Implementation limits — refused at DECODE 🆕 v44 (2026-12-01, letter C50 item 2)
+
+🔒 **Both runtimes refuse a module past any of these at DECODE, before the storage it would need is allocated; a count
+EQUAL to its limit is accepted.** wasmrt 3.0.0's numbers (wasmtime's), adopted by wazmrt after measuring each
+(`cmem/probes/c50-limits.ts`): without them wazmrt's memory grew 5–83 times the module's size — 5,000,000 types in
+15 MB took 1,251 MB, 5,000,000 functions in 20 MB took 1,311 MB; with them every probe module is refused at 4–30 MB.
+The refusal's WORDS and byte OFFSET are each runtime's own (wasmrt: wasmtime's; wazmrt: its error names) — letter C50
+item 3, not a row. Functions, tables, globals and tags count their WHOLE index space, imports included (wazmrt's
+reading of the letter, as wasm-tools counts; wasmrt to confirm).
+
+- 1,000,000: types, functions, imports, exports, globals, tags
+- 100,000: tables, element segments, data segments (the data count section too)
+- 1,000 params and 1,000 results per function type; 10,000 struct fields; 10,000 `try_table` catch clauses
+- 7,654,321 bytes per function body; 10,000,000 items in one element segment
+- the EFFECTIVE TYPE SIZE of imports + exports — a function or tag counts 2 + params + results, anything else 1, the
+  module itself 1 — refused at 1,000,000 or more
+- 50,000 locals per function, params included: refused by both, at DECODE on wasmrt and at VALIDATION on wazmrt (its
+  `max_locals`, which also bounds its control-stack cost); same verdict, measured at 5 MB for 100,000,000 locals
+- NOT enforced, on either (measured to protect nothing in wasmrt): names over 100,000 bytes, more than 100 memories,
+  subtype chains deeper than 63, a type index of 2^20 or more inside a type, more than 5 supertypes, typed-select /
+  `br_table` counts; `array.new_fixed`'s JS-API 10,000 never adopted. The 1,024 control-nesting limit stays, on both.
+- wazmrt: on `main`, unreleased; each limit refused one past it, and accepted at it where cheap to build
+  (`src/Module.zig` and `src/opcode.zig` tests "C50: …"), with mutants caught. wasmrt: released in 3.0.0.
 

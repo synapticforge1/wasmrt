@@ -231,7 +231,7 @@ The rule in full: `../workspace/cmem/tooling-rules.md` rule 15. For wasmrt:
   with a row over 200 characters became lists and 4 long lines were wrapped, no word of a cell or line changed (the
   first column's name is not repeated; each bullet leads with its cell). They now hold every
   limit, so they are no longer an exception here; ✅ wazmrt mirrored both (letter C51, closed 2026-12-01): the 12 files
-  are byte-identical in both repos, at contract v42 since 2026-12-01.
+  are byte-identical in both repos, at contract v45 since 2026-12-01.
 - `best-practices-shared.md` line 114 (201 characters): the workspace's ★ rules, copied unchanged under
   their stamp (owner, 2026-11-19: keep the ★ copy as it is).
 - Every other live note holds the limits: `bun scripts/check-cmem.ts` reports only these.

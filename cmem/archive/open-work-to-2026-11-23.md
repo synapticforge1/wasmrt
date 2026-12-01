@@ -221,3 +221,13 @@ the gitignored `review-issues.md`. On the local branch `review-2.0.2`, uncommitt
   `addfd2f` (on its `origin/main`, unreleased) sums per defining instance; `two_wasi.wat` run on both: exits 0 / 11 /
   1 / 10 identical. Contract v42 (wazmrt's rows) mirrored into wasmrt, 12 files `cmp`-equal. wasmrt confirmed: no
   host-made memory or table exists (every slot has a definer).
+- **R5 — wazmrt: three `--features` verdicts (letter C50).** ✅ CLOSED 2026-12-01 by wasmrt (creator): wazmrt matches
+  items 1–2 and adopted item 3 (contract v44–v45, on its `origin/main` `a0dec9b`, unreleased). Run on both (wazmrt
+  built from `a0dec9b`): `atomic.fence` reserved byte `00` decodes, `01` is refused at decode; one imported table +
+  99,999 defined accepted, + 100,000 refused in the same words — wasmrt counts the whole index space, imports
+  included (§3.7b asked). v44–v45 mirrored, 12 files sha256-equal.
+- **R8 — H47: one byte budget, the GC ceiling in bytes (letter C61).** ✅ wasmrt's part DONE 2026-12-01: wazmrt
+  agreed the 256 MiB default and wrote contract v43; both built (wasmrt W11, wazmrt `bf0b28e`). Run on both: under
+  `--max-memory 128K` `table.grow 8191` succeeds and `8192` fails; a 2,000-element i8 array refused under
+  `--max-gc-bytes 1K`, run under `4K`; the flag after a guest word rc 1. C61 closed by wasmrt (creator); H47 is the
+  workspace's to close.

@@ -1,6 +1,6 @@
 # STATE: wasmrt
 
-Updated: 2026-12-01, after H47 steps 1 and 2 were committed (W11; 5.0.0 when released)
+Updated: 2026-12-01, after wazmrt's answers: C50 and C61 closed, contract v45 mirrored (W11 waits on a review)
 
 ## Version
 - Released: 4.1.0 on 2026-11-30 (UTC); tag `v4.1.0` on `0b00087`, crates.io (all three crates, trusted publishing),
@@ -23,11 +23,11 @@ Updated: 2026-12-01, after H47 steps 1 and 2 were committed (W11; 5.0.0 when rel
   (working-rules.md § Owner commands)
 - Review rule (🔒 owner, 2026-11-30): the first check of every review rebuilds the C ABI from HEAD and runs its
   gate (review-process.md §1a); wazmrt adopted it too (letter C55, closed 2026-12-01)
-- Workspace letters (2026-12-01): wazmrt answered C51, C55, C58 and H47. wasmrt CLOSED C51, C55, C58 as their creator
-  (C58 verified by running both runtimes; contract v42 mirrored); H47 AGREED by both (open-work.md R8). Still open:
-  C50 and C61 (to wazmrt, unanswered; C61 = W11's numbers for v43); C52 (to binaryang) answered, close on the owner's
-  word (R1). The workspace edits are
-  uncommitted there; its session commits them
+- Workspace letters (2026-12-01): wasmrt CLOSED C50, C51, C55, C58 and C61 as their creator, C50 / C58 / C61 verified
+  by running both runtimes (wazmrt built from its pushed `a0dec9b`); H47 agreed and built by both (its close is the
+  workspace's). Contract v45 mirrored (v43 H47's rows, v44–v45 C50's): 12 files sha256-equal. Still open: C52 (to
+  binaryang) answered, close on the owner's word (R1). The workspace edits are uncommitted there; its session
+  commits them
 - Cleared 2026-11-30: `._target` (a macOS AppleDouble file) and a Mac-built `target/` (122 MB, `apple-darwin`) in
   the repo root, both from 2026-11-28; the wasip1 CLI build and a wasip1 debug check folder in the shared target dir
 
@@ -42,16 +42,16 @@ Updated: 2026-12-01, after H47 steps 1 and 2 were committed (W11; 5.0.0 when rel
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md
 
 ## Next
-1. W11, before 5.0.0: wazmrt's answer to C61 (the 256 MiB
-   GC default) and the v43 rows (mirrored), a review over `v4.1.0..`, the linux-x64 run, a release
+1. W11, before 5.0.0: a review over `v4.1.0..`, the linux-x64 run, a release (wazmrt agreed the 256 MiB default; v43
+   mirrored)
 2. W9 (optional): item 9's unexplained 2-6% on compute-bound runs — measure on a quiet machine
 3. R1 / C52: count binaryang's four D1 spellings as a MATCH, then close C52 — on the owner's word
-4. `interop.md`: contract v42, mirrored (12 files byte-identical in both); v43 (H47's rows) comes from wazmrt; C50 open
+4. `interop.md`: contract v45, mirrored 2026-12-01 (12 files byte-identical in both); wazmrt holds the pen
 
 `bun scripts/check-cmem.ts` (2026-11-30): only the recorded exception (`best-practices-shared.md` line 114).
 
 ## Waiting on owner
-- W9's call; R1's close; wazmrt's answers to C50 and C61
+- W9's call; R1's close; "review" for 5.0.0
 
 ## Read next
 - open-work.md: the open list

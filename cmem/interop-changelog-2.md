@@ -1,7 +1,26 @@
 <!-- Part of the wasmrt ⇄ wazmrt swappability contract (interop.md is its entry point and holds the CONTRACT VERSION).
      Split from the one file on 2026-11-25 by moving each section verbatim (owner: "perform the work on W3"). -->
-# interop — §6 Change log, v23 to v11 (continued)
+# interop — §6 Change log, v24 to v11 (continued)
 
+- **24** ⏳
+  - date: 2026-09-20
+  - change: ✅ **§2.1 — THE SUBCOMMAND SPELLINGS ARE IN, AND THE 2026-09-19 LIST IS NOW EMPTY** (`b35940cb`, Track B-c4).
+    `wazmrt run <module> <export> [args…]`, `wasi [flags] <module> [-- argv]`, `wat <file.wat> [-o out]`, `wast
+    <file|dir>… [-v]` — all four **additive**, with every bare-path form verified unchanged, so a command line written
+    for either runtime now runs on both. 🔑 **`run` and `wasi` are aliases onto the EXISTING paths**, not copies: they
+    set a mode and move the argument index, and everything after is parsed by the same code, so the verify gate,
+    `--features`, `--max-iterations` and Z1/Z2/Z3 apply identically whichever spelling was used. 🔒 **The named modes do
+    NOT fall back** — `run m.wasm nosuch` on a module that also exports `_start` would otherwise run `_start` with
+    `nosuch` as guest argv and exit 0, which is §2.3's failure in a new position; the bare form's guard stays narrow
+    because there the word really might be argv. 🆕 **`wat` closes §2.1's *"wazmrt must grow it"* row**; measured from
+    the sibling rather than assumed, it writes **nothing** without `-o` and only reports the size. ⚠️⚠️ **The one real
+    trap, recorded because it is fail-OPEN:** `wasi`'s leading flags are moved behind the path as `lead ++ tail` — `tail
+    ++ lead` would place them after an explicit `--`, handing `--dir` to the guest as argv so the run proceeds **with no
+    preopen and no message**. It is a named function with its own inversion-proven test, and confirmed end to end. 🧹
+    Also fixed: the unknown-flag hint advised *"use `--` to pass it to the guest"* from `.wast`, summarize, `wat` and
+    `run`, none of which have guest argv — a §2.5-class untruth in a diagnostic, now per-mode. 📏 exe +9,216, **lib +0,
+    dll +0** — none of this is in `root.zig`, so CLI convergence costs the embed artifacts nothing. ⏳ **wasmrt's copy is
+    still at 10 — PENDING MIRROR**, and §2.1's `pin` row remains wasmrt's half.
 - **23** ⏳
   - date: 2026-09-20
   - change: ✅ **B-d IS FIXED and the two pin listings are now IDENTICAL IN LENGTH — 1,467 lines each** (`35d8aa4b`).

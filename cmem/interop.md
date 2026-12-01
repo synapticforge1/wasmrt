@@ -1,6 +1,12 @@
 # interop.md — the **wasmrt ⇄ wazmrt swappability contract**
 
-**CONTRACT VERSION: 42 — wazmrt LEADS (owner, 2026-08-19).** 🔒 **v42 (2026-12-01): §2.2 `--max-memory` / `--max-table-elems`
+**CONTRACT VERSION: 45 — wazmrt LEADS (owner, 2026-08-19).** 🔒 **v45 (2026-12-01): §2.2 `--features` — `atomic.fence` with a
+nonzero reserved byte is refused on BOTH (wazmrt accepted it)** ⏳ PENDING MIRROR. 🔒 **v44 (2026-12-01): letter C50 items 1–2 — three `--features`
+verdicts follow wasmrt 3.0.0 (multi-memory's two encodings; `return_call_indirect`'s overlong index), and §3.7b, the
+implementation limits refused at decode, on both** ⏳ PENDING MIRROR. 🔒 **v43 (2026-12-01): letter H47 steps 1–2 — `--max-memory` is ONE
+byte budget for memories AND tables (8 bytes per entry); `--max-gc-bytes` bounds GC objects by notional bytes, default
+256 MiB; §2.4a gains a twelfth name (letters H47, C61; wasmrt built, wazmrt not yet; both unreleased)** ⏳ PENDING
+MIRROR. 🔒 **v42 (2026-12-01): §2.2 `--max-memory` / `--max-table-elems`
 and §3.7 — each is a TOTAL per instance AT GROWTH as at instantiation, summed over the memories (tables) of the
 instance that DEFINED them (letter C58; wasmrt 4.1.0, wazmrt `main`, unreleased)** ⏳ PENDING MIRROR. **v41 (2026-10-26):
 record-only — §3.1 `.wat` pins: a
@@ -91,14 +97,14 @@ column name (`version`, `#`, `flag`, `rule`, …) is not repeated, since each bu
 | header, §0 Scope, §1 The change protocol (1a, 1b) | this file |
 | §1c to §1e: two sessions, the cadence, the release lockstep | [interop-protocol-cadence.md](interop-protocol-cadence.md) |
 | §2 The CLI contract — §2.1 Run modes | [interop-cli-modes.md](interop-cli-modes.md) |
-| §2.2 Flags, with the §2.2f and §2.2m annexes | [interop-cli-flags.md](interop-cli-flags.md) |
+| §2.2 Flags, with the §2.2f annex | [interop-cli-flags.md](interop-cli-flags.md) |
 | §2.3 Exit codes and §2.4 flag-parsing rules | [interop-cli-errors.md](interop-cli-errors.md) |
 | §2.5 A validity claim must match the verdict | [interop-cli-output.md](interop-cli-output.md) |
 | §3 The security-check contract — §3.1 to §3.7 | [interop-security.md](interop-security.md) |
 | §3.7a The execution bound | [interop-execution-bound.md](interop-execution-bound.md) |
-| §4 The differential checks and §5 the owner decisions | [interop-checks-decisions.md](interop-checks-decisions.md) |
-| §6 Change log, v41 to v24 | [interop-changelog-1.md](interop-changelog-1.md) |
-| §6 Change log, v23 to v11 (continued) | [interop-changelog-2.md](interop-changelog-2.md) |
+| §4 The differential checks and §5 the owner decisions; the §2.2m annex (v43) | [interop-checks-decisions.md](interop-checks-decisions.md) |
+| §6 Change log, v43 to v25 | [interop-changelog-1.md](interop-changelog-1.md) |
+| §6 Change log, v24 to v11 (continued) | [interop-changelog-2.md](interop-changelog-2.md) |
 | §6 Change log, v10 to v1 (continued) | [interop-changelog-3.md](interop-changelog-3.md) |
 
 ---

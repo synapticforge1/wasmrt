@@ -1,6 +1,6 @@
 <!-- Part of the wasmrt ⇄ wazmrt swappability contract (interop.md is its entry point and holds the CONTRACT VERSION).
      Split from the one file on 2026-11-25 by moving each section verbatim (owner: "perform the work on W3"). -->
-# interop — §4 The differential checks and §5 the owner decisions
+# interop — §4 The differential checks and §5 the owner decisions, with the §2.2m annex
 
 ## 4. The differential checks that keep this honest
 
@@ -195,4 +195,77 @@ Neither runtime is the oracle, so "the other one does X" is not a diagnosis.
     B-b.**
 
 ---
+
+### 📎 2.2m — wasmrt ANNEX (2026-10-23, unnumbered — regime A): **the v11–v31 MIRROR, verified by running both**
+
+*Owner-directed mirror (2026-10-23: "the contract range wasmrt must adopt, now v11–v31", then v32
+the same evening).* wasmrt's copy was at **v10**. It is now wazmrt's **v32, verbatim** (mirrored from
+wazmrt's committed `cmem/interop.md`), plus two wasmrt annexes not yet folded:
+§2.2f (2026-09-20) and this one. No version number is originated here (regime A). The rows were then
+**verified by running both binaries on the same command lines**: wazmrt `1.0.3`
+(`zig-out/bin/wazmrt.exe`, built 2026-09-21) and wasmrt at the mirror commit.
+
+- **v27** `--dir` host grammar
+  - wasmrt BEFORE the mirror: ❌ **in breach**: `data`, `data:/m`, `data::/m`, `C:` and `data/../data` were accepted (rc
+    0); `C:Users` and `~/x` failed only at the filesystem
+  - now: ✅ **identical to wazmrt on 26 cases**, wording included; Windows-only drive and UNC forms
+  - evidence: `crates/wasmrt/tests/cli_contract_dir_and_guest_position.rs`, inverted
+- **v26 / v28** exact host-flag name in a guest position
+  - wasmrt BEFORE the mirror: ❌ **in breach**: all 11 names passed to the guest (rc 0), with a warning for 3
+  - now: ✅ identical on 30 cases: the 11 names are rc 1; the `=value` forms, `--features`, `--help`, `--version`, `-h`
+    and `-v` pass
+  - evidence: same file, inverted
+  - 🆕 **v43: a TWELFTH name, `--max-gc-bytes`**, rc 1 after the first guest word ("passed to the GUEST"), like the
+    other eleven. wasmrt's test lists twelve; wazmrt: ✅ measured 2026-12-01 — `m.wat guestarg --max-gc-bytes 1M` is
+    rc 1, "passed to the GUEST"; `--max-gc-bytes` is in its one flag list (`flags_with_value`)
+- **§2.4b** `--features=<list>`
+  - wasmrt BEFORE the mirror: ❌ **a swappability break the row's own table implies**: `wazmrt --features=mvp m.wasm`
+    ran, and wasmrt refused it as an unknown flag
+  - now: ✅ applied before the path; after it, rc 1 naming the position. The ONLY `=` spelling either runtime takes
+    (measured over 12 flags)
+  - evidence: same file, inverted
+- v11 unknown flag · v15 single dash · v16 position
+  - wasmrt BEFORE the mirror: ✅ already identical (19-row probe)
+  - now: ✅
+  - evidence: —
+- **v30** `--features` = wasm-tools' vocabulary and meanings
+  - wasmrt BEFORE the mirror: ❌ **NOT MET**: `cmem/probes/feature-matrix.ts` differs from wazmrt's output on **54 of 85
+    lines**. No `wasm1`/`wasm2`/`wasm3`/`lime1`/`-all`, no `floats`/`gc-types`/`call-indirect-overlong`…, and wasmrt
+    refuses CONFIGURATIONS (`all,-simd` → "relaxed-simd requires simd")
+  - now: ⏸️ **NOT implemented, by v32's direction** ("wasmrt: do NOT implement v30's wasm-tools vocabulary in the
+    meantime"). wasmrt migrates ONCE, to binaryang's D2 vocabulary, when FL1 settles the spellings. ⚠️ Two v30 points
+    are about MEANINGS rather than names (no configuration refused; module-level dependencies). 🔒 **Owner, 2026-10-23:
+    "use v32"**: wasmrt follows v32 as written, so neither is implemented until the row is rewritten at FL1, and wasmrt
+    still refuses `all,-simd` as a configuration until then
+  - evidence: the matrix, run three ways. wasmrt also measured, from wasm-tools 1.262, each instruction's required
+    feature set (492 instructions) and the bulk-memory / reference-types group splits; kept for the D2 migration
+- **v29** `.wat` pins
+  - wasmrt BEFORE the mirror: ❌ broken on purpose by wazmrt `1.0.2`'s H13 fixes: 64/528 agreed
+  - now: ✅ **RESTORED 2026-10-23**: wasmrt made H13's three encoder fixes (locals in runs, exports in source order,
+    implicit types interned in source order), plus I8 (an `@custom "name"` annotation is the only `name` section). Then
+    **`wasmrt pin` = `wazmrt pin` on 603/603 `.wat` and 584/584 `.wasm` over wasmtk's corpus**, nothing on one side
+    only, and **wasmrt's module bodies = `wasm-tools parse` on 603/603**
+  - evidence: `scripts/body-parity.ts` (new gate); both runtimes' `pin <dir>`, compared file by file
+
+⚠️ **Oracle drift, for the pen-holder.** v30's matrix is proven "identical" against wasm-tools
+**1.259**. wasm-tools **1.262** float-gates three relaxed-SIMD ops (`f32x4.relaxed_madd`,
+`i32x4.relaxed_trunc_f32x4_s`, `f64x2.relaxed_min` refused under `all,-floats`) where 1.259 did not,
+so wazmrt now differs from 1.262 on exactly those 4 matrix lines. wasmrt will target the row **as
+written** (1.259's meanings, i.e. wazmrt's output) until the row says otherwise.
+
+⚠️ **Stale wasmrt cells in §2.1/§2.2, for the pen-holder to refresh.** Several cells still describe
+wasmrt before 2026-09-19 and contradict §2.1z ("wasmrt's column is green"): §2.1's `pin` row
+("absent — a stub"), and §2.2's `--env`, `--max-memory`, `--max-table-elems`, `--max-iterations`,
+`--`, `--pins`, `--verify`, `--no-verify`/`--yes` ("absent") and `--features` ("absent at the CLI").
+All of them exist and were exercised by the probes above.
+✅ **REFRESHED by the pen holder in v35 (2026-10-24), each re-run on both binaries** (wazmrt
+2.0.0 + the v35 fix; wasmrt built from its committed `37f0187` into a scratch target, §1a). Every
+cell agreed except two, both now owner decisions: §5 #13 (`--env` inheritance; wasmrt changes) and
+§5 #14 (a missing `--pins` DB; wazmrt changed).
+
+⚠️ **Observations on wazmrt's 2026-09-21 build** (letter H8; measured, not diagnosed; re-measure on a
+current build): under `--features all,-memory64` a `(table i64 …)` module is ADMITTED; under
+`all,-function-references` (GC on) `call_ref` is ADMITTED where wasm-tools refuses; and the table
+initializer form is admitted with function-references AND GC off. **Each would breach v30** if the
+current build still does it.
 
