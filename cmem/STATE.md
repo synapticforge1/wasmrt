@@ -7,7 +7,7 @@ Updated: 2026-12-01, after H47 steps 1 and 2 were committed (W11; 5.0.0 when rel
   Release page by CI (run `46505977068`); read back as a user (`cargo install wasmrt --version 4.1.0` →
   `wasmrt 4.1.0 (abi 1)`; piped stdin reaches a guest); released surface `95cf594`
 - Previous: 4.0.0 on 2026-11-30. Working branch: `main`
-- Unreleased: W11 (H47 steps 1–2), committed (`0574d39`, surface `c6e0652`), not pushed; `ResourceLimits` gains a
+- Unreleased: W11 (H47 steps 1–2), committed (`0574d39`, surface `c6e0652`) and pushed; `ResourceLimits` gains a
   public field, so the next release is MAJOR (5.0.0); the README's Breaking Changes table has its `_next release_` row
 
 ## Now
@@ -51,7 +51,7 @@ Updated: 2026-12-01, after H47 steps 1 and 2 were committed (W11; 5.0.0 when rel
 `bun scripts/check-cmem.ts` (2026-11-30): only the recorded exception (`best-practices-shared.md` line 114).
 
 ## Waiting on owner
-- "push" (main is ahead of GitHub); W9's call; R1's close; wazmrt's answers to C50 and C61
+- W9's call; R1's close; wazmrt's answers to C50 and C61
 
 ## Read next
 - open-work.md: the open list
