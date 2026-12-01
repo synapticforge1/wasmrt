@@ -139,3 +139,25 @@ fn the_ceiling_and_env_flags_are_accepted_in_both_positions() {
     let bad = wasmrt(&["wasi", "--max-memory", "lots", &cmd]);
     assert_eq!(bad.status.code(), Some(1));
 }
+
+/// `--max-gc-bytes` reaches the store (letter H47, 5.0.0; review B2): an `i8` array of 2,000 elements is
+/// 8 + 2,000 = 2,008 notional bytes — run at exactly 2,008, refused at 2,007, in both flag positions.
+/// Inverted (the flag parsed but not passed on), the 256 MiB default lets the refused runs pass.
+#[test]
+fn the_gc_byte_ceiling_reaches_the_guest() {
+    let m = write(
+        "gc_bytes.wat",
+        br#"(module (type $a (array (mut i8)))
+              (func (export "_start") (drop (array.new_default $a (i32.const 2000)))))"#,
+    );
+    for (size, rc) in [("2008", 0), ("2007", 1)] {
+        for args in [std::vec!["wasi", "--max-gc-bytes", size, &m], std::vec!["wasi", &m, "--max-gc-bytes", size]] {
+            let out = wasmrt(&args);
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(rc), "{args:?}: {err}");
+            if rc == 1 {
+                assert!(err.contains("GC heap exhausted"), "{args:?}: {err}");
+            }
+        }
+    }
+}

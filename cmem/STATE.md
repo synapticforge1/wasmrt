@@ -1,6 +1,6 @@
 # STATE: wasmrt
 
-Updated: 2026-12-01, after wazmrt's answers: C50 and C61 closed, contract v45 mirrored (W11 waits on a review)
+Updated: 2026-12-01, the 5.0.0 review started (C50 and C61 closed, contract v45 mirrored in `c26cea0`)
 
 ## Version
 - Released: 4.1.0 on 2026-11-30 (UTC); tag `v4.1.0` on `0b00087`, crates.io (all three crates, trusted publishing),
@@ -28,21 +28,22 @@ Updated: 2026-12-01, after wazmrt's answers: C50 and C61 closed, contract v45 mi
   workspace's). Contract v45 mirrored (v43 H47's rows, v44–v45 C50's): 12 files sha256-equal. Still open: C52 (to
   binaryang) answered, close on the owner's word (R1). The workspace edits are uncommitted there; its session
   commits them
-- Cleared 2026-11-30: `._target` (a macOS AppleDouble file) and a Mac-built `target/` (122 MB, `apple-darwin`) in
-  the repo root, both from 2026-11-28; the wasip1 CLI build and a wasip1 debug check folder in the shared target dir
+- Cleared 2026-11-30: a Mac-built `target/` and `._target` in the repo root; wasip1 builds in the shared target dir
 
 ## Review
-- The 4.0.0 review over `v3.0.0..c64459a` (2026-11-30): B1, B2 (basic, docs) fixed; the re-review EMPTY in all five
-  classes; the full suite PASSED on win-x64 and linux-x64 (WSL Ubuntu 26.04.1); the release notes re-reviewed
-  EMPTY. `Review complete: 8b1d7cb` (review-issues.md, gitignored).
+- The 4.0.0 review (2026-11-30): complete at `8b1d7cb`; its log is in the gitignored `cmem/local/review-issues-archive.md`.
 - The 4.1.0 review over `v4.0.0..4254d2e` (2026-11-30, branch `review-4.1.0`): B1 (the C ABI's `inherit_stdin` had no
   test) fixed in `ded1f7c`; B2 (wazmrt disagreements) recorded in divergences.md and letter C58; the re-review EMPTY
   in all five classes; the full suite PASSED on win-x64 and linux-x64 (WSL); the release notes re-reviewed EMPTY.
   `Review complete: 152c315` (review-issues.md, gitignored). The next release's review covers `v4.1.0..`
+- The 5.0.0 review over `v4.1.0..c26cea0` (owner, 2026-12-01: "commit then review"; branch `review-5.0.0`): B1-B3
+  (tests, comments) and H1 (a grow walked the instance: running totals now) fixed, uncommitted; H2 RECORDED (owner:
+  a raised ceiling past host RAM aborts; security-model.md); P1, P2 rejected; the re-review EMPTY in all five; the
+  full suite PASSED on win-x64 and linux-x64. Complete in substance; `Review complete:` waits on "commit"
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md
 
 ## Next
-1. W11, before 5.0.0: a review over `v4.1.0..`, the linux-x64 run, a release (wazmrt agreed the 256 MiB default; v43
+1. W11, before 5.0.0: the review over `v4.1.0..` (running), the linux-x64 run, a release (wazmrt agreed the 256 MiB default; v43
    mirrored)
 2. W9 (optional): item 9's unexplained 2-6% on compute-bound runs — measure on a quiet machine
 3. R1 / C52: count binaryang's four D1 spellings as a MATCH, then close C52 — on the owner's word

@@ -310,11 +310,11 @@ fn funcref_index(v: Value) -> u32 {
     v as u32
 }
 
-/// Default cap on live GC objects per instance. There is no collector (a proposal-scope
+/// Default cap on live GC objects per store (the heap is one per store). There is no collector (a proposal-scope
 /// decision), so this backstop keeps a guest allocation loop from exhausting host memory.
 const DEFAULT_MAX_GC_OBJECTS: usize = 1 << 24;
 
-/// Default cap on live boxed exceptions per instance. `catch_ref`/`catch_all_ref` box an
+/// Default cap on live boxed exceptions per store. `catch_ref`/`catch_all_ref` box an
 /// exception so it can become an `exnref` value; like the GC heap there is no collector, so
 /// this backstop keeps a guest catch loop from exhausting host memory.
 const DEFAULT_MAX_EXN_BOXES: usize = 1 << 20;
@@ -339,6 +339,8 @@ pub struct ResourceLimits {
     /// The ONE byte budget of an instance (letter H47, 5.0.0): its memories' bytes plus
     /// [`TABLE_ENTRY_BYTES`] per table entry, summed over the memories and tables it DEFINES, at
     /// instantiation and at every `memory.grow` / `table.grow`. Until 5.0.0 it counted memories only.
+    /// It counts what instantiation and the guest's grows gave; a resize the embedder makes itself through
+    /// [`Store::memory_mut`] is not counted (since 5.0.0; 4.1.0 counted it at the guest's next grow).
     pub max_memory_bytes: usize,
     /// Total table entries an instance may hold, summed across its tables — an extra ceiling on top of
     /// the byte budget, kept so a command line that sets it still means what it meant.
@@ -642,37 +644,41 @@ struct Pools {
 
 /// The memory and table slots one instantiation defined — the unit [`ResourceLimits::max_memory_bytes`]
 /// and [`ResourceLimits::max_table_elems`] are charged to (letters C57, H47).
+///
+/// It keeps RUNNING totals, set at instantiation and moved by each granted grow, so a grow costs the same
+/// however many memories and tables the instance defines (review H1 for 5.0.0: summing them per grow let a
+/// module of 100,000 tables make each `memory.grow` 64 µs). A host's direct resize through
+/// [`Store::memory_mut`] is the trusted embedder, not a grow, and is not counted.
 #[derive(Clone, Copy, Debug)]
 struct Budget {
-    mems: (usize, usize),
-    tables: (usize, usize),
+    /// The bytes of the instance's defined memories.
+    mem_bytes: usize,
+    /// The entries of the instance's defined tables.
+    entries: usize,
 }
 
 impl Pools {
     /// What budget `b` holds against `max_memory_bytes` — its memories' bytes plus [`TABLE_ENTRY_BYTES`]
-    /// per table entry — leaving out the memory `skip_mem` and the table `skip_table` (the one growing),
-    /// saturating. A slot with no budget has none.
-    fn budget_bytes(&self, b: Option<usize>, skip_mem: Option<usize>, skip_table: Option<usize>) -> usize {
+    /// per table entry — leaving out `skip_mem_bytes` / `skip_entries` (the object growing), saturating.
+    /// A slot with no budget has none.
+    fn budget_bytes(&self, b: Option<usize>, skip_mem_bytes: usize, skip_entries: usize) -> usize {
         let Some(b) = b.and_then(|b| self.budgets.get(b)) else { return 0 };
-        let (ms, ml) = b.mems;
-        let mem: usize = (ms..ms.saturating_add(ml))
-            .filter(|&k| Some(k) != skip_mem)
-            .map(|k| self.memories.get(k).map_or(0, |m| m.bytes.len()))
-            .fold(0, usize::saturating_add);
-        mem.saturating_add(self.entries_in(b, skip_table).saturating_mul(TABLE_ENTRY_BYTES))
+        b.mem_bytes
+            .saturating_sub(skip_mem_bytes)
+            .saturating_add(b.entries.saturating_sub(skip_entries).saturating_mul(TABLE_ENTRY_BYTES))
     }
 
-    /// The table entries budget `b` holds, leaving out the table `skip` (saturating).
-    fn budget_entries(&self, b: Option<usize>, skip: Option<usize>) -> usize {
-        b.and_then(|b| self.budgets.get(b)).map_or(0, |b| self.entries_in(b, skip))
+    /// The table entries budget `b` holds, leaving out `skip` entries (the table growing), saturating.
+    fn budget_entries(&self, b: Option<usize>, skip: usize) -> usize {
+        b.and_then(|b| self.budgets.get(b)).map_or(0, |b| b.entries.saturating_sub(skip))
     }
 
-    fn entries_in(&self, b: &Budget, skip: Option<usize>) -> usize {
-        let (ts, tl) = b.tables;
-        (ts..ts.saturating_add(tl))
-            .filter(|&k| Some(k) != skip)
-            .map(|k| self.tables.get(k).map_or(0, |t| t.entries.len()))
-            .fold(0, usize::saturating_add)
+    /// A granted grow moves its budget's running totals: the object went from `old` to `new` (bytes for a
+    /// memory, entries for a table).
+    fn budget_grew(&mut self, b: Option<usize>, table: bool, old: usize, new: usize) {
+        let Some(b) = b.and_then(|b| self.budgets.get_mut(b)) else { return };
+        let total = if table { &mut b.entries } else { &mut b.mem_bytes };
+        *total = total.saturating_sub(old).saturating_add(new);
     }
 
     /// At most this many spares of each kind are kept…
@@ -2409,8 +2415,8 @@ impl Store {
         if !memories.is_empty() || !tables.is_empty() {
             let b = self.pools.budgets.len();
             self.pools.budgets.push(Budget {
-                mems: (self.pools.memories.len(), memories.len()),
-                tables: (self.pools.tables.len(), tables.len()),
+                mem_bytes: memories.iter().map(|m| m.bytes.len()).fold(0, usize::saturating_add),
+                entries: tables.iter().map(|t| t.entries.len()).fold(0, usize::saturating_add),
             });
             self.pools.mem_owner.extend(core::iter::repeat_n(b, memories.len()));
             self.pools.table_owner.extend(core::iter::repeat_n(b, tables.len()));
@@ -3860,16 +3866,17 @@ fn run(
                     // ceilings of the defining instance: its table entries (C57), and its ONE byte
                     // budget, which its memories share at TABLE_ENTRY_BYTES an entry (H47, 5.0.0).
                     let b = store.table_owner.get(ti).copied();
-                    let by_entries = store.limits.max_table_elems.saturating_sub(store.budget_entries(b, Some(ti)));
-                    let by_bytes = store.limits.max_memory_bytes.saturating_sub(store.budget_bytes(b, None, Some(ti)))
-                        / TABLE_ENTRY_BYTES;
+                    let old = store.tables.get(ti).ok_or(Trap::NoTable)?.entries.len();
+                    let by_entries = store.limits.max_table_elems.saturating_sub(store.budget_entries(b, old));
+                    let by_bytes =
+                        store.limits.max_memory_bytes.saturating_sub(store.budget_bytes(b, 0, old)) / TABLE_ENTRY_BYTES;
                     let ceiling = by_entries.min(by_bytes);
                     let table = store.tables.get_mut(ti).ok_or(Trap::NoTable)?;
-                    let old = table.entries.len();
                     let limit = table.max.map_or(ceiling, |m| m as usize).min(ceiling);
                     match old.checked_add(delta).filter(|&n| n <= limit) {
                         Some(new_len) => {
                             table.entries.resize(new_len, init);
+                            store.budget_grew(b, true, old, new_len);
                             frame.push_table_len(is64, old as u64 as i64);
                         }
                         None => frame.push_table_len(is64, -1), // growth refused
@@ -4602,10 +4609,9 @@ fn memory_grow(frame: &mut Frame, store: &mut Pools, maps: &IndexMaps, instr: &I
     let delta = frame.pop_mem(is64);
     // Read before the &mut borrow below. The defining instance's ONE byte budget, so what its OTHER memories
     // and all its tables hold comes off it (C57 summed the memories; H47, 5.0.0, adds the tables).
-    let byte_ceiling = store
-        .limits
-        .max_memory_bytes
-        .saturating_sub(store.budget_bytes(store.mem_owner.get(mi).copied(), Some(mi), None));
+    let b = store.mem_owner.get(mi).copied();
+    let old_bytes = store.memories[mi].bytes.len();
+    let byte_ceiling = store.limits.max_memory_bytes.saturating_sub(store.budget_bytes(b, old_bytes, 0));
     let mem = &mut store.memories[mi];
     let old_pages = mem.pages();
     // The ceiling is the validator's, for this memory's page size — one rule, `max_pages`. With
@@ -4621,6 +4627,7 @@ fn memory_grow(frame: &mut Frame, store: &mut Pools, maps: &IndexMaps, instr: &I
     match target {
         Some(nbytes) => {
             mem.bytes.resize(nbytes, 0);
+            store.budget_grew(b, false, old_bytes, nbytes);
             if is64 {
                 frame.push_i64(old_pages as i64);
             } else {
@@ -9241,18 +9248,80 @@ mod tests {
     }
 
     /// H47 step 2's other half: an array whose length the GUEST chooses is checked BEFORE its elements are
-    /// built. 2^30 `i8` elements are 1 GiB notional, past the 256 MiB default, and would be 16 GiB of
-    /// wasmrt's 16-byte slots: refused, not allocated. Inverted (the check only after building), this test
-    /// tries to allocate 16 GiB.
+    /// built. 2^32 - 1 `i8` elements are 4 GiB notional, past the 256 MiB default; built first, they would be
+    /// 64 GiB of wasmrt's 16-byte slots, each WRITTEN with the nonzero init (a zero default could be handed
+    /// lazily-zeroed pages and pass unnoticed: review B1 for 5.0.0). Inverted (the check only after
+    /// building): either the host allocation fails and aborts the test, or — measured on win-x64, 64 GB and a
+    /// page file — all 64 GiB are written, 60.5 s, past the time bound. Fixed: immediate.
     #[test]
     fn a_huge_array_is_refused_before_it_is_allocated() {
         let md = wat_module(
             r#"(module (type $a (array (mut i8)))
-                 (func (export "arr") (param i32) (drop (array.new_default $a (local.get 0)))))"#,
+                 (func (export "arr") (param i32) (drop (array.new $a (i32.const 1) (local.get 0)))))"#,
         );
         let mut inst = Instance::new(md).unwrap();
-        assert_eq!(inst.invoke("arr", &[i32_value(1 << 30)]), Err(Trap::GcHeapExhausted));
+        let t = std::time::Instant::now();
+        assert_eq!(inst.invoke("arr", &[i32_value(-1)]), Err(Trap::GcHeapExhausted));
+        let took = t.elapsed();
+        assert!(took < std::time::Duration::from_secs(5), "refused only after {took:?}: the elements were built first");
+    }
+
+    /// The notional widths are the contract's list (letter H47).
+    #[test]
+    fn the_gc_widths_are_the_contracts() {
         assert_eq!(gc_object_bytes_for_test(), 8 + 4 + 8 + 4);
+    }
+
+    /// Review H1 for 5.0.0: a grow's cost does not depend on how many memories and tables the instance
+    /// defines — the budget keeps running totals. 100,000 tables (the decode limit) and 20,000 iterations of
+    /// `memory.grow 0` + `table.grow 0`. Inverted (each grow summing the instance's tables, as `0574d39` did):
+    /// 19.4 s in a debug build (win-x64); fixed: under 0.03 s. The 3 s bound is far from both.
+    #[test]
+    fn a_grow_does_not_walk_the_instances_tables() {
+        const TABLES: u32 = 100_000;
+        const ITERS: u32 = 20_000;
+        let leb = |mut n: u32, out: &mut Vec<u8>| loop {
+            let b = (n & 0x7f) as u8;
+            n >>= 7;
+            out.push(if n == 0 { b } else { b | 0x80 });
+            if n == 0 {
+                break;
+            }
+        };
+        let section = |id: u8, payload: &[u8], out: &mut Vec<u8>| {
+            out.push(id);
+            leb(payload.len() as u32, out);
+            out.extend_from_slice(payload);
+        };
+        let mut m = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+        section(0x01, &[0x01, 0x60, 0x00, 0x00], &mut m); // type 0: [] -> []
+        section(0x03, &[0x01, 0x00], &mut m); // one function of type 0
+        let mut tables = Vec::new();
+        leb(TABLES, &mut tables);
+        for _ in 0..TABLES {
+            tables.extend_from_slice(&[0x70, 0x00, 0x00]); // funcref, min 0, no max
+        }
+        section(0x04, &tables, &mut m);
+        section(0x05, &[0x01, 0x00, 0x01], &mut m); // memory 1
+        section(0x07, &[0x01, 0x01, b'g', 0x00, 0x00], &mut m);
+        // (local i32) (loop (drop (memory.grow (i32.const 0))) (drop (table.grow 0 (ref.null func) (i32.const 0)))
+        //   (br_if 0 (i32.lt_u (local.tee 0 (i32.add (local.get 0) (i32.const 1))) (i32.const ITERS))))
+        let mut body = vec![0x01, 0x01, 0x7f, 0x03, 0x40];
+        body.extend_from_slice(&[0x41, 0x00, 0x40, 0x00, 0x1a]);
+        body.extend_from_slice(&[0xd0, 0x70, 0x41, 0x00, 0xfc, 0x0f, 0x00, 0x1a]);
+        body.extend_from_slice(&[0x20, 0x00, 0x41, 0x01, 0x6a, 0x22, 0x00, 0x41]);
+        leb(ITERS, &mut body);
+        body.extend_from_slice(&[0x49, 0x0d, 0x00, 0x0b, 0x0b]);
+        let mut code = vec![0x01];
+        leb(body.len() as u32, &mut code);
+        code.extend_from_slice(&body);
+        section(0x0a, &code, &mut m);
+
+        let mut inst = Instance::new(decode(&m).expect("decode")).expect("instantiate");
+        let t = std::time::Instant::now();
+        assert_eq!(inst.invoke("g", &[]), Ok(vec![]));
+        let took = t.elapsed();
+        assert!(took < std::time::Duration::from_secs(3), "{ITERS} grows over {TABLES} tables took {took:?}");
     }
 
     /// The widths in one place, checked against the contract's list (letter H47).

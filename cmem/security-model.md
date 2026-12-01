@@ -136,7 +136,11 @@ Both are **new capability wazmrt does not have**, and both are enforced where th
   instance's memories and tables (8 bytes a table entry, `TABLE_ENTRY_BYTES`), the table-entry ceiling staying on
   top; the GC heap has its own byte ceiling (`max_gc_bytes`, notional: 8 per object + declared widths), checked
   BEFORE a guest-sized array is allocated (a 2^30-element `array.new` asked the host for 16 GiB first). Nothing
-  frees GC objects yet. A guest's stdin is empty unless the embedder grants it
+  frees GC objects yet. ⚠️ **Recorded limit (owner, 2026-12-01, review H2 for 5.0.0):** a ceiling is not checked
+  against the host — raised past the host's memory (`--max-memory 2048G`), a module declaring that much makes the
+  host allocation fail and the process ABORT (rc 127, std's "memory allocation of N bytes failed"), not a named
+  refusal. Not fixed: `wasmrt-core` forbids `unsafe`, and the safe fix (`try_reserve`, then writing the zeros)
+  would touch every declared page and lose lazy zeroing. Reachable only by raising a ceiling; the defaults fit. A guest's stdin is empty unless the embedder grants it
   (`WasiCtx::inherit_stdin`, C56; the CLI's `wasi` mode does, like stdout and stderr). The iteration
   budget (loop back-edges + tail-call hops per top-level call) traps, never pauses; each store has its own.
   Call depth restarts at each top-level call; a C callback cannot re-enter its own store (refused,

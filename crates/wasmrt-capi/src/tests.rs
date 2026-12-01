@@ -959,6 +959,44 @@ fn a_lowered_memory_ceiling_reaches_the_engine() {
     wasmrt_engine_delete(engine);
 }
 
+/// `wasmrt_config_set_max_gc_bytes` reaches the store (letter H47, 5.0.0; review B2). The start function
+/// allocates an `i8` array of 2,000 elements, 2,008 notional bytes: instantiation succeeds at 2,008 and
+/// traps at 2,007; 0 leaves the value unchanged (the 256 MiB default). Inverted (the setter a no-op), the
+/// 2,007 case instantiates.
+#[test]
+fn a_gc_byte_ceiling_reaches_the_engine() {
+    let bytes = wasm(
+        r#"(module (type $a (array (mut i8)))
+             (func $s (drop (array.new_default $a (i32.const 2000)))) (start $s))"#,
+    );
+    for (ceiling, fits) in [(2008, true), (2007, false), (0, true)] {
+        let cfg = wasmrt_config_new();
+        wasmrt_config_set_max_gc_bytes(cfg, ceiling);
+        let mut e: *mut wasmrt_error = core::ptr::null_mut();
+        let engine = wasmrt_engine_new_with_config(cfg, &raw mut e);
+        assert!(!engine.is_null());
+        wasmrt_config_delete(cfg);
+
+        let store = wasmrt_store_new(engine);
+        let linker = wasmrt_linker_new(engine);
+        let mut m: *mut wasmrt_module = core::ptr::null_mut();
+        assert!(wasmrt_module_new(engine, bytes.as_ptr(), bytes.len(), &raw mut m).is_null());
+        let mut inst = wasmrt_instance_t { id: 0 };
+        let mut trap: *mut wasmrt_trap = core::ptr::null_mut();
+        let err = wasmrt_linker_instantiate(linker, store, m, &raw mut inst, &raw mut trap);
+        assert!(err.is_null(), "ceiling {ceiling}: no error, only a trap");
+        assert_eq!(trap.is_null(), fits, "ceiling {ceiling}: 2,008 notional bytes");
+        if !trap.is_null() {
+            wasmrt_trap_delete(trap);
+        }
+
+        wasmrt_linker_delete(linker);
+        wasmrt_module_delete(m);
+        wasmrt_store_delete(store);
+        wasmrt_engine_delete(engine);
+    }
+}
+
 // ---- linking -------------------------------------------------------------------------
 
 #[test]

@@ -22,7 +22,10 @@ plus the size and speed numbers that decide inclusion. Detail:
   a piped stdin; ignored under Miri, which cannot spawn); `gate --release` 26 / 26.
 - 🆕 Since 4.1.0 (W11, `0574d39`, win-x64 2026-12-01): workspace **650 / 0 / 1 ignored** — three more, H47's ceilings:
   `memories_and_tables_share_one_byte_budget`, `the_gc_ceiling_counts_notional_bytes`,
-  `a_huge_array_is_refused_before_it_is_allocated`; the guest-position test lists twelve names. linux-x64 not yet run.
+  `a_huge_array_is_refused_before_it_is_allocated`; the guest-position test lists twelve names. 🔁 The 5.0.0 review
+  (2026-12-01): **654 / 0 / 1 ignored** on win-x64 AND linux-x64 — four more: `a_grow_does_not_walk_the_instances_tables`
+  (H1), `the_gc_widths_are_the_contracts` (split from B1's test), `the_gc_byte_ceiling_reaches_the_guest` (CLI) and
+  `a_gc_byte_ceiling_reaches_the_engine` (C ABI) (B2); S2 64,603 / 0 / 0, Miri 37 + 1 ignored, both platforms.
 - 🔒 Every review starts by rebuilding the C ABI and running its gate (review-process.md §1a, owner 2026-11-30).
 - Self-tests: privacy gate 33, review gate 30, bump 14, previous-tests cleanup 9, release record 40, release page 55,
   crates.io 53, versions 23; `licence-copies.ts` checks 6 files in each of 3 crates. Counts in the dated sections

@@ -29,7 +29,9 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
   extra ceiling on the entries alone. Only a module near both ceilings sees the difference: under
   the defaults (1 GiB; 2^27 entries) the two now share one GiB. A module whose declared memories
   and tables together pass the budget is refused at instantiation ("table exceeds the instance
-  budget").
+  budget"). The budget keeps running totals, so a grow costs the same however many memories and
+  tables the instance defines (it used to sum them on every grow). An embedder's own resize through
+  `Store::memory_mut` is not counted against it; 4.1.0 counted it at the guest's next grow.
 
 ### Added
 

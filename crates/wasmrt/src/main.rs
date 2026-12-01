@@ -804,7 +804,8 @@ struct Preopen {
 ///
 /// 🔒 `interop.md` §2.4a as amended by the owner (v26, v28; mirrored 2026-10-23). The list is
 /// EXACT and measured, not derived: the eleven names wazmrt refused after the first guest word, rc 1
-/// (2026-10-23), and since 5.0.0 a twelfth, `--max-gc-bytes` (letter H47; to measure on wazmrt). It passes `--features` (its position rule is §2.4b's, and a guest's own
+/// (2026-10-23), and since 5.0.0 a twelfth, `--max-gc-bytes` (letter H47; wazmrt refuses it too, measured
+/// 2026-12-01, contract v43). It passes `--features` (its position rule is §2.4b's, and a guest's own
 /// `--features mvp` must never narrow the language the HOST accepts), `--help`/`--version`/`-h`/
 /// `-v` (first-argument-only, §2.4), and every `--name=value` spelling.
 const GUEST_POSITION_REFUSED: &[&str] = &[
@@ -814,7 +815,7 @@ const GUEST_POSITION_REFUSED: &[&str] = &[
     "--max-memory",
     "--max-table-elems",
     // The twelfth (letter H47, 5.0.0): a host ceiling like the two above, so refused in a guest position
-    // as they are; wazmrt adds the same flag (contract v43) — measured on it once it has it.
+    // as they are; wazmrt refuses it too (contract v43, measured 2026-12-01).
     "--max-gc-bytes",
     "--max-iterations",
     "--pins",
