@@ -39,11 +39,11 @@ Updated: 2026-12-01, the 5.0.0 review started (C50 and C61 closed, contract v45 
 - The 5.0.0 review over `v4.1.0..c26cea0` (owner, 2026-12-01: "commit then review"; branch `review-5.0.0`): B1-B3
   (tests, comments) and H1 (a grow walked the instance: running totals now) fixed, uncommitted; H2 RECORDED (owner:
   a raised ceiling past host RAM aborts; security-model.md); P1, P2 rejected; the re-review EMPTY in all five; the
-  full suite PASSED on win-x64 and linux-x64. Complete in substance; `Review complete:` waits on "commit"
+  full suite PASSED on win-x64 and linux-x64. Fixes `cb41a89`; `Review complete: cb41a89` (not pushed)
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md
 
 ## Next
-1. W11, before 5.0.0: the review over `v4.1.0..` (running), the linux-x64 run, a release (wazmrt agreed the 256 MiB default; v43
+1. W11, before 5.0.0: reviewed (complete at `cb41a89`); next "merge to main", then a release (wazmrt agreed the 256 MiB default; v43
    mirrored)
 2. W9 (optional): item 9's unexplained 2-6% on compute-bound runs — measure on a quiet machine
 3. R1 / C52: count binaryang's four D1 spellings as a MATCH, then close C52 — on the owner's word
@@ -52,7 +52,7 @@ Updated: 2026-12-01, the 5.0.0 review started (C50 and C61 closed, contract v45 
 `bun scripts/check-cmem.ts` (2026-11-30): only the recorded exception (`best-practices-shared.md` line 114).
 
 ## Waiting on owner
-- W9's call; R1's close; "review" for 5.0.0
+- W9's call; R1's close; "merge to main" and "release" for 5.0.0
 
 ## Read next
 - open-work.md: the open list

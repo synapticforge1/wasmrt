@@ -18,8 +18,8 @@ where the project stands: [STATE.md](STATE.md); each release's record: [release.
   no_std, C-ABI gate (76 symbols), S2 64,603 / 0 / 0, carry-forward v4.1.0 0 / 0, Miri. Surface: 7 additions
   (a field on `ResourceLimits` → MAJOR) — re-baselined in `c6e0652`. CHANGELOG, README (flags, Breaking
   Changes row), header, security-model. ✅ 2026-12-01: wazmrt agreed (C61, closed), built the same
-  (`bf0b28e`), both run on the same modules; contract v45 mirrored. Next, before 5.0.0: the review over `v4.1.0..` (started 2026-12-01, branch `review-5.0.0`), the
-  linux-x64 run, a release on the owner's word.
+  (`bf0b28e`), both run on the same modules; contract v45 mirrored. Next, before 5.0.0: ✅ the review over `v4.1.0..`, complete at `cb41a89` (H1 fixed: running
+  budget totals; both platforms run). Next: "merge to main", a release on the owner's word.
 
 - **W9 — item 9's cost on compute-bound runs, unexplained** (an open measurement, not a defect): with lazy decode,
   compute-bound runs measured 2-6% slower than the build before it (best of 11 on a loaded machine), and the bench's
