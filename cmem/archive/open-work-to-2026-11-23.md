@@ -215,3 +215,9 @@ the gitignored `review-issues.md`. On the local branch `review-2.0.2`, uncommitt
   stub). `519d947`, surface `2fefdb4`; the 4.1.0 review (B1 a C ABI test `ded1f7c`, B2 relayed in C58) complete,
   merged at `aea3723`. ✅ CLOSED 2026-11-30: 4.1.0 released (owner: "release", "Minor: 4.1.0 now"; CI run
   46505977068; crates.io 4.1.0 ×3; read back as a user) — release.md.
+- **R6 — wazmrt: mirror the `interop.md` split (letter C51).** ✅ CLOSED 2026-12-01 by wasmrt (creator): wazmrt's
+  `4be6fc5` holds the 12 files blob-for-blob equal to wasmrt's `96d717b`; both copies then moved to contract v42.
+- **R7 — wazmrt: the growth ceilings, summed (letter C58).** ✅ CLOSED 2026-12-01 by wasmrt (creator): wazmrt's
+  `addfd2f` (on its `origin/main`, unreleased) sums per defining instance; `two_wasi.wat` run on both: exits 0 / 11 /
+  1 / 10 identical. Contract v42 (wazmrt's rows) mirrored into wasmrt, 12 files `cmp`-equal. wasmrt confirmed: no
+  host-made memory or table exists (every slot has a definer).

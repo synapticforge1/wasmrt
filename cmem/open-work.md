@@ -6,6 +6,20 @@ where the project stands: [STATE.md](STATE.md); each release's record: [release.
 
 ## Open
 
+- **W11 — H47 steps 1 and 2, BUILT and COMMITTED 2026-12-01 (`0574d39`, surface `c6e0652`), for 5.0.0** (owner: "yes", "commit"). Step 1: `max_memory_bytes`
+  is ONE budget per defining instance — memory bytes + `TABLE_ENTRY_BYTES` (8) × table entries — at instantiation
+  and both grows (`Pools::mem_owner` / `table_owner` / `budgets`, `budget_bytes`); `max_table_elems` kept on top.
+  Step 2: `ResourceLimits::max_gc_bytes` (default 256 MiB, PROPOSED to wazmrt in C61), notional size =
+  `GC_HEADER_BYTES` (8) + `gc_storage_bytes` widths, per store; `gc_admit` checks a guest-sized array BEFORE its
+  elements are built (a 2^30 `array.new` asked for 16 GiB first). CLI `--max-gc-bytes` (the twelfth guest-position
+  name), C ABI `wasmrt_config_set_max_gc_bytes`. Tests: `memories_and_tables_share_one_byte_budget`,
+  `the_gc_ceiling_counts_notional_bytes` (both fail inverted), `a_huge_array_is_refused_before_it_is_allocated`;
+  the C57 test's budget given its tables' 80 bytes. Checks (win-x64): workspace 650 / 0 / 1, clippy win + linux,
+  no_std, C-ABI gate (76 symbols), S2 64,603 / 0 / 0, carry-forward v4.1.0 0 / 0, Miri. Surface: 7 additions
+  (a field on `ResourceLimits` → MAJOR) — re-baselined in `c6e0652`. CHANGELOG, README (flags, Breaking
+  Changes row), header, security-model. Next, before 5.0.0: wazmrt's answer to C61 and the v43 rows,
+  a review, the linux-x64 run.
+
 - **W9 — item 9's cost on compute-bound runs, unexplained** (an open measurement, not a defect): with lazy decode,
   compute-bound runs measured 2-6% slower than the build before it (best of 11 on a loaded machine), and the bench's
   call-free steady loop showed a similar dip (best 371-377 vs 387-396 Mops/s, means even), so the cause looks like
@@ -15,15 +29,17 @@ where the project stands: [STATE.md](STATE.md); each release's record: [release.
 
 ## To relay — wasmrt cannot write there
 
-- **R7 — wazmrt: the growth ceilings, summed (letter C58, 2026-11-30).** Run on both: under `--max-memory 64M
-  --max-table-elems 1000` a module growing two memories and two tables by 600 each exits 11 on wazmrt 5.0.1 (both
-  second grows granted) and 0 on wasmrt with W10 (refused); the controls agree. A ceiling is a contract surface:
-  coordinate before 4.1.0 ships — 🔁 4.1.0 shipped 2026-11-30 with C58 still open (owner: "Minor: 4.1.0 now", as C50 at
-  3.0.0). Open until wazmrt answers; wasmrt, its creator, closes it.
-
-- **R6 — wazmrt: mirror the `interop.md` split** (owner, 2026-11-25: "wazmrt will follow suit"). wasmrt's copy is
-  now `interop.md` + 11 `interop-*.md` parts, every section moved verbatim (the 12 files rebuild the old file byte for
-  byte); the CONTRACT VERSION stays 41 (no row changed). The mirror is complete when wazmrt's 12 files `cmp` equal.
+- **R8 — H47 (workspace → wasmrt, wazmrt; owner 2026-11-30): one byte budget for memories and tables, the GC
+  ceiling in bytes, the GC heap joining only once objects are freed. AGREED by both 2026-12-01** (wazmrt's owner:
+  "accept if there is not a better more efficient option"): table entry = 8 bytes; `--max-memory` the one budget
+  (memory bytes + 8 × table entries, per defining instance, at instantiation and growth), `--max-table-elems` kept as
+  an extra ceiling; GC = 8-byte header + declared widths (i8 1, i16 2, i32/f32 4, i64/f64 8, v128 16, ref 8), a
+  separate ceiling with `--max-gc-bytes`; for a one-module CLI run per-instance and per-store charging are the same
+  (wazmrt proposes the row say so). Step 3: neither runtime frees GC objects; a collector is a project of its own.
+  wazmrt writes the rows as contract v43 (the pen); level MINOR with a Breaking Changes row (wazmrt's surface gate
+  sees no ceiling) — wasmrt's: MAJOR if `ResourceLimits` gains a field. ✅ Built in wasmrt (W11); relayed as
+  letter C61 (2026-12-01: the 256 MiB GC default to agree, the twelfth guest-position name). Next: wazmrt's answer
+  and the v43 rows, which wasmrt mirrors; then test both runtimes on the same modules.
 - **R1 — binaryang:** wasmrt and binaryang 2.2.0 agree on all 6,860 judgements; naming differences remain
   in D1: `select.t` (0x1c) and the `null` forms of `ref.test` / `ref.cast` / `ref.cast_desc_eq`.
   ✅ Relayed as workspace letter **C52** (owner, 2026-11-25; workspace `1c281d5`): does D1 intend its four spellings,

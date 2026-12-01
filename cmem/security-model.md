@@ -132,7 +132,11 @@ Both are **new capability wazmrt does not have**, and both are enforced where th
   instead of relying on constants it cannot see. Each is a ceiling, not a reservation. 🔁 Memory bytes and
   table elements are a TOTAL per instance, at growth as at instantiation (letter C57, 4.1.0: `memory.grow` /
   `table.grow` compared one object with the whole ceiling, so N memories could hold N times it; an imported
-  object counts where it was defined). A guest's stdin is empty unless the embedder grants it
+  object counts where it was defined). 🔁 Since 5.0.0 (letter H47) the memory ceiling is ONE byte budget for an
+  instance's memories and tables (8 bytes a table entry, `TABLE_ENTRY_BYTES`), the table-entry ceiling staying on
+  top; the GC heap has its own byte ceiling (`max_gc_bytes`, notional: 8 per object + declared widths), checked
+  BEFORE a guest-sized array is allocated (a 2^30-element `array.new` asked the host for 16 GiB first). Nothing
+  frees GC objects yet. A guest's stdin is empty unless the embedder grants it
   (`WasiCtx::inherit_stdin`, C56; the CLI's `wasi` mode does, like stdout and stderr). The iteration
   budget (loop back-edges + tail-call hops per top-level call) traps, never pauses; each store has its own.
   Call depth restarts at each top-level call; a C callback cannot re-enter its own store (refused,

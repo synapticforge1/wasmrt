@@ -20,6 +20,9 @@ plus the size and speed numbers that decide inclusion. Detail:
   PASSED. 🔁 4.1.0 (released 2026-11-30): **647 / 0 / 1 ignored** on win-x64 AND linux-x64 — the review's B1 added the
   C ABI test `wasi_config_inherit_stdin_gives_the_guest_the_process_stdin` (it re-runs the test binary as a child with
   a piped stdin; ignored under Miri, which cannot spawn); `gate --release` 26 / 26.
+- 🆕 Since 4.1.0 (W11, `0574d39`, win-x64 2026-12-01): workspace **650 / 0 / 1 ignored** — three more, H47's ceilings:
+  `memories_and_tables_share_one_byte_budget`, `the_gc_ceiling_counts_notional_bytes`,
+  `a_huge_array_is_refused_before_it_is_allocated`; the guest-position test lists twelve names. linux-x64 not yet run.
 - 🔒 Every review starts by rebuilding the C ABI and running its gate (review-process.md §1a, owner 2026-11-30).
 - Self-tests: privacy gate 33, review gate 30, bump 14, previous-tests cleanup 9, release record 40, release page 55,
   crates.io 53, versions 23; `licence-copies.ts` checks 6 files in each of 3 crates. Counts in the dated sections
