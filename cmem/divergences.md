@@ -79,7 +79,9 @@ sections below are moved verbatim.
   declaring e.g. 2^40 pages fails with `MemoryLimitExceeded` rather than attempting the allocation; the
   size computation is overflow-checked before the budget test. Validation separately caps the *declared*
   limits at the type ceiling (2^48 pages for a 64-bit memory, 2^16 for a 32-bit one). Guests that assume
-  a genuinely huge memory will not run until the budget is made configurable (a T8/T9 concern).
+  a genuinely huge memory will not run until the budget is made configurable (a T8/T9 concern). 🔁 2026-12-01:
+  configurable since T8 (`--max-memory`, `ResourceLimits::max_memory_bytes`); since 5.0.0 the same budget also
+  counts the instance's tables, 8 bytes an entry (letter H47).
 - **Multi-memory needed no new engine code** (v0.6.6). The memory-index plumbing was built generically in
   the linear-memory slice (0.6.2) — `Vec<Memory>`, `memarg` memory index, `require_memory` in validate,
   cross-memory `memory.copy`, flag-`0x02` data segments, per-memory instantiation. v0.6.6's deliverable is

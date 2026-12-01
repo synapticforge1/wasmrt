@@ -7,7 +7,7 @@ A fixed defect's lasting lesson: its cause, its fix and the test that pins it. L
   [archive/known-issues-to-2.0.2.md](archive/known-issues-to-2.0.2.md), verbatim; search it by ID.
 - The port's intentional divergences: [divergences.md](divergences.md).
 
-## Fixed since 2.0.2 (through 4.1.0)
+## Fixed since 2.0.2 (through 5.0.0, unreleased)
 
 - **L1 (2.0.2):** no published crate carried a licence text — cargo packages only a crate's own folder.
   Fixed: the licence set copied into each crate, held equal to the root by `scripts/licence-copies.ts`.
@@ -41,5 +41,11 @@ A fixed defect's lasting lesson: its cause, its fix and the test that pins it. L
   `the_growth_ceiling_is_summed_over_an_instances_memories_and_tables`. wazmrt has the same check (C58).
 - **A C ABI call that did nothing (4.1.0, found answering C56):** `wasmrt_wasi_config_inherit_stdin` set a flag no
   code read — a placeholder where behaviour belongs, invisible to every gate because nothing asserted its effect.
-  Fixed: it grants the process's stdin (`WasiCtx::inherit_stdin`). Not covered by an automated C ABI test (the
-  test process's stdin is not controllable in-process); the CLI path is (`cli_wasi_stdin.rs`).
+  Fixed: it grants the process's stdin (`WasiCtx::inherit_stdin`). Test: 🔁 since the 4.1.0 review (B1) the C ABI
+  path has one, `wasi_config_inherit_stdin_gives_the_guest_the_process_stdin` (the test binary re-runs itself as a
+  child with a piped stdin, since a test cannot feed its own); the CLI path, `cli_wasi_stdin.rs`.
+- **A guest-sized GC array was allocated before any check (5.0.0, found building letter H47):** `array.new` /
+  `array.new_default` built their element vector — length from the guest, 16 bytes a slot — before the object
+  ceiling was consulted, so a length of 2^30 asked the host for 16 GiB. Lesson: a ceiling must be checked before
+  the allocation it bounds, not by the code that stores the result. Fixed: `gc_admit` checks the notional bytes
+  first. Test: `a_huge_array_is_refused_before_it_is_allocated` (not run inverted: it would allocate 16 GiB).
