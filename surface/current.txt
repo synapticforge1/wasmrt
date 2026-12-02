@@ -2699,6 +2699,7 @@ rust:wasmrt-core	pub wasmrt_core::types::DecodeError::BadFuncType
 rust:wasmrt-core	pub wasmrt_core::types::DecodeError::BadHeapType
 rust:wasmrt-core	pub wasmrt_core::types::DecodeError::BadMagic
 rust:wasmrt-core	pub wasmrt_core::types::DecodeError::BadRefType
+rust:wasmrt-core	pub wasmrt_core::types::DecodeError::BadSubtype(&'static str)
 rust:wasmrt-core	pub wasmrt_core::types::DecodeError::BadValType
 rust:wasmrt-core	pub wasmrt_core::types::DecodeError::CodeWithoutFunction
 rust:wasmrt-core	pub wasmrt_core::types::DecodeError::DataCountMismatch
