@@ -1,13 +1,13 @@
 # STATE: wasmrt
 
-Updated: 2026-12-02, 5.0.0 RELEASED; the 5.0.0 reviews' below-floor notes fixed (8 of 13), uncommitted
+Updated: 2026-12-02, 5.0.0 RELEASED; the 5.0.0 reviews' below-floor notes fixed (8 of 13), committed `b59dbfb`
 
 ## Version
 - Released: 5.0.0 on 2026-12-02 (UTC); tag `v5.0.0` on `85b94a8`, crates.io (all three crates, trusted publishing),
   Release page by CI (run `46972345135`); read back as a user (`cargo install wasmrt --version 5.0.0` →
   `wasmrt 5.0.0 (abi 1)`); released surface `611b6d6`
-- Previous: 4.1.0 on 2026-11-30. Working branch: `main`. Unreleased (uncommitted): the review notes fixed
-  2026-12-02 (review-issues.md: 7, 10, 13, 4, 9, 12, 6, 8) — a PATCH by the floor; a review covers `v5.0.0..`
+- Previous: 4.1.0 on 2026-11-30. Working branch: `main`. Unreleased: the review notes fixed
+  2026-12-02 (`b59dbfb`, not pushed ; review-issues.md: 7, 10, 13, 4, 9, 12, 6, 8) — a PATCH by the floor; a review covers `v5.0.0..`
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -46,7 +46,6 @@ Updated: 2026-12-02, 5.0.0 RELEASED; the 5.0.0 reviews' below-floor notes fixed 
    check-cmem: line 114 of best-practices-shared.md; 2 in wazmrt's mirrored interop
 
 ## Waiting on owner
-- "commit" for the review-note fixes
 - Note 1 (GC bytes counted notional, stored as 16-byte values): compact array storage (efficiency redesign), a
   contract change to count stored bytes (letter to wazmrt), or leave as documented
 
