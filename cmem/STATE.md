@@ -41,18 +41,18 @@ Updated: 2026-12-02, W13, R1, W9 committed on `main` (`5446c21`, surface `afd4e1
   W13, R1, W9 (`5446c21`, surface `afd4e11`) change `crates/` and `.cargo/` — review `e08f269..` before release
 
 ## Next
-1. 5.0.0 (MAJOR): W11, W12 reviewed; v46 mirrored 2026-12-02. W13 + R1 built (owner: "before" 5.0.0, "follow suit"),
-   committed `5446c21` + surface `afd4e11` (not pushed): next a "review" of `e08f269..`, then "release"
-2. W9 RESOLVED 2026-12-02: code layout, not item 9; 64-byte function alignment in `.cargo/config.toml` (open-work.md)
-3. W13 (open-work.md): the declared-supertype refusals at decode, in wasm-tools' words and order; and R1 (C52)
+1. 5.0.0 (MAJOR): W11, W12 reviewed; v46 mirrored 2026-12-02. W13, R1, W9 committed `5446c21` + surface `afd4e11`
+   (not pushed; owner: "before" 5.0.0): next a "review" of `e08f269..`, then "release"
+2. W9, R1 DONE 2026-12-02 (`5446c21`): W9 was code layout, fixed by 64-byte function alignment (platforms.md); optional
+   follow-up: a dispatch that does not need every branch target aligned (+12% measured, at +42% size if by flag)
+3. W13 DONE 2026-12-02 (`5446c21`): declared-supertype refusals at decode, wasm-tools' words and order (open-work.md)
 4. `interop.md`: contract v46, mirrored 2026-12-02 (12 files byte-identical in both); wazmrt holds the pen. W12
    (letter C62, AGREED 2026-12-01): subtype depth 63 and 100 memories, BUILT and committed, IN 5.0.0 (owner);
-   v46 mirrored and run on both (open-work.md). check-cmem: only `best-practices-shared.md` line 114
+   v46 mirrored and run on both (open-work.md). check-cmem: line 114 of best-practices-shared.md; 2 in wazmrt's mirrored interop
 
 ## Waiting on owner
 - "review" of `e08f269..` (W13, R1, W9; Linux and Miri not yet run), then "release" 5.0.0
 - Whether to remove the toolchain `1.100.0-x86_64-pc-windows-gnu` rustup auto-installed 2026-12-02 (same as stable)
-- (W9 done: owner chose 64-byte function alignment, +3.6% CLI size)
 
 ## Read next
 - open-work.md: the open list

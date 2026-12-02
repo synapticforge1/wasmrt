@@ -138,7 +138,9 @@ data** rather than wazmrt's arena (frees on drop; no `deinit`).
   supplies the allocator; no linked wasm32 artifact exists — see the dual-target contract). Modules mirror wazmrt `src/`:
   - `types` — `ValType` as a **`u32` newtype** with concrete refs bit-packed; `RefHeap`/subtyping.
   - `reader` — zero-copy cursor + spec-correct LEB128.
-  - `module` — decode (two-pass type section for rec-group forward refs); owned data model.
+  - `module` — decode (two-pass type section for rec-group forward refs; since 2026-12-02 each rec group's
+    declared supertypes are judged as it is read, in wasm-tools' words and order: `check_rec_group`, jump
+    pointers for O(log) subtype questions); owned data model.
   - `opcode` — the **single shared opcode table + IR** feeding validate, interp, AND the assembler in
     reverse. Define once; never drift.
   - `validate` — the spec §3 Appendix type-checker; `subtypeOf`; const-expr checks. Also

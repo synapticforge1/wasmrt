@@ -67,6 +67,14 @@ gate on its `GLIBC_` symbols, plus a musl build for Alpine (workspace `platforms
   `db_paths`).
 - **The C-ABI gate needs `CC=gcc`** on the dev host (no `cc`); `gate.ts` sets it on Windows.
 
+## win-x64 and linux-x64 (the x86-64 hosts)
+
+- **Every function aligned to 64 bytes** (owner, 2026-12-02, W9): `.cargo/config.toml`
+  `[target.x86_64-pc-windows-gnu]`, `[target.x86_64-unknown-linux-gnu]` (and gnullvm, beside `+crt-static`)
+  `rustflags = -C llvm-args=-align-all-functions=6`. Why: the steady loop's speed moved ±5% with unrelated
+  edits; aligned, it does not, and it is 3-4% faster. Cost +3.6% CLI, +4.0% DLL. Measured on win-x64 only;
+  linux-x64 gets the same flag, unmeasured. Repo builds only (`cargo install` reads no config).
+
 ## linux-x64, linux-arm64, mac-x64, mac-arm64 (the Unix-likes)
 
 - **Entropy:** `/dev/urandom` (`rng.rs`, the `unix` twin).

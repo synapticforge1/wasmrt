@@ -61,7 +61,7 @@ where the project stands: [STATE.md](STATE.md); each release's record: [release.
   carry-forward v4.1.0 0 / 0 (floor patch). Surface +1 (`DecodeError::BadSubtype`), re-baselined in its own commit `afd4e11`.
   Linux and Miri not yet run (the review's).
 
-- **W9 — item 9's cost on compute-bound runs, unexplained** (an open measurement, not a defect): with lazy decode,
+- **W9 — item 9's cost on compute-bound runs** ✅ RESOLVED 2026-12-02, `5446c21` (was: an open measurement): with lazy decode,
   compute-bound runs measured 2-6% slower than the build before it (best of 11 on a loaded machine), and the bench's
   call-free steady loop showed a similar dip (best 371-377 vs 387-396 Mops/s, means even), so the cause looks like
   code layout rather than the per-call check (W5, "ITEM 9 BUILT", in the gitignored
@@ -80,7 +80,7 @@ where the project stands: [STATE.md](STATE.md); each release's record: [release.
 
 ## To relay — wasmrt cannot write there
 
-- **R1 — binaryang:** wasmrt and binaryang 2.2.0 agree on all 6,860 judgements; naming differences remain
+- **R1 — binaryang** ✅ DONE 2026-12-02, `5446c21`: wasmrt and binaryang 2.2.0 agree on all 6,860 judgements; naming differences remain
   in D1: `select.t` (0x1c) and the `null` forms of `ref.test` / `ref.cast` / `ref.cast_desc_eq`.
   ✅ Relayed as workspace letter **C52** (owner, 2026-11-25; workspace `1c281d5`): does D1 intend its four spellings,
   and is the encoding D1's unique key? ✅ binaryang answered 2026-11-27: yes, all four are intended; yes, the
