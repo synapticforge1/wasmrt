@@ -1,6 +1,6 @@
 # STATE: wasmrt
 
-Updated: 2026-12-02, W13, R1, W9 committed on `main` (`5446c21`, surface `afd4e11`), not pushed; a review of `e08f269..` is next
+Updated: 2026-12-02, the review of `e08f269..0bc199b` COMPLETE (`b376948`, branch `review-w13`, not pushed); "merge to main" is next
 
 ## Version
 - Released: 4.1.0 on 2026-11-30 (UTC); tag `v4.1.0` on `0b00087`, crates.io (all three crates, trusted publishing),
@@ -37,12 +37,15 @@ Updated: 2026-12-02, W13, R1, W9 committed on `main` (`5446c21`, surface `afd4e1
   2026-12-01 (fast-forward to `bf45ce5`, pushed and read back; the branch deleted on GitHub and locally)
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md.
   The W12 review over `cb41a89..e08f269` (owner: "proceed with 1 to 3"): all five EMPTY, no fixes; the full suite
-  PASSED on win-x64 and linux-x64 (gate 22 / 22 both). `Review complete: e08f269`. ⚠️ No longer covers the tree:
-  W13, R1, W9 (`5446c21`, surface `afd4e11`) change `crates/` and `.cargo/` — review `e08f269..` before release
+  PASSED on win-x64 and linux-x64 (gate 22 / 22 both). `Review complete: e08f269`.
+- The review of `e08f269..0bc199b` (W13, R1, W9, H47 docs; owner, 2026-12-02: "review"; branch `review-w13`): B1 (an
+  index past the rec group) and B2 (the descriptor clause rules) moved to decode in wasm-tools' words and order;
+  "same finality" not adopted (divergences.md); the re-review EMPTY in all five; the full suite PASSED on win-x64 and
+  linux-x64 (gate 21 / 22 both, the dry run refusing the then-uncommitted fix). `Review complete: b376948`
 
 ## Next
-1. 5.0.0 (MAJOR): W11, W12 reviewed; v46 mirrored 2026-12-02. W13, R1, W9 committed `5446c21` + surface `afd4e11`
-   (not pushed; owner: "before" 5.0.0): next a "review" of `e08f269..`, then "release"
+1. 5.0.0 (MAJOR): W11, W12, W13, R1, W9 and the H47 docs reviewed (`Review complete: b376948`, branch `review-w13`,
+   not pushed): next "merge to main", then "release"
 2. W9, R1 DONE 2026-12-02 (`5446c21`): W9 was code layout, fixed by 64-byte function alignment (platforms.md); optional
    follow-up: a dispatch that does not need every branch target aligned (+12% measured, at +42% size if by flag)
 3. W13 DONE 2026-12-02 (`5446c21`): declared-supertype refusals at decode, wasm-tools' words and order (open-work.md)
@@ -51,7 +54,7 @@ Updated: 2026-12-02, W13, R1, W9 committed on `main` (`5446c21`, surface `afd4e1
    v46 mirrored and run on both (open-work.md). check-cmem: line 114 of best-practices-shared.md; 2 in wazmrt's mirrored interop
 
 ## Waiting on owner
-- "review" of `e08f269..` (W13, R1, W9; Linux and Miri not yet run), then "release" 5.0.0
+- "merge to main" (`review-w13`, `b376948`), then "release" 5.0.0
 - Whether to remove the toolchain `1.100.0-x86_64-pc-windows-gnu` rustup auto-installed 2026-12-02 (same as stable)
 
 ## Read next

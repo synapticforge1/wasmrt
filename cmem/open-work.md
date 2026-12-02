@@ -62,7 +62,9 @@ where the project stands: [STATE.md](STATE.md); each release's record: [release.
   wasm-tools 1.263 in words and offset; 8 mutants each fail a test. Checks (win-x64): workspace 657 / 0 / 1, clippy
   (both OSes), gate 21 / 22 (the dry run refuses a dirty tree), C-ABI gate, v4.1.0's tests, S2 64,603 / 0 / 0,
   carry-forward v4.1.0 0 / 0 (floor patch). Surface +1 (`DecodeError::BadSubtype`), re-baselined in its own commit `afd4e11`.
-  Linux and Miri not yet run (the review's).
+  ✅ Reviewed 2026-12-02 (`review-w13`): B1, B2 fixed in `b376948` — a type index past its rec group and the
+  descriptor clause rules now also at decode, in wasm-tools' words and order (23 shapes agree); "same finality" not
+  adopted (divergences.md); full suite PASSED on win-x64 and linux-x64, Miri both. `Review complete: b376948`.
 
 - **W9 — item 9's cost on compute-bound runs** ✅ RESOLVED 2026-12-02, `5446c21` (was: an open measurement): with lazy decode,
   compute-bound runs measured 2-6% slower than the build before it (best of 11 on a loaded machine), and the bench's
