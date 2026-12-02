@@ -21,8 +21,8 @@ where the project stands: [STATE.md](STATE.md); each release's record: [release.
   (`bf0b28e`), both run on the same modules; contract v45 mirrored. Next, before 5.0.0: ✅ the review over `v4.1.0..`, complete at `cb41a89` (H1 fixed: running
   budget totals; both platforms run), merged to `main` (`bf45ce5`). Next: a release on the owner's word.
   ✅ H47 step 3 decided (owner, 2026-12-02): (a) the GC heap stays out of the byte budget, (b) "ever made, not held
-  at once" written in the Rust doc, `wasmrt.h`, `--help`, README, CHANGELOG (uncommitted; under `crates/`, so in
-  the review of `e08f269..`), (c) no collector. Answered on H47; the workspace closes it once both have released.
+  at once" written in the Rust doc, `wasmrt.h`, `--help`, README, CHANGELOG (`0bc199b`, reviewed: `Review
+  complete: b376948`), (c) no collector. Answered on H47; the workspace closes it once both have released.
 
 - **W12 — letter C62 (wazmrt → wasmrt), AGREED 2026-12-01 (owner: "yes, agree"):** refuse at DECODE subtype depth
   past 63 and more than 100 memories (imports included), in wasmtime's words and offsets. Measured on `d1ab0d2`

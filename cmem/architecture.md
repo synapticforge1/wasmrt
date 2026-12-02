@@ -65,7 +65,11 @@ executing path, `wasmrt pin`, and the fail-closed policy (`security-model.md`).
 order is not the id order**: `DataCount` is id 12 yet precedes `Code`, and `Tag` is 13 yet sits between
 `Memory` and `Global`), a section whose contents do not fill its declared size, a func/code count
 disagreement, a malformed instruction or const-expression encoding, a missing terminating `end`, and more
-locals than 2^32−1. `validate` refuses an *ill-typed* one, and keeps its own resource ceilings
+locals than 2^32−1 — and, 🔁 since 5.0.0 (W13 and its review, 2026-12-02), a type section's rec-group rules (an
+index past its group, a declared supertype that is final / does not match / too deep, the custom-descriptors
+links), at the group's offset in wasm-tools' words and order, as wasm-tools and wazmrt do; `validate` asks the
+same rules again (`super_fault`, `descriptor_fault`, `clause_*_fault`) for a hand-built `Module`. `validate`
+refuses an *ill-typed* one, and keeps its own resource ceilings
 (`MAX_LOCALS`) — a different statement from the decoder's representability limit and deliberately not
 merged with it. **Function bodies are decoded during `decode`** (and during `Parsed::validate`): that is
 what puts encoding errors at the right stage. 🆕 4.0.0 (W5 item 9, owner 2026-11-30: "build it"): the

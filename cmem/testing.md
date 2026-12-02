@@ -32,7 +32,9 @@ plus the size and speed numbers that decide inclusion. Detail:
   (`e08f269`, committed tree): gate 22 / 22, 654 / 0 / 1, S2, floor patch, Miri 37 + 1 ignored on win-x64 AND linux-x64.
   🆕 W13 + R1 + W9 (2026-12-02, `5446c21`, win-x64, with 64-byte alignment): **657 / 0 / 1** (+ `subtype_refusals_in_wasm_tools_words_and_order`,
   `jump_pointers_find_the_ancestor_a_walk_finds`, `a_hand_built_module_is_held_to_the_same_subtype_rules`),
-  S2 64,603 / 0 / 0, carry-forward v4.1.0 0 / 0, gate 21 / 22 (dirty tree); linux, Miri: not yet.
+  S2 64,603 / 0 / 0, carry-forward v4.1.0 0 / 0, gate 21 / 22 (dirty tree). 🔁 The review's fixes (`b376948`, B1 / B2:
+  11 rows in the refusal table, 2 valid shapes, 3 hand-built cases): 657 / 0 / 1 (count unchanged: rows in existing
+  tests), S2 and the floor unchanged, Miri 37 + 1 ignored, on win-x64 AND linux-x64 (WSL).
 - 🔒 Every review starts by rebuilding the C ABI and running its gate (review-process.md §1a, owner 2026-11-30).
 - Self-tests: privacy gate 33, review gate 30, bump 14, previous-tests cleanup 9, release record 40, release page 55,
   crates.io 53, versions 23; `licence-copies.ts` checks 6 files in each of 3 crates. Counts in the dated sections

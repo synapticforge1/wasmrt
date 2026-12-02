@@ -49,3 +49,10 @@ A fixed defect's lasting lesson: its cause, its fix and the test that pins it. L
   ceiling was consulted, so a length of 2^30 asked the host for 16 GiB. Lesson: a ceiling must be checked before
   the allocation it bounds, not by the code that stores the result. Fixed: `gc_admit` checks the notional bytes
   first. Test: `a_huge_array_is_refused_before_it_is_allocated` (not run inverted: it would allocate 16 GiB).
+- **Half a rule family moved (5.0.0, review of W13, B1 / B2):** W13 moved the declared-supertype refusals to decode
+  in wasm-tools' words, but left their neighbours in the same wasmparser pass — a type index past its rec group, and
+  the descriptor clause rules — at validation. Same verdicts, but a later group's decode fault could be named before
+  an earlier group's link fault, and `UndefinedType` / `InvalidDescriptor` had no offset. Lesson: when a check moves
+  to match a reference implementation's order, move everything that reference checks in the same pass, and read its
+  order in its source (wasmparser `canonical.rs`), not from probes. Fixed `b376948`; 11 rows in
+  `subtype_refusals_in_wasm_tools_words_and_order`.
