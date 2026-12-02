@@ -1,13 +1,12 @@
 # STATE: wasmrt
 
-Updated: 2026-12-02, 5.0.1 in release: review complete (`2801ab0`), notes written; next the bump and `release.ts`
+Updated: 2026-12-02, 5.0.1 RELEASED (the 5.0.0 reviews' notes; read back)
 
 ## Version
-- Released: 5.0.0 on 2026-12-02 (UTC); tag `v5.0.0` on `85b94a8`, crates.io ×3, run `46972345135`; read back as a
-  user; released surface `611b6d6`. Previous: 4.1.0 on 2026-11-30. Working branch: `main`
-- In release: 5.0.1 (owner, 2026-12-02: "release", patch): the 5.0.0 reviews' notes (`b59dbfb`) and the licence
-  copies (`2801ab0`); the five-class review EMPTY, the full suite's L1 fixed and re-reviewed EMPTY; `Review complete:
-  2801ab0`; notes and release.md entry written
+- Released: 5.0.1 on 2026-12-02 (UTC); tag `v5.0.1` on `3b95e7b`, crates.io ×3 (trusted publishing), Release page
+  by CI (run `46990793690`); read back as a user (`cargo install wasmrt --version 5.0.1` → `wasmrt 5.0.1 (abi 1)`);
+  released surface `a7b9a18`
+- Previous: 5.0.0 on 2026-12-02. Working branch: `main`. Unreleased: nothing; the next review covers `v5.0.1..`
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -45,7 +44,8 @@ Updated: 2026-12-02, 5.0.1 in release: review complete (`2801ab0`), notes writte
 ## Next
 1. Nothing for a release. Optional: W14 (open-work.md), a dispatch that keeps W9's 12% without aligning every branch
    target; the I-items in review-issues.md (all below the floor)
-2. Letter H47: both runtimes have now released steps 1 and 2 (wasmrt 5.0.0); the workspace closes it
+2. Letter H47: wasmrt released steps 1-3 in 5.0.0; wazmrt's part is left (the workspace's sweep); C62's wasmrt bullet
+   marked released (workspace edit, uncommitted there)
 3. `interop.md`: contract v46, mirrored 2026-12-02 (12 files byte-identical in both); wazmrt holds the pen.
    check-cmem: line 114 of best-practices-shared.md; 2 in wazmrt's mirrored interop
 

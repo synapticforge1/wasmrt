@@ -55,6 +55,14 @@ Other platforms: not yet tested.
   DLL 701,440 B (699,904, +1,536) — the new checks. Speed (bench, A/B): cold 1.70–1.71 ms (1.74–1.77; one 2.28 outlier
   not repeated in three re-runs), steady 419–456 Mops/s (432–445): within the spread. Both binaries import only
   Windows-provided DLLs; the CLI runs from an empty folder on a system-only `PATH`.
+- **The run** (after the bump `3b95e7b`, pushed by `release.ts` after `gate --release` 27 / 27; the notes `cf1a5a8`
+  re-reviewed to EMPTY first, `Review complete: cf1a5a8`): workflow run `46990793690`, all four jobs success. Tag
+  `v5.0.1` (annotated, `e2a34d7`) on `3b95e7b`, read back with `ls-remote`; the Release page by `github-actions[bot]`
+  from the CHANGELOG section (no assets); crates.io 5.0.1 for `wasmrt-core`, `wasmrt-capi` and `wasmrt`, none yanked,
+  each by trusted publishing from that run at `3b95e7b` (read back 2026-12-02).
+- **As a user (U10):** `cargo install wasmrt --version 5.0.1 --locked` into a scratch folder: `wasmrt --version` →
+  `wasmrt 5.0.1 (abi 1)`; a `.wat` with 101 memories refused "decode failed at offset 11: memories count exceeds limit
+  of 100" (exit 1). Released surface recorded (`a7b9a18`).
 
 ### 5.0.0 — 2026-12-02 — one byte budget, a GC byte ceiling, wasmtime's limits, type refusals at decode
 
