@@ -81,7 +81,8 @@ Newest first. Copy the template below for each future adopted component.
 - **Source:** https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasmparser
 - **Version / commit:** crate `wasmparser` 0.263.0 (crates.io): `src/limits.rs`; the error sentences of
   its decoder (`src/binary_reader.rs`, `src/readers/`) and validator (`src/validator/operators.rs`,
-  `src/validator/core.rs`); `RefType::wat` (`src/readers/core/types.rs`).
+  `src/validator/core.rs`, and — 🆕 2026-12-02, wasmrt 5.0.0 — `src/validator/core/canonical.rs`: the rec-group
+  sentences and their order); `RefType::wat` (`src/readers/core/types.rs`).
 - **License (SPDX):** `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` (the crate's `license` field,
   confirmed against its licence files); **used under MIT**. Copyright notice retained: *Copyright 2017
   Mozilla Foundation* (the header of `limits.rs`). So `limits.rs` is `SPDX-License-Identifier: MIT`, not
@@ -91,7 +92,10 @@ Newest first. Copy the template below for each future adopted component.
   past), their order, and the error wording wasmparser reports for them; the sentences it reports a
   malformed or invalid module in (`type mismatch: expected i32 but nothing on stack`, `unknown table 3:
   table index out of bounds`, …), the names it gives types in them (`RefType::wat`), and the order of a
-  few checks (a memarg's alignment before its memory; `table.copy`'s source before its destination).
+  few checks (a memarg's alignment before its memory; `table.copy`'s source before its destination; 🆕 a rec
+  group's type rules — `sub type cannot have a final super type`, `descriptor with no matching describes`, … —
+  and the order `canonical.rs` asks them in, wasmrt 5.0.0). 🆕 Two more limit values (wasmrt 5.0.0, letter C62,
+  2026-12-01): `MAX_WASM_MEMORIES` (100) and `MAX_WASM_SUBTYPING_DEPTH` (63), with their sentences.
 - **Where it lives in wasmrt:** `crates/wasmrt-core/src/limits.rs` (compiled into every binary); the
   sentences in `validate.rs`, `types.rs` (`DecodeError`'s Display, `ValType::wat_name`), `module.rs`,
   `opcode.rs` and `reader.rs`. The checks that use them are wasmrt's own.
