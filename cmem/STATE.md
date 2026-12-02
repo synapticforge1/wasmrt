@@ -1,14 +1,12 @@
 # STATE: wasmrt
 
-Updated: 2026-12-02, 5.0.0 being released (owner: "merge to main, then release"); `review-w13` merged to `main` (`42a2ba8`, pushed, branch deleted)
+Updated: 2026-12-02, 5.0.0 RELEASED (CI run `46972345135`, crates.io ×3, read back as a user)
 
 ## Version
-- Released: 4.1.0 on 2026-11-30 (UTC); tag `v4.1.0` on `0b00087`, crates.io (all three crates, trusted publishing),
-  Release page by CI (run `46505977068`); read back as a user (`cargo install wasmrt --version 4.1.0` →
-  `wasmrt 4.1.0 (abi 1)`; piped stdin reaches a guest); released surface `95cf594`
-- Previous: 4.0.0 on 2026-11-30. Working branch: `main`
-- Releasing: 5.0.0 (MAJOR) — W11, W12, W13, R1, W9, H47 docs; notes written (CHANGELOG [5.0.0], README, ROADMAP,
-  release.md entry); next: the notes re-review, the bump, `release.ts`, CI, the read-back
+- Released: 5.0.0 on 2026-12-02 (UTC); tag `v5.0.0` on `85b94a8`, crates.io (all three crates, trusted publishing),
+  Release page by CI (run `46972345135`); read back as a user (`cargo install wasmrt --version 5.0.0` →
+  `wasmrt 5.0.0 (abi 1)`); released surface `611b6d6`
+- Previous: 4.1.0 on 2026-11-30. Working branch: `main`. Unreleased: nothing
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -40,17 +38,14 @@ Updated: 2026-12-02, 5.0.0 being released (owner: "merge to main, then release")
   linux-x64 (gate 21 / 22 both, the dry run refusing the then-uncommitted fix). `Review complete: b376948`
 
 ## Next
-1. 5.0.0 (MAJOR): reviewed (`Review complete: b376948`), merged (`42a2ba8`); release in progress (releasing.md
-   steps 4-9)
-2. W9, R1 DONE 2026-12-02 (`5446c21`): W9 was code layout, fixed by 64-byte function alignment (platforms.md); optional
-   follow-up: a dispatch that does not need every branch target aligned (+12% measured, at +42% size if by flag)
-3. W13 DONE 2026-12-02 (`5446c21`): declared-supertype refusals at decode, wasm-tools' words and order (open-work.md)
-4. `interop.md`: contract v46, mirrored 2026-12-02 (12 files byte-identical in both); wazmrt holds the pen. W12
-   (letter C62, AGREED 2026-12-01): subtype depth 63 and 100 memories, BUILT and committed, IN 5.0.0 (owner);
-   v46 mirrored and run on both (open-work.md). check-cmem: line 114 of best-practices-shared.md; 2 in wazmrt's mirrored interop
+1. Nothing for a release. Optional: W14 (open-work.md), a dispatch that keeps W9's 12% without aligning every branch
+   target; the I-items in review-issues.md (all below the floor)
+2. Letter H47: both runtimes have now released steps 1 and 2 (wasmrt 5.0.0); the workspace closes it
+3. `interop.md`: contract v46, mirrored 2026-12-02 (12 files byte-identical in both); wazmrt holds the pen.
+   check-cmem: line 114 of best-practices-shared.md; 2 in wazmrt's mirrored interop
 
 ## Waiting on owner
-- nothing: "release" 5.0.0 given 2026-12-02
+- nothing
 
 ## Read next
 - open-work.md: the open list

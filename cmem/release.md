@@ -62,6 +62,14 @@ Other platforms: not yet tested.
   (W9; the CHANGELOG says so). Speed (bench, three A/B rounds): cold start 2.09–2.27 ms (2.12–2.27), steady 343–366
   Mops/s (335–351). Both binaries import only Windows-provided DLLs; the CLI runs from an empty folder on a
   system-only `PATH`.
+- **The run** (after the bump `85b94a8`, pushed by `release.ts` after `gate --release` 26 / 26; the notes re-reviewed
+  to EMPTY first, `Review complete: b8360ab`): workflow run `46972345135`, all four jobs success. Tag `v5.0.0`
+  (annotated, `bb72c26`, by `github-actions[bot]`) on `85b94a8`, read back with `ls-remote`; the Release page by
+  `github-actions[bot]` from the CHANGELOG section (no assets); crates.io 5.0.0 for `wasmrt-core`, `wasmrt-capi` and
+  `wasmrt`, none yanked, each by trusted publishing from that run at `85b94a8` (read back 2026-12-02).
+- **As a user (U10):** `cargo install wasmrt --version 5.0.0 --locked` into a scratch folder: `wasmrt --version` →
+  `wasmrt 5.0.0 (abi 1)`; a final supertype refused "decode failed at offset 13: sub type cannot have a final super
+  type"; `--help` names `--max-gc-bytes` as bytes EVER made. Released surface recorded (`611b6d6`).
 
 ### 4.1.0 — 2026-11-30 — a WASI guest reads its stdin; growth ceilings summed per instance
 
