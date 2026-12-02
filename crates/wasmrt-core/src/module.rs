@@ -1777,6 +1777,7 @@ fn decode_comp_type(kinds: &[CompKind], r: &mut Reader) -> DecodeResult<CompType
 
 fn prescan_type_kinds(r: &mut Reader) -> DecodeResult<Vec<CompKind>> {
     let mut kinds: Vec<CompKind> = Vec::new();
+    let mut depths: Vec<u32> = Vec::new(); // each type's supertype-chain depth (letter C62)
     let at = r.abs_pos();
     let mut nrec = r.read_var_u32()?;
     over(0, nrec, limits::TYPES, "types", at)?; // the rec-group count, at the payload (as wasmtime)
@@ -1795,12 +1796,12 @@ fn prescan_type_kinds(r: &mut Reader) -> DecodeResult<Vec<CompKind>> {
                 k -= 1;
                 group.push(scan_sub_type(r, &mut kinds)?);
             }
-            check_supertypes(first, &group, group_at)?;
+            check_supertypes(first, &group, group_at, &mut depths)?;
         } else {
             over(kinds.len(), 1, limits::TYPES, "types", group_at)?;
             let first = kinds.len();
             let p = scan_sub_type(r, &mut kinds)?;
-            check_supertypes(first, &[p], group_at)?;
+            check_supertypes(first, &[p], group_at, &mut depths)?;
         }
     }
     Ok(kinds)
@@ -1809,8 +1810,14 @@ fn prescan_type_kinds(r: &mut Reader) -> DecodeResult<Vec<CompKind>> {
 /// A rec group's supertypes, judged once the group is read and at its start, as wasmtime: first any
 /// type with more than one ("multiple supertypes"), then any naming itself or a later type
 /// ("supertypes must be defined before subtypes") — so the chain strictly decreases and
-/// `is_subtype`'s walk cannot loop. `first` is the group's first type index.
-fn check_supertypes(first: usize, group: &[(u32, Option<u32>)], group_at: usize) -> DecodeResult<()> {
+/// `is_subtype`'s walk cannot loop; then each type's chain depth, refused past 63 (letter C62) so that
+/// walk is bounded too. `first` is the group's first type index; `depths` gains the group's depths.
+fn check_supertypes(
+    first: usize,
+    group: &[(u32, Option<u32>)],
+    group_at: usize,
+    depths: &mut Vec<u32>,
+) -> DecodeResult<()> {
     let fail = |e| {
         crate::reader::note_decode_at(group_at);
         Err(e)
@@ -1822,6 +1829,14 @@ fn check_supertypes(first: usize, group: &[(u32, Option<u32>)], group_at: usize)
         if sup.is_some_and(|s| s as usize >= first + k) {
             return fail(DecodeError::SupertypeNotBefore);
         }
+    }
+    for &(_, sup) in group {
+        // `sup` is a lower index (checked above), so its depth is already known
+        let depth = sup.map_or(0, |s| depths[s as usize] + 1);
+        if depth > limits::SUBTYPE_DEPTH {
+            return fail(DecodeError::SubtypeTooDeep { depth });
+        }
+        depths.push(depth);
     }
     Ok(())
 }
@@ -1980,7 +1995,7 @@ fn decode_import_section(d: &mut Decoder, r: &mut Reader) -> DecodeResult<Vec<Im
                 over(d.func_space.len(), 0, limits::FUNCTIONS, "functions", entry_at)?;
             }
             ExternKind::Table => over(d.table_space.len(), 0, limits::TABLES, "tables", entry_at)?,
-            ExternKind::Memory => {} // no count limit: a memory's cost is its pages (limits study)
+            ExternKind::Memory => over(d.mem_space.len(), 0, limits::MEMORIES, "memories", entry_at)?,
             ExternKind::Global => over(d.global_space.len(), 0, limits::GLOBALS, "globals", entry_at)?,
             ExternKind::Tag => over(d.tag_space.len(), 0, limits::TAGS, "tags", entry_at)?,
         }
@@ -2068,7 +2083,9 @@ fn decode_table_section(d: &mut Decoder, r: &mut Reader) -> DecodeResult<()> {
 }
 
 fn decode_memory_section(d: &mut Decoder, r: &mut Reader) -> DecodeResult<()> {
+    let at = r.abs_pos();
     let mut count = r.read_var_u32()?;
+    over(d.mem_space.len(), count, limits::MEMORIES, "memories", at)?;
     while count > 0 {
         count -= 1;
         let at = r.abs_pos();
@@ -2656,16 +2673,49 @@ mod tests {
         assert_eq!(decode(&elem(10_000_001)).err(), Some(DecodeError::TooManyElements));
         assert_eq!(last_decode_offset(), Some(24));
         decode(&elem(10_000_000)).expect("a segment of exactly the limit");
-        // no subtype-depth limit (the limits study: a cast walks the chain, so depth costs time per cast,
-        // not memory): a chain 64 deep — past wasmtime's 63 — is accepted
-        let chain = |n: usize| {
-            let mut p = [&leb(n + 1)[..], &[0x50, 0, 0x5f, 0]].concat();
+        // letter C62 (contract v46): the subtype depth, 63 — refused at the deep type's rec group, where
+        // wasm-tools 1.263 refuses the same bytes (offsets below are its own), first at depth 64
+        let chain = |n: usize, one_group: bool| {
+            let mut p = if one_group { [&[1, 0x4e][..], &leb(n + 1)].concat() } else { leb(n + 1) };
+            p.extend([0x50, 0, 0x5f, 0]);
             for i in 1..=n {
                 p.extend([&[0x50, 1][..], &leb(i - 1), &[0x5f, 0]].concat());
             }
             m(&sec(1, &p))
         };
-        decode(&chain(64)).expect("a chain 64 deep");
+        let too_deep = DecodeError::SubtypeTooDeep { depth: 64 };
+        let deep = Some(too_deep);
+        for (one_group, refused_at) in [(false, 331), (true, 12)] {
+            decode(&chain(63, one_group)).expect("a chain 63 deep");
+            assert_eq!(decode(&chain(64, one_group)).err(), deep);
+            assert_eq!(last_decode_offset(), Some(refused_at), "one rec group: {one_group}");
+        }
+        assert_eq!(decode(&chain(200, false)).err(), deep, "a deeper chain is refused at its 64th");
+        assert_eq!(last_decode_offset(), Some(332));
+        assert_eq!(
+            too_deep.to_string(),
+            "sub type hierarchy too deep: found depth 64, cannot exceed depth 63"
+        );
+        // letter C62: 100 memories, imports included — at the section's count, or at the import past it
+        let mem_imports = |n: usize| {
+            let mut p = leb(n);
+            for _ in 0..n {
+                p.extend([1, b'm', 0, 0x02, 0, 0]);
+            }
+            sec(2, &p)
+        };
+        let mems = |n: usize| sec(5, &[&leb(n)[..], &[0u8, 0].repeat(n)].concat());
+        let too_many = Some(lim("memories", 100));
+        for (bytes, refused_at) in [
+            (mems(101), 11),
+            (mem_imports(101), 612),
+            ([mem_imports(100), mems(1)].concat(), 614),
+        ] {
+            assert_eq!(decode(&m(&bytes)).err(), too_many);
+            assert_eq!(last_decode_offset(), Some(refused_at));
+        }
+        decode(&m(&[mem_imports(99), mems(1)].concat())).expect("99 imported memories and one defined");
+        decode(&m(&mem_imports(100))).expect("100 imported memories");
         // the effective type size: each import or export of a 999-param, no-result function counts 1,001, and
         // the module 1 — so 999 of them reach 1,000,000 and the 999th is refused at its start; 998 are not
         let imports = |n: usize| {

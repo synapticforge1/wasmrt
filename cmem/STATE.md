@@ -43,13 +43,12 @@ Updated: 2026-12-01, the 5.0.0 review complete (`cb41a89`) and merged to `main`;
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md
 
 ## Next
-1. W11: reviewed (complete at `cb41a89`) and merged to `main`; next a release, 5.0.0 (MAJOR), on the owner's word (wazmrt agreed the 256 MiB default; v43
-   mirrored)
+1. W11: reviewed (`cb41a89`), merged to `main`; W12 (below) needs a review of its diff before 5.0.0 (MAJOR)
 2. W9 (optional): item 9's unexplained 2-6% on compute-bound runs — measure on a quiet machine
 3. R1 / C52: count binaryang's four D1 spellings as a MATCH, then close C52 — on the owner's word
-4. `interop.md`: contract v45, mirrored 2026-12-01 (12 files byte-identical in both); wazmrt holds the pen
-
-`bun scripts/check-cmem.ts` (2026-11-30): only the recorded exception (`best-practices-shared.md` line 114).
+4. `interop.md`: contract v45, mirrored 2026-12-01 (12 files byte-identical in both); wazmrt holds the pen. W12
+   (letter C62, AGREED 2026-12-01): subtype depth 63 and 100 memories, BUILT and committed, IN 5.0.0 (owner);
+   5.0.0 waits for wazmrt's v46 mirrored (open-work.md). check-cmem: only `best-practices-shared.md` line 114
 
 ## Waiting on owner
 - W9's call; R1's close; "release" for 5.0.0

@@ -14,8 +14,11 @@
 //! element segments 79×; tags 66×; data segments 63×; globals 42×; exports 33×; items per segment, struct fields,
 //! catches, imports 18–26×) — and the effective type size (a 0.8 MB module of imports claimed 840 MB).
 //!
-//! Not kept, measured as not needed by wasmrt: the name length (2×), the memory count (a memory's cost is its
-//! pages), the subtype depth (a cast walks the chain: time per cast, flat memory), wasmparser's 20-bit type index
+//! 🆕 Adopted later (letter C62, 2026-12-01, owner: "yes, agree"; contract v46): the memory count and the subtype
+//! depth. The 2026-11-24 study had dropped them as unneeded; it measured neither the shape that costs: empty memories
+//! (each still costs ~150 bytes instantiated: 74×) and validation's subtype checks (depth × checks, unbounded time).
+//!
+//! Not kept, measured as not needed by wasmrt: the name length (2×), wasmparser's 20-bit type index
 //! (its internal packing; wasmrt's own 27-bit guard is what prevents type confusion), the supertype, typed-select
 //! and `br_table` counts (the bytes left bound them). Never adopted: `array.new_fixed`'s JS-API 10,000. wasmrt's
 //! own `MAX_CTRL_DEPTH` (validate.rs) is kept: without it 1M nested blocks claimed 610 MB–1.35 GB.
@@ -36,6 +39,11 @@ pub const RETURNS: usize = 1_000;
 /// Elements in ONE element segment (not a table's size).
 pub const TABLE_ENTRIES: usize = 10_000_000;
 pub const TABLES: usize = 100_000;
+/// Memories, imports included (letter C62, contract v46: 3,000,000 empty memories in 6 MB took 445 MB).
+pub const MEMORIES: usize = 100;
+/// The deepest supertype chain: a type without a supertype has depth 0 (letter C62, contract v46: validation
+/// walks the chain at every subtype check, so a 2.4 MB module 100,000 deep took 21 s).
+pub const SUBTYPE_DEPTH: u32 = 63;
 pub const TAGS: usize = 1_000_000;
 pub const STRUCT_FIELDS: usize = 10_000;
 pub const CATCHES: usize = 10_000;

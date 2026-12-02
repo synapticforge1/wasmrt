@@ -743,6 +743,12 @@ pub enum DecodeError {
     DataCountTooLarge,
     /// An element segment with more than 10,000,000 elements.
     TooManyElements,
+    /// A type whose supertype chain is deeper than 63 (a type with no supertype has depth 0; letter C62):
+    /// "sub type hierarchy too deep: found depth {depth}, cannot exceed depth 63".
+    SubtypeTooDeep {
+        /// The refused type's depth.
+        depth: u32,
+    },
 }
 
 impl fmt::Display for DecodeError {
@@ -750,6 +756,10 @@ impl fmt::Display for DecodeError {
         let s = match self {
             DecodeError::LimitExceeded { what, limit } => return write!(f, "{what} count exceeds limit of {limit}"),
             DecodeError::SizeOutOfBounds(what) => return write!(f, "{what} size is out of bounds"),
+            DecodeError::SubtypeTooDeep { depth } => {
+                let max = crate::limits::SUBTYPE_DEPTH;
+                return write!(f, "sub type hierarchy too deep: found depth {depth}, cannot exceed depth {max}");
+            }
             DecodeError::InvalidLeadingByte { byte, what } => return write!(f, "invalid leading byte (0x{byte:x}) for {what}"),
             DecodeError::UnsupportedVersion(v) => return write!(f, "unknown binary version: {v:#x}"),
             DecodeError::LebOverflow { ty, too_long: true } => return write!(f, "invalid {ty}: integer representation too long"),

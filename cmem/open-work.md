@@ -21,6 +21,19 @@ where the project stands: [STATE.md](STATE.md); each release's record: [release.
   (`bf0b28e`), both run on the same modules; contract v45 mirrored. Next, before 5.0.0: ✅ the review over `v4.1.0..`, complete at `cb41a89` (H1 fixed: running
   budget totals; both platforms run), merged to `main` (`bf45ce5`). Next: a release on the owner's word.
 
+- **W12 — letter C62 (wazmrt → wasmrt), AGREED 2026-12-01 (owner: "yes, agree"):** refuse at DECODE subtype depth
+  past 63 and more than 100 memories (imports included), in wasmtime's words and offsets. Measured on `d1ab0d2`
+  (win-x64, wazmrt's `cmem/probes/c62-depth-memories.ts`): validation time is depth × checks (depth 100,000 ×
+  200,000 calls, 2.4 MB: 21.2 s release, silent); 3,000,000 empty memories (6 MB) peak 263 MB validating, 445 MB
+  instantiating. So the 2026-11-24 study's "protects nothing" (CHANGELOG 3.0.0; contract §3.7b) was wrong for both.
+  🔒 Owner 2026-12-01: "it should go in before" 5.0.0. ✅ BUILT and committed: `limits::MEMORIES` / `SUBTYPE_DEPTH`,
+  `DecodeError::SubtypeTooDeep { depth }`; words and offsets equal wasm-tools 1.263's on 11 shapes (chains alone and
+  in one rec group, 200 deep; memories defined, imported, mixed); `wasmtimes_implementation_limits` pins them, and
+  each of the 3 checks disabled fails it. The probes are refused in 0.02-0.04 s. CHANGELOG, README row, limits.rs
+  doc. Surface +2, re-baselined in its own commit. Checks (win-x64): gate 21 / 22 (the dry run refuses a dirty
+  tree), workspace 654 / 0 / 1, clippy, C-ABI gate, v4.1.0's tests 89 / 0, S2 64,603 / 0 / 0, carry-forward v4.1.0
+  0 / 0 (floor patch: no corpus module reaches either limit). Next: a review of the W12 diff; wazmrt's v46 mirrored.
+
 - **W9 — item 9's cost on compute-bound runs, unexplained** (an open measurement, not a defect): with lazy decode,
   compute-bound runs measured 2-6% slower than the build before it (best of 11 on a loaded machine), and the bench's
   call-free steady loop showed a similar dip (best 371-377 vs 387-396 Mops/s, means even), so the cause looks like

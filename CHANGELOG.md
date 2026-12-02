@@ -32,6 +32,15 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
   budget"). The budget keeps running totals, so a grow costs the same however many memories and
   tables the instance defines (it used to sum them on every grow). An embedder's own resize through
   `Store::memory_mut` is not counted against it; 4.1.0 counted it at the guest's next grow.
+- ⚠️ **Breaking: two more of wasmtime's implementation limits** (letter C62, agreed with wazmrt
+  for the contract). A module is refused at decode if it has more than 100 memories, imports
+  included ("memories count exceeds limit of 100"), or a type whose supertype chain is deeper than
+  63 ("sub type hierarchy too deep: found depth 64, cannot exceed depth 63"). The words and byte
+  offsets are wasmtime's. 3.0.0 left both out as unneeded, and the measurements behind that missed
+  the costly shapes. A module of 3,000,000 empty memories (6 MB) took 445 MB to instantiate. A
+  2.4 MB chain of 100,000 subtypes took 21 s to validate, because each subtype check walks the
+  chain. Both are now refused in milliseconds. **Rust API:** `DecodeError` gains the variant
+  `SubtypeTooDeep { depth }`.
 
 ### Added
 
