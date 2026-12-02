@@ -51,7 +51,6 @@ Updated: 2026-12-02, the review of `e08f269..0bc199b` COMPLETE (`b376948`, branc
 
 ## Waiting on owner
 - "merge to main" (`review-w13`, `b376948`), then "release" 5.0.0
-- Whether to remove the toolchain `1.100.0-x86_64-pc-windows-gnu` rustup auto-installed 2026-12-02 (same as stable)
 
 ## Read next
 - open-work.md: the open list
