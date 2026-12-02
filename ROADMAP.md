@@ -58,6 +58,7 @@ Legend: ✅ done & verified · 🚧 in progress · ⬜ planned
 | **3.0.0** | wasmtime's refusals, one-pass load, efficiency | the wasmtime implementation limits measured as needed; refusals in wasmtime's words and almost always at its offset; decode and validation in one pass; function calls ~3× faster and a large module's memory a third to two thirds lower; safe CLI file writes and the pin DB's OS lock; the C ABI store guard; MSRV 1.100 | ✅ |
 | **4.0.0** | Leaner memory, faster start | functions decoded on their first call, a 32-byte decoded instruction (was 64), function types looked up once (validation no longer quadratic in imports × calls), element segments without copies, built for speed as well as size; refusals at wasmtime's offset for every module-level check; the CLI built for WASI writes files | ✅ |
 | **4.1.0** | stdin and summed ceilings | a WASI guest reads the process's stdin on demand (`WasiCtx::inherit_stdin`, on in `wasmrt wasi`, and in the C ABI); `memory.grow` / `table.grow` count all of an instance's memories / tables against the ceiling | ✅ |
+| **5.0.0** | One budget, wasmtime's limits, wasm-tools' type refusals | memories and tables share one byte budget; a GC ceiling in bytes (`--max-gc-bytes`; no collector, by decision); more than 100 memories or a subtype chain deeper than 63 refused at decode; a rec group's type rules refused at decode in wasm-tools' words, offset and order; 64-byte function alignment (faster, and steady across code changes) | ✅ |
 
 ## What you can do with wasmrt (use-case matrix)
 

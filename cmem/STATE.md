@@ -1,14 +1,14 @@
 # STATE: wasmrt
 
-Updated: 2026-12-02, the review of `e08f269..0bc199b` COMPLETE (`b376948`, branch `review-w13`, not pushed); "merge to main" is next
+Updated: 2026-12-02, 5.0.0 being released (owner: "merge to main, then release"); `review-w13` merged to `main` (`42a2ba8`, pushed, branch deleted)
 
 ## Version
 - Released: 4.1.0 on 2026-11-30 (UTC); tag `v4.1.0` on `0b00087`, crates.io (all three crates, trusted publishing),
   Release page by CI (run `46505977068`); read back as a user (`cargo install wasmrt --version 4.1.0` →
   `wasmrt 4.1.0 (abi 1)`; piped stdin reaches a guest); released surface `95cf594`
 - Previous: 4.0.0 on 2026-11-30. Working branch: `main`
-- Unreleased: W11 (H47 steps 1–2), `0574d39` + review fixes `cb41a89`, on `main`; `ResourceLimits` gains a
-  public field, so the next release is MAJOR (5.0.0); the README's Breaking Changes table has its `_next release_` row
+- Releasing: 5.0.0 (MAJOR) — W11, W12, W13, R1, W9, H47 docs; notes written (CHANGELOG [5.0.0], README, ROADMAP,
+  release.md entry); next: the notes re-review, the bump, `release.ts`, CI, the read-back
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -40,8 +40,8 @@ Updated: 2026-12-02, the review of `e08f269..0bc199b` COMPLETE (`b376948`, branc
   linux-x64 (gate 21 / 22 both, the dry run refusing the then-uncommitted fix). `Review complete: b376948`
 
 ## Next
-1. 5.0.0 (MAJOR): W11, W12, W13, R1, W9 and the H47 docs reviewed (`Review complete: b376948`, branch `review-w13`,
-   not pushed): next "merge to main", then "release"
+1. 5.0.0 (MAJOR): reviewed (`Review complete: b376948`), merged (`42a2ba8`); release in progress (releasing.md
+   steps 4-9)
 2. W9, R1 DONE 2026-12-02 (`5446c21`): W9 was code layout, fixed by 64-byte function alignment (platforms.md); optional
    follow-up: a dispatch that does not need every branch target aligned (+12% measured, at +42% size if by flag)
 3. W13 DONE 2026-12-02 (`5446c21`): declared-supertype refusals at decode, wasm-tools' words and order (open-work.md)
@@ -50,7 +50,7 @@ Updated: 2026-12-02, the review of `e08f269..0bc199b` COMPLETE (`b376948`, branc
    v46 mirrored and run on both (open-work.md). check-cmem: line 114 of best-practices-shared.md; 2 in wazmrt's mirrored interop
 
 ## Waiting on owner
-- "merge to main" (`review-w13`, `b376948`), then "release" 5.0.0
+- nothing: "release" 5.0.0 given 2026-12-02
 
 ## Read next
 - open-work.md: the open list

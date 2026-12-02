@@ -19,6 +19,23 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ## [Unreleased]
 
+## [5.0.0] — 2026-12-02 — one byte budget, a GC byte ceiling, wasmtime's limits, type refusals at decode
+
+Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)
+Tested on: Ubuntu 26.04.1 LTS under WSL (`linux-x64`)
+Other platforms: not yet tested.
+
+A major release: `ResourceLimits` gains a public field and `DecodeError` two variants, and a module
+near the new limits can be refused where 4.1.0 ran it (the Breaking Changes table in the README says
+how to migrate). Measured against 4.1.0 built today the same way: in the behaviour corpus and over
+wasmtk's corpus (30,023 accepted pairs) no module changes verdict in either direction, the spec
+testsuite passes 64,603 / 0 / 0 over 288 files on both platforms above, and 4.1.0's integration
+tests pass against this release. The CLI is 1,071,616 bytes (4.1.0: 1,031,168, +3.9%) and the C ABI
+DLL 699,904 bytes (669,696, +4.5%), nearly all of it the 64-byte function alignment below. The cold
+start on the 48 KB benchmark module is 2.09–2.27 ms (4.1.0: 2.12–2.27), unchanged within noise, and
+the steady loop 343–366 Mops/s (335–351), about 4% faster. Three A/B rounds in one session; compare
+within a pair.
+
 ### Changed
 
 - ⚠️ **Breaking: memories and tables share ONE byte budget** (letter H47, agreed with wazmrt for
