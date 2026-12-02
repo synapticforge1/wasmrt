@@ -68,8 +68,10 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
   objects — 8 per object plus each field's or element's declared width (i8 1, i16 2, i32 / f32 4,
   i64 / f64 8, v128 16, a reference 8; `GC_HEADER_BYTES`, `gc_storage_bytes`) — the size both
   runtimes charge, whatever each stores. Default 256 MiB. A separate ceiling from `--max-memory`,
-  beside the object count (`max_gc_objects`), which stays. Nothing is freed yet (there is no
-  collector), so it counts every object a store has made.
+  beside the object count (`max_gc_objects`), which stays. ⚠️ It counts every GC object a store
+  EVER makes, not those alive at once: wasmrt frees no GC object, and will not grow a collector
+  (letter H47: a language that needs collection brings its own, in linear memory). A long-running
+  guest that keeps making `struct.new` / `array.new` objects reaches it even if it drops them.
 
 ### Fixed
 

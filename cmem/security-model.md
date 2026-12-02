@@ -136,7 +136,9 @@ Both are **new capability wazmrt does not have**, and both are enforced where th
   instance's memories and tables (8 bytes a table entry, `TABLE_ENTRY_BYTES`), the table-entry ceiling staying on
   top; the GC heap has its own byte ceiling (`max_gc_bytes`, notional: 8 per object + declared widths), checked
   BEFORE a guest-sized array is allocated (a 2^30-element `array.new` asked the host for 16 GiB first). Nothing
-  frees GC objects yet. ⚠️ **Recorded limit (owner, 2026-12-01, review H2 for 5.0.0):** a ceiling is not checked
+  frees GC objects, and nothing will: 🔒 owner, 2026-12-02 (H47 step 3): no collector in the runtime (a language
+  that needs one brings its own, in linear memory); so `max_gc_bytes` bounds the bytes EVER made, written so in the
+  Rust doc, `wasmrt.h`, `--help`, README and CHANGELOG. A reason to collect comes to the owner as a new letter. ⚠️ **Recorded limit (owner, 2026-12-01, review H2 for 5.0.0):** a ceiling is not checked
   against the host — raised past the host's memory (`--max-memory 2048G`), a module declaring that much makes the
   host allocation fail and the process ABORT (rc 127, std's "memory allocation of N bytes failed"), not a named
   refusal. Not fixed: `wasmrt-core` forbids `unsafe`, and the safe fix (`try_reserve`, then writing the zeros)

@@ -354,6 +354,11 @@ pub struct ResourceLimits {
     /// [`Trap::GcHeapExhausted`] — [`GC_HEADER_BYTES`] per object plus each field's or element's declared
     /// width ([`gc_storage_bytes`]), the size wazmrt charges too. A separate ceiling from
     /// `max_memory_bytes`; checked BEFORE an array's elements are allocated.
+    ///
+    /// ⚠️ It bounds the bytes the store's GC objects EVER take, not what they hold at once: wasmrt
+    /// frees no GC object (no collector in the runtime, by the owner's decision on letter H47; a
+    /// language that needs collection brings its own, in linear memory). A long-running guest that
+    /// keeps making `struct.new` / `array.new` objects reaches it even if it drops them all.
     pub max_gc_bytes: usize,
     /// Maximum live boxed exceptions before [`Trap::ExnStoreExhausted`].
     pub max_exn_boxes: usize,
