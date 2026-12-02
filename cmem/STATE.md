@@ -11,7 +11,6 @@ Updated: 2026-12-02, W13, R1, W9 committed on `main` (`5446c21`, surface `afd4e1
   public field, so the next release is MAJOR (5.0.0); the README's Breaking Changes table has its `_next release_` row
 
 ## Now
-- W5, W7 CLOSED 2026-11-30 (lazy per-function decode `b07224e`; the wasip1 CLI writes files `635ac3e`)
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
   and `nightly-2026-11-04` (pinned in `rust-toolchain.toml` and release.yml, the default); gnullvm dropped. Never
   changed unasked (working-rules.md)
