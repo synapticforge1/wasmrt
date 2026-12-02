@@ -853,6 +853,9 @@ fn abstract_heap_val_type(ht: HeapType, nullable: bool) -> ValType {
 pub fn read_heap_type(r: &mut Reader) -> DecodeResult<HeapType> {
     let v = r.read_var_s33()?;
     if v >= 0 {
+        if v > i64::from(crate::limits::TYPE_INDEX) {
+            return Err(type_index_too_large(r));
+        }
         if v > i64::from(ValType::MAX_CONCRETE_INDEX) {
             // ⚠️ Enforced HERE, not left to the type-count bound: `ValType` packs the index in 27
             // bits and `concrete_ref` MASKS, so an over-range index would truncate to a smaller,
@@ -864,6 +867,9 @@ pub fn read_heap_type(r: &mut Reader) -> DecodeResult<HeapType> {
     }
     // `0x62` — the exact prefix — reads as the s33 `-30`.
     if v == -0x1e {
+        // An exact index past `limits::TYPE_INDEX` is NOT given wasmparser's words: it words it by place
+        // ("type index too large" at the value type, "implementation limit: type index too large" in
+        // `ref.test`, "unknown type N" in `ref.null`), which this one reader cannot see (divergences.md).
         let ti = r.read_var_u32()?;
         if ti > ValType::MAX_CONCRETE_INDEX {
             return Err(DecodeError::IndexOutOfRange);
@@ -871,6 +877,13 @@ pub fn read_heap_type(r: &mut Reader) -> DecodeResult<HeapType> {
         return Ok(HeapType::Exact(ti));
     }
     abstract_heap_type(v).ok_or(DecodeError::BadHeapType)
+}
+
+/// A type index just read is past [`crate::limits::TYPE_INDEX`]: wasmparser's words, at the byte after the
+/// index (where its reader stands when it packs the index).
+pub(crate) fn type_index_too_large(r: &Reader) -> DecodeError {
+    crate::reader::note_decode_at(r.abs_pos());
+    DecodeError::MalformedFlag("type index greater than implementation limits")
 }
 
 /// The abstract heap type a negative s33 encodes, if any — THE table of abstract heap-type codes,

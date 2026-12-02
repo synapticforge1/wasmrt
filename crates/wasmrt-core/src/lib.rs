@@ -1,5 +1,8 @@
 //! `wasmrt-core` — the idiomatic-Rust WebAssembly runtime core, a boundary-faithful
 //! port of the Zig runtime `wazmrt` (see `cmem/` in the repo root).
+//! wazmrt is the same owner's code, so the "Ported from wazmrt" headers of the modules below
+//! record where a design came from, not a third-party adoption; what IS adopted from others is
+//! listed, with its licence, in `third_party/LICENSES.md`.
 //!
 //! **Posture:** `#![no_std]` when the `std` feature is off, so the same source targets
 //! native *and* a freestanding `wasm32` embed (libc-free). Heap use goes through `alloc`.

@@ -93,7 +93,7 @@ pub enum Error {
     /// so the deviation came back disguised as a SKIP and the baseline went green for the wrong
     /// reason.
     ///
-    /// 🔒 **So the routing predicate ([`is_type_keyword`]) still answers TRUE for an obsolete
+    /// 🔒 **So the routing predicate (`is_type_keyword`) still answers TRUE for an obsolete
     /// keyword** — the token must reach the code that knows *why* it is refused. A rejection routed
     /// to a parser that does not recognise it lands in the wrong bucket, and the bucket is what the
     /// score reads. The input is legacy, not nonsense, and the message says so.

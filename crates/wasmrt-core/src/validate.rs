@@ -42,7 +42,7 @@ type V = ValType;
 const MAX_CTRL_DEPTH: usize = 1024;
 
 /// Cap on a function's locals (params + declared). The run-length local encoding lets a few
-/// bytes ask for billions; read together with [`MAX_CTRL_DEPTH`] (the snapshot cost is their
+/// bytes ask for billions; read together with `MAX_CTRL_DEPTH` (the snapshot cost is their
 /// product). 50 000 matches wasmtime's default.
 pub const MAX_LOCALS: u64 = 50_000;
 
@@ -100,7 +100,7 @@ pub enum ValidateError {
     ///    execute correctly and which the frozen oracle also rejects.
     /// 2. **An immediate-shape guard** — the decoder produced an immediate this opcode can
     ///    never carry (`let Imm::BrTable(..) = … else`). Unreachable through
-    ///    [`decode_body`], and refused rather than assumed away.
+    ///    `decode_body`, and refused rather than assumed away.
     UnsupportedValidation,
     /// A type declares a supertype it does not actually subtype (§3.4.5): a different composite
     /// kind, an incompatible field or signature, or a supertype that is **final**.
@@ -266,6 +266,7 @@ pub(crate) fn module_checks(
     }
 
     check_module_features(module, features)?;
+    check_decode_limits(module)?;
     check_type_index_scope(module)?;
     check_descriptor_links(module)?;
     check_declared_subtyping(module)?;
@@ -723,6 +724,33 @@ fn check_type_index_scope(module: &Module) -> ValidateResult<()> {
         if !ok {
             return Err(ValidateError::UndefinedType);
         }
+    }
+    Ok(())
+}
+
+/// The two decode limits that bound what comes AFTER decoding (letter C62): the memory count, which
+/// bounds instantiation, and the subtype depth, which bounds every subtype question validation and
+/// execution ask. The decoder refuses both in wasmtime's words and offsets; this is for a `Module` nobody
+/// decoded (its fields are public; the `.wat` builder makes them), with the decoder's own errors. The
+/// other decode limits bound the decoder's memory, which a hand-built module has already spent.
+fn check_decode_limits(module: &Module) -> ValidateResult<()> {
+    let memories = module.imported_memory_count() as usize + module.memories.len();
+    if memories > crate::limits::MEMORIES {
+        let limit = crate::limits::MEMORIES as u32;
+        return Err(ValidateError::Decode(DecodeError::LimitExceeded { what: "memories", limit }));
+    }
+    // Depth by index order: a supertype not before its subtype is the decoder's refusal too.
+    let mut depth: Vec<u32> = Vec::with_capacity(module.supertypes.len());
+    for (i, sup) in module.supertypes.iter().enumerate() {
+        let d = match *sup {
+            None => 0,
+            Some(s) if (s as usize) < i => depth[s as usize] + 1,
+            Some(_) => return Err(ValidateError::Decode(DecodeError::SupertypeNotBefore)),
+        };
+        if d > crate::limits::SUBTYPE_DEPTH {
+            return Err(ValidateError::Decode(DecodeError::SubtypeTooDeep { depth: d }));
+        }
+        depth.push(d);
     }
     Ok(())
 }
@@ -3958,6 +3986,29 @@ mod tests {
         let mut m = d.clone();
         m.comp_types[1] = CompType::Array(crate::module::FieldType { storage: StorageType::Val(V::I32), mutable: false });
         assert_eq!(validate(&m), Err(ValidateError::InvalidDescriptor), "a describes clause on an array");
+        // the decode limits that bound what follows decoding (review note, 2026-12-02)
+        let chain = |n: usize| {
+            let types: String = (0..n)
+                .map(|i| if i == 0 { "(type (sub (struct)))".into() } else { format!("(type (sub {} (struct)))", i - 1) })
+                .collect();
+            open(&format!("(module {types})"))
+        };
+        let mut m = chain(64);
+        validate(&m).expect("63 deep, as decoded");
+        m.supertypes.push(Some(63));
+        m.comp_types.push(CompType::Struct(Vec::new()));
+        m.type_finals.push(false);
+        m.type_links.push(Default::default());
+        assert_eq!(validate(&m), Err(ValidateError::Decode(DecodeError::SubtypeTooDeep { depth: 64 })), "64 deep, hand-built");
+        let mut m = chain(2);
+        m.supertypes[0] = Some(1);
+        assert_eq!(validate(&m), Err(ValidateError::Decode(DecodeError::SupertypeNotBefore)), "a supertype after its subtype");
+        let mut m = open("(module (memory 0))");
+        let mem = m.memories[0];
+        m.memories.resize(101, mem);
+        assert_eq!(validate(&m), Err(ValidateError::Decode(DecodeError::LimitExceeded { what: "memories", limit: 100 })), "101 memories");
+        m.memories.truncate(100);
+        validate(&m).expect("100 memories");
     }
 
     /// **Finality.** A type is final unless declared `(sub …)`, and a final type cannot be extended.

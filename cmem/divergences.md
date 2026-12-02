@@ -131,6 +131,14 @@ sections below are moved verbatim.
   order; 23 shapes now agree with wasm-tools 1.263. **Also not adopted, the same way:** wasm-tools' "descriptor and
   described type must have the same finality" — `descriptors.wast` ("Descriptor and described types can have
   mismatched finality") asserts the opposite; wazmrt `786ff17` has no such check (`clause_match_fault`).
+- 🆕 **2026-12-02 (review notes): words that still differ from wasm-tools 1.263, refused either way.** (1) An EXACT
+  type index past 2^20 − 1: wasm-tools says "type index too large" at a value type (at the `0x63` / `0x64` byte),
+  "implementation limit: type index too large" in `ref.test`, "unknown type N" in `ref.null`; wasmrt keeps its own
+  words (one heap-type reader cannot tell the places apart). Every other type index past 2^20 − 1 is refused in
+  wasm-tools' words and offset (`limits::TYPE_INDEX`). (2) "unknown type N" outside the type section names a
+  different offset (measured on index 1,048,575): a local's type, wasmrt 19, wasm-tools 23 (0x17); a global's type,
+  wasmrt 12, wasm-tools 11. Not yet traced. (3) `wasmrt wat` assembles a module decode then refuses (past a limit), as `wasm-tools parse` does:
+  the assembler writes what the text says, and running or validating it refuses it.
 
 ## Inherited from wazmrt — relevant to the port
 

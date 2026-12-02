@@ -1849,7 +1849,7 @@ fn read_sub_prefix(r: &mut Reader) -> DecodeResult<SubPrefix> {
         let ns = r.read_var_u32()?;
         supers = ns;
         for i in 0..ns {
-            let s = r.read_var_u32()?;
+            let s = read_type_index(r)?;
             if i == 0 {
                 super_idx = Some(s);
             }
@@ -1858,13 +1858,23 @@ fn read_sub_prefix(r: &mut Reader) -> DecodeResult<SubPrefix> {
     let mut links = TypeLinks::default();
     if r.peek_byte()? == 0x4c {
         r.read_byte()?;
-        links.describes = Some(r.read_var_u32()?);
+        links.describes = Some(read_type_index(r)?);
     }
     if r.peek_byte()? == 0x4d {
         r.read_byte()?;
-        links.descriptor = Some(r.read_var_u32()?);
+        links.descriptor = Some(read_type_index(r)?);
     }
     Ok(SubPrefix { is_final, super_idx, supers, links })
+}
+
+/// A type index in a sub type's prefix (a supertype, `describes`, `descriptor`), refused past
+/// [`limits::TYPE_INDEX`] where it is read, as wasmparser's `PackedIndex` refuses it.
+fn read_type_index(r: &mut Reader) -> DecodeResult<u32> {
+    let t = r.read_var_u32()?;
+    if t > limits::TYPE_INDEX {
+        return Err(crate::opcode::type_index_too_large(r));
+    }
+    Ok(t)
 }
 
 /// Decode one sub type: its prefix ([`read_sub_prefix`]), then a composite type.
@@ -3032,6 +3042,7 @@ mod tests {
         let bad = |w: &'static str| DecodeError::BadSubtype(w);
         let (final_super, mismatch) = (bad("sub type cannot have a final super type"), bad("sub type must match super type"));
         let too_deep = DecodeError::SubtypeTooDeep { depth: 64 };
+        let too_large = DecodeError::MalformedFlag("type index greater than implementation limits");
         // custom-descriptors: $a described by $ad
         let a = ty(false, None, None, Some(1), STRUCT);
         let ad = ty(false, None, Some(0), None, STRUCT);
@@ -3068,6 +3079,12 @@ mod tests {
             ("a described type without that descriptor", types(&[rec(&[open(None), ty(false, None, Some(0), None, STRUCT)])]), bad("describes with no matching descriptor"), 11),
             ("a link fault before a later member's final supertype", types(&[fin.clone(), rec(&[ty(false, None, None, Some(2), STRUCT), open(None), open(Some(0))])]), bad("descriptor with no matching describes"), 15),
             ("a link fault before a later group's two supertypes", types(&[rec(&[open(None), ty(false, None, Some(0), None, STRUCT)]), [&[0x50, 2, 0, 0][..], STRUCT].concat()]), bad("describes with no matching descriptor"), 11),
+            // a type index past wasmparser's 20-bit `PackedIndex`, refused where it is read (review note, 2026-12-02)
+            ("a field's type index past the packed limit", types(&[ty(false, None, None, None, &[0x5f, 1, 0x63, 0x80, 0x80, 0xc0, 0x00, 0])]), too_large, 20),
+            ("a supertype index past the packed limit", types(&[ty(false, Some(1 << 20), None, None, STRUCT)]), too_large, 16),
+            ("a describes index past the packed limit", types(&[ty(false, None, Some(1 << 20), None, STRUCT)]), too_large, 17),
+            ("a descriptor index past the packed limit", types(&[ty(false, None, None, Some(1 << 20), STRUCT)]), too_large, 17),
+            ("the last packed index is an unknown type", types(&[ty(false, None, None, Some((1 << 20) - 1), STRUCT)]), DecodeError::UnknownType((1 << 20) - 1), 11),
             ("a link fault before a later group's index past its end", types(&[rec(&[open(None), ty(false, None, Some(0), None, STRUCT)]), ty(false, None, None, None, &field(9))]), bad("describes with no matching descriptor"), 11),
         ];
         for (name, bytes, err, at) in cases {

@@ -122,7 +122,7 @@ pub enum ParseErrorKind {
     UnterminatedString,
     UnterminatedList,
     BadEscape,
-    /// List nesting exceeded [`MAX_DEPTH`] — refuses a `((((…` bomb that would otherwise
+    /// List nesting exceeded `MAX_DEPTH` — refuses a `((((…` bomb that would otherwise
     /// overflow the host stack through the parser's recursion.
     NestingTooDeep,
     /// A character that starts no value and that trivia-skipping does not consume — today

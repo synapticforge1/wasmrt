@@ -19,6 +19,19 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ## [Unreleased]
 
+### Changed
+
+- **A type index past 1,048,575 is refused where it is read, in wasm-tools' words.** wasm-tools holds a
+  type index in 20 bits, so a larger one — in a value type, a supertype, a `describes` or a `descriptor` —
+  is refused as "type index greater than implementation limits", at the byte after the index, before
+  any question about the type it names. wasmrt refused the same modules as "index outside the decoded
+  space", "unknown type N", "supertypes must be defined before subtypes" or "forward describes
+  reference". The same modules are refused. The exact form `(ref (exact N))` keeps wasmrt's words:
+  wasm-tools words it differently in each place it appears.
+- **A `Module` built in code is held to the memory count and the subtype depth** (`validate`), with the
+  decoder's errors (`ValidateError::Decode`). Until now only a decoded module was; the `.wat` builder
+  and an embedder that fills a `Module` itself skipped both.
+
 ## [5.0.0] — 2026-12-02 — one byte budget, a GC byte ceiling, wasmtime's limits, type refusals at decode
 
 Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)

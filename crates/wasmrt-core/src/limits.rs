@@ -49,3 +49,9 @@ pub const STRUCT_FIELDS: usize = 10_000;
 pub const CATCHES: usize = 10_000;
 /// The imports' and exports' summed type sizes must stay below this (`module::add_type_size`).
 pub const TYPE_SIZE: u32 = 1_000_000;
+/// The largest type index wasmparser can READ (2^20 − 1): its `PackedIndex` (`src/readers/core/types.rs`) holds
+/// a type index in 20 bits, so a larger one, in a heap type, a supertype, a `describes` or a `descriptor`, is
+/// refused where it is read, "type index greater than implementation limits", before any question about the
+/// type it names (review note, 2026-12-02). Not in wasmparser's `limits.rs`: a representation bound, kept here
+/// beside the others so the decoder asks one table.
+pub const TYPE_INDEX: u32 = (1 << 20) - 1;

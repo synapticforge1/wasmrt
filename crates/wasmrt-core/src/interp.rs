@@ -132,7 +132,7 @@ const DEFAULT_MAX_TABLE_ELEMS: usize = 1 << 27;
 /// The null-reference sentinel — a value-stack `ref.null`, and an uninitialized table entry.
 /// A funcref value is a (small) function index, so it never collides.
 ///
-/// **Invariant (do not drift):** `null_ref` (all bits set) is checked *before* [`I31_TAG`]
+/// **Invariant (do not drift):** `null_ref` (all bits set) is checked *before* `I31_TAG`
 /// (bit 63), so the two never confuse (`cmem/design-decisions.md`).
 pub const NULL_REF: Value = u64::MAX as Value;
 
@@ -487,7 +487,7 @@ pub struct Table {
     pub entries: Vec<Value>,
     pub max: Option<u32>,
     /// The element type, for import matching (§4.5.9). The matching **minimum** is the table's
-    /// *current* length, not a stored declared value — see [`table_import_matches`].
+    /// *current* length, not a stored declared value — see `table_import_matches`.
     pub element: crate::types::ValType,
     /// The table's **index type**: `i64` (table64) or `i32`. Recorded for import matching, where
     /// it must be EQUAL, not merely compatible — it decides what type every `table.get`/`set`/
@@ -1041,7 +1041,7 @@ impl Caller<'_> {
         m.bytes.get(start..end)
     }
 
-    /// Mutable view of `len` bytes of guest memory at `addr`, bounds-checked as [`read`].
+    /// Mutable view of `len` bytes of guest memory at `addr`, bounds-checked as `read`.
     #[must_use]
     pub fn write(&mut self, index: u32, addr: u64, len: usize) -> Option<&mut [u8]> {
         let m = self.store.memories.get_mut(self.maps.mem(index))?;
@@ -1926,7 +1926,7 @@ impl Store {
 
     /// Shared access to one of an instance's memories, by the instance's own memory index.
     ///
-    /// Routed through the instance's [`IndexMaps`], so an *imported* memory resolves to the
+    /// Routed through the instance's `IndexMaps`, so an *imported* memory resolves to the
     /// exporter's storage — the caller sees the same bytes the guest does.
     #[must_use]
     pub fn memory(&self, id: InstanceId, index: u32) -> Option<&Memory> {

@@ -75,6 +75,9 @@ const steps: Step[] = [
   // step proved nothing about `no_std`); and with `std` on WASI.
   ["wasmrt-core freestanding (no_std) for wasm32-unknown-unknown", "cargo", ["build", "-p", "wasmrt-core", "--release", "--locked", "--no-default-features", "--target", "wasm32-unknown-unknown"]],
   ["wasmrt-core for wasm32-wasip1", "cargo", ["build", "-p", "wasmrt-core", "--release", "--locked", "--target", "wasm32-wasip1"]],
+  // The API docs build without a warning: a link to a private or missing item is an error (review note,
+  // 2026-12-02: twelve such links had built up because nothing ran `cargo doc`).
+  ["API docs (rustdoc, warnings are errors)", "cargo", ["doc", "--workspace", "--no-deps", "--locked"], { RUSTDOCFLAGS: "-D warnings" }],
   ["public surface is current", bun, ["scripts/surface.ts", "--check"]],
   ["C ABI", bun, ["scripts/c-gate.ts"], { CC: cc }],
   ["release-page script self-test", bun, ["scripts/check-github-release.ts"]],
@@ -99,6 +102,15 @@ const pin = /RUSTC_COMMIT:\s*["']?(\w+)/.exec(readFileSync(join(repo, ".github",
 const local = spawnSync("rustc", ["-V"], { cwd: repo, encoding: "utf8" }).stdout?.trim() ?? "";
 if (pin && !local.includes(`(${pin} `)) {
   console.log(`⚠ toolchain: this host has "${local}", CI's publish job pins rustc ${pin} (release.yml)`);
+}
+
+// `.cargo/config.toml` sets this host's rustflags (64-byte function alignment, W9; `+crt-static` on gnullvm). An
+// environment RUSTFLAGS REPLACES them, silently, so what this gate builds and measures would not be what the
+// repository ships. Say so (review note, 2026-12-02).
+for (const name of ["RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"]) {
+  if (process.env[name]) {
+    console.log(`⚠ ${name} is set: it replaces .cargo/config.toml's rustflags (the 64-byte function alignment), so this build is not the repository's`);
+  }
 }
 
 console.log(`gate${release ? " --release" : ""}: ${steps.length} steps, version ${version}`);

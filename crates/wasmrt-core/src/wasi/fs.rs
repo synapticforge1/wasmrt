@@ -15,7 +15,7 @@
 //! - an **absolute** symlink target re-bases to the **preopen root**, never the host root;
 //! - a component naming a device or the NT namespace (`C:`, `?`, `??`) is refused, as is an
 //!   embedded NUL (which would truncate the path at the syscall boundary);
-//! - [`SYMLINK_MAX`] bounds cycles and amplification.
+//! - `SYMLINK_MAX` bounds cycles and amplification.
 //!
 //! # ⚠️ The one divergence from the oracle, and it is a real one
 //!
@@ -38,7 +38,7 @@
 //! is single-threaded here), so this needs a *second* process with write access to the
 //! sandbox — a threat the embedder controls by choosing what to preopen.
 //!
-//! [`verify_beneath`] is the compensating control: after the walk, the resolved path is
+//! `verify_beneath` is the compensating control: after the walk, the resolved path is
 //! canonicalized and re-checked against the canonical preopen root, so a swap that *did*
 //! land still cannot produce a path outside the sandbox. It closes the escape; it does not
 //! close the race. `cmem/security-model.md` records this as an open decision — it is the
@@ -249,7 +249,7 @@ fn component_is_forbidden(c: &[u8]) -> bool {
 /// guarantees and the one (TOCTOU) that it does not.
 ///
 /// # Errors
-/// `NOTCAPABLE` if the path would leave the sandbox, `LOOP` past [`SYMLINK_MAX`],
+/// `NOTCAPABLE` if the path would leave the sandbox, `LOOP` past `SYMLINK_MAX`,
 /// `NOTDIR` if an intermediate component is not a directory, or the OS's own errno.
 pub fn walk(root: &Path, guest_path: &[u8], follow_final: bool) -> Result<Walk, i32> {
     if guest_path.contains(&0) {
@@ -558,7 +558,7 @@ impl FdTable {
 
     /// Move `from` onto `to`, closing whatever `to` was — `fd_renumber`.
     ///
-    /// The target is bounded by [`MAX_FD`]: the number comes from the guest.
+    /// The target is bounded by `MAX_FD`: the number comes from the guest.
     pub fn renumber(&mut self, from: i32, to: i32) -> bool {
         let (Ok(f), Ok(t)) = (usize::try_from(from), usize::try_from(to)) else {
             return false;

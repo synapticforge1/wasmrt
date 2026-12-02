@@ -6,7 +6,8 @@ plus the size and speed numbers that decide inclusion. Detail:
 
 ## The gate today — measured 2026-11-30 (the 4.0.0 review `19ed10d`, and `gate --release` 26 / 26 at the release)
 
-- `bun scripts/gate.ts`: **22 steps**, all passed on linux-x64 (a clean clone); on win-x64 21 / 22 with the review
+- 🔁 2026-12-02: **23 steps** — `API docs (rustdoc, warnings are errors)` added; it warns when RUSTFLAGS replaces
+  `.cargo/config.toml`'s flags. Before: `bun scripts/gate.ts`: **22 steps**, all passed on linux-x64 (a clean clone); on win-x64 21 / 22 with the review
   fixes uncommitted (the publish dry run refuses a dirty tree). `--release` adds 4 (the floor, the CHANGELOG
   section, the `release.md` entry, the review gate). Workspace tests 640 / 0 on win-x64, 640 / 0 / 1 ignored on
   linux-x64. Since 3.0.0's 634, six added, none removed (`git diff v3.0.0..19ed10d`):
