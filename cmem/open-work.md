@@ -26,7 +26,7 @@ where the project stands: [STATE.md](STATE.md); each release's record: [release.
   (win-x64, wazmrt's `cmem/probes/c62-depth-memories.ts`): validation time is depth × checks (depth 100,000 ×
   200,000 calls, 2.4 MB: 21.2 s release, silent); 3,000,000 empty memories (6 MB) peak 263 MB validating, 445 MB
   instantiating. So the 2026-11-24 study's "protects nothing" (CHANGELOG 3.0.0; contract §3.7b) was wrong for both.
-  🔒 Owner 2026-12-01: "it should go in before" 5.0.0. ✅ BUILT and committed: `limits::MEMORIES` / `SUBTYPE_DEPTH`,
+  🔒 Owner 2026-12-01: "it should go in before" 5.0.0. ✅ BUILT and committed (`3cb1b84`, surface `2b2c562`, on `main`, pushed 2026-12-01): `limits::MEMORIES` / `SUBTYPE_DEPTH`,
   `DecodeError::SubtypeTooDeep { depth }`; words and offsets equal wasm-tools 1.263's on 11 shapes (chains alone and
   in one rec group, 200 deep; memories defined, imported, mixed); `wasmtimes_implementation_limits` pins them, and
   each of the 3 checks disabled fails it. The probes are refused in 0.02-0.04 s. CHANGELOG, README row, limits.rs

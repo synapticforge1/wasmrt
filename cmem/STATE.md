@@ -1,6 +1,6 @@
 # STATE: wasmrt
 
-Updated: 2026-12-01, the 5.0.0 review complete (`cb41a89`) and merged to `main`; the release is next
+Updated: 2026-12-01, W12 (letter C62) committed on `main` (`3cb1b84`, surface `2b2c562`) and pushed; its review next
 
 ## Version
 - Released: 4.1.0 on 2026-11-30 (UTC); tag `v4.1.0` on `0b00087`, crates.io (all three crates, trusted publishing),
@@ -40,7 +40,8 @@ Updated: 2026-12-01, the 5.0.0 review complete (`cb41a89`) and merged to `main`;
   a raised ceiling past host RAM aborts; security-model.md); P1, P2 rejected; the re-review EMPTY in all five; the
   full suite PASSED on win-x64 and linux-x64. Fixes `cb41a89`; `Review complete: cb41a89`. MERGED to `main`
   2026-12-01 (fast-forward to `bf45ce5`, pushed and read back; the branch deleted on GitHub and locally)
-- Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md
+- Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md.
+  ⚠️ The mark `cb41a89` no longer covers HEAD (review-gate.ts names W12's files): review `cb41a89..` before release
 
 ## Next
 1. W11: reviewed (`cb41a89`), merged to `main`; W12 (below) needs a review of its diff before 5.0.0 (MAJOR)
@@ -51,7 +52,7 @@ Updated: 2026-12-01, the 5.0.0 review complete (`cb41a89`) and merged to `main`;
    5.0.0 waits for wazmrt's v46 mirrored (open-work.md). check-cmem: only `best-practices-shared.md` line 114
 
 ## Waiting on owner
-- W9's call; R1's close; "release" for 5.0.0
+- W9's call; R1's close; "review" for W12, then "release" for 5.0.0 (after wazmrt's v46 is mirrored)
 
 ## Read next
 - open-work.md: the open list

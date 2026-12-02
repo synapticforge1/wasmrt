@@ -26,6 +26,9 @@ plus the size and speed numbers that decide inclusion. Detail:
   (2026-12-01): **654 / 0 / 1 ignored** on win-x64 AND linux-x64 — four more: `a_grow_does_not_walk_the_instances_tables`
   (H1), `the_gc_widths_are_the_contracts` (split from B1's test), `the_gc_byte_ceiling_reaches_the_guest` (CLI) and
   `a_gc_byte_ceiling_reaches_the_engine` (C ABI) (B2); S2 64,603 / 0 / 0, Miri 37 + 1 ignored, both platforms.
+  🆕 W12 (letter C62, `3cb1b84`, win-x64 2026-12-01): still **654 / 0 / 1** — `wasmtimes_implementation_limits` now
+  pins the subtype depth (63) and memory count (100) refusals at wasm-tools' offsets (it used to accept depth 64);
+  each of the three checks disabled fails it. S2 64,603 / 0 / 0; carry-forward v4.1.0 0 / 0; linux not yet run.
 - 🔒 Every review starts by rebuilding the C ABI and running its gate (review-process.md §1a, owner 2026-11-30).
 - Self-tests: privacy gate 33, review gate 30, bump 14, previous-tests cleanup 9, release record 40, release page 55,
   crates.io 53, versions 23; `licence-copies.ts` checks 6 files in each of 3 crates. Counts in the dated sections
