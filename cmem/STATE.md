@@ -26,10 +26,6 @@ Updated: 2026-12-02, the review of `e08f269..0bc199b` COMPLETE (`b376948`, branc
   2026-12-02 by wasmrt (creator; R1 done). The workspace edits are uncommitted there; its session commits them
 
 ## Review
-- The 4.1.0 review over `v4.0.0..4254d2e` (2026-11-30, branch `review-4.1.0`): B1 (the C ABI's `inherit_stdin` had no
-  test) fixed in `ded1f7c`; B2 (wazmrt disagreements) recorded in divergences.md and letter C58; the re-review EMPTY
-  in all five classes; the full suite PASSED on win-x64 and linux-x64 (WSL); the release notes re-reviewed EMPTY.
-  `Review complete: 152c315` (review-issues.md, gitignored). The next release's review covers `v4.1.0..`
 - The 5.0.0 review over `v4.1.0..c26cea0` (owner, 2026-12-01: "commit then review"; branch `review-5.0.0`): B1-B3
   (tests, comments) and H1 (a grow walked the instance: running totals now) fixed, uncommitted; H2 RECORDED (owner:
   a raised ceiling past host RAM aborts; security-model.md); P1, P2 rejected; the re-review EMPTY in all five; the
