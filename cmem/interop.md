@@ -1,6 +1,6 @@
 # interop.md — the **wasmrt ⇄ wazmrt swappability contract**
 
-**CONTRACT VERSION: 45 — wazmrt LEADS (owner, 2026-08-19).** 🔒 **v45 (2026-12-01): §2.2 `--features` — `atomic.fence` with a
+**CONTRACT VERSION: 46 — wazmrt LEADS (owner, 2026-08-19).** 🔒 **v46 (2026-12-02): §3.7b — 100 memories (imports included) and subtype depth 63 are refused at decode on BOTH (letter C62, agreed by wasmrt)** ⏳ PENDING MIRROR. 🔒 **v45 (2026-12-01): §2.2 `--features` — `atomic.fence` with a
 nonzero reserved byte is refused on BOTH (wazmrt accepted it)** ⏳ PENDING MIRROR. 🔒 **v44 (2026-12-01): letter C50 items 1–2 — three `--features`
 verdicts follow wasmrt 3.0.0 (multi-memory's two encodings; `return_call_indirect`'s overlong index), and §3.7b, the
 implementation limits refused at decode, on both** ⏳ PENDING MIRROR. 🔒 **v43 (2026-12-01): letter H47 steps 1–2 — `--max-memory` is ONE

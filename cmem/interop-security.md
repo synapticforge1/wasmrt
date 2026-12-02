@@ -259,9 +259,18 @@ reading of the letter, as wasm-tools counts; wasmrt to confirm).
   module itself 1 — refused at 1,000,000 or more
 - 50,000 locals per function, params included: refused by both, at DECODE on wasmrt and at VALIDATION on wazmrt (its
   `max_locals`, which also bounds its control-stack cost); same verdict, measured at 5 MB for 100,000,000 locals
-- NOT enforced, on either (measured to protect nothing in wasmrt): names over 100,000 bytes, more than 100 memories,
-  subtype chains deeper than 63, a type index of 2^20 or more inside a type, more than 5 supertypes, typed-select /
-  `br_table` counts; `array.new_fixed`'s JS-API 10,000 never adopted. The 1,024 control-nesting limit stays, on both.
+- 🆕 **v46 (letter C62; wasmrt agreed 2026-12-01, owner "yes, agree"):** 100 MEMORIES, imported and defined together
+  (the 101st imported one at its import entry, else at the memory section's count), and SUBTYPE DEPTH 63 (a type with
+  no supertype has depth 0; a deeper type is refused at its rec group, or at itself when it stands alone) — wasm-tools'
+  numbers and offsets. Measured unbounded: depth × checks costs time with no error (wazmrt 2.27 s for 20,000 × 40,000
+  in 456 KB, debug; wasmrt 21.2 s release at 100,000 × 200,000 in 2.4 MB); 3,000,000 empty memories in 6 MB took
+  189 MB (wazmrt) / 263 MB (wasmrt) to validate and 445 MB to instantiate on wasmrt. wazmrt: refused at decode in
+  wasm-tools' words and offsets (16 shapes agree, rec groups included), on `main`, unreleased; wasmrt: to build.
+- NOT enforced, on either: names over 100,000 bytes, a type index of 2^20 or more inside a type, more than 5
+  supertypes, typed-select / `br_table` counts; `array.new_fixed`'s JS-API 10,000 never adopted. The 1,024
+  control-nesting limit stays, on both. (Until v46 this line also listed memories and subtype depth as "measured to
+  protect nothing in wasmrt"; wasmrt's 2026-11-24 study had measured `ref.cast` at run time, not validation, and a
+  memory's cost as its pages — letter C62's answer.)
 - wazmrt: on `main`, unreleased; each limit refused one past it, and accepted at it where cheap to build
   (`src/Module.zig` and `src/opcode.zig` tests "C50: …"), with mutants caught. wasmrt: released in 3.0.0.
 

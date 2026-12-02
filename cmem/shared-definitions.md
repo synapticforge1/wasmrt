@@ -151,9 +151,11 @@ This is the fifth time the X3 shape has turned up, and again a sweep found it, n
 - key: `15` `return_call_ref` — what: D1 gates it under tail-call. **wasm-tools 1.262 needs function-references
   ONLY** (accepted with tail-call off; refused with function-references off), and wasmrt does exactly that · class:
   **binaryang's D1 differs from wasm-tools**; reported upstream
-- key: `1c`, `fb 15`, `fb 17`, `fb 24` — what: D1 names the second `select` opcode `select`, and the nullable
-  casts `ref.test null` etc. wasmrt uses an internal `select.t` sentinel, and one mnemonic with the nullability in
-  the immediate · class: naming of the two TABLES; bytes and text forms agree
+- ✅ RESOLVED 2026-12-02 (letter C52, closed; was KNOWN since 2026-10-23): key `1c`, `fb 15`, `fb 17`, `fb 24` —
+  D1 names the second `select` opcode `select`, and the nullable casts `ref.test null` etc.; wasmrt uses an internal
+  `select.t` sentinel, and one mnemonic with the nullability in the immediate. binaryang answered (2026-11-27) that D1
+  intends its spellings and that an entry's ENCODING is its key. The check now compares on D1's spelling
+  (`definitions_check.rs` `d1_label`), and the four KNOWN entries are gone; each mutant of `d1_label` fails the gate.
 - key: D2 `sat-float-to-int` — what: wasmrt's `--features` accepts `saturating-float-to-int` and
   `nontrapping-float-to-int-conversions`, not binaryang's spelling · class: vocabulary gap on a **contract surface**
   (`interop.md` §2.2) — coordinate before adding an alias. The gating itself agrees (`D2_ALIASES`)

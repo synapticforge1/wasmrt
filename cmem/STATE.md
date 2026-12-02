@@ -1,6 +1,6 @@
 # STATE: wasmrt
 
-Updated: 2026-12-01, W12 (letter C62) committed on `main` (`3cb1b84`, surface `2b2c562`) and pushed; its review next
+Updated: 2026-12-02, W13, R1, W9 committed on `main` (`5446c21`, surface `afd4e11`), not pushed; a review of `e08f269..` is next
 
 ## Version
 - Released: 4.1.0 on 2026-11-30 (UTC); tag `v4.1.0` on `0b00087`, crates.io (all three crates, trusted publishing),
@@ -11,9 +11,7 @@ Updated: 2026-12-01, W12 (letter C62) committed on `main` (`3cb1b84`, surface `2
   public field, so the next release is MAJOR (5.0.0); the README's Breaking Changes table has its `_next release_` row
 
 ## Now
-- W5 CLOSED 2026-11-30: item 9, lazy per-function decode, `b07224e` (peak memory 6-55% lower, compute-bound runs
-  2-6% slower; W5 "ITEM 9 BUILT", now in the gitignored `cmem/local/review-issues-archive.md`)
-- W7 CLOSED 2026-11-30: the CLI built for wasip1 writes files, `635ac3e` (verified under wasmrt and wasmtime)
+- W5, W7 CLOSED 2026-11-30 (lazy per-function decode `b07224e`; the wasip1 CLI writes files `635ac3e`)
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
   and `nightly-2026-11-04` (pinned in `rust-toolchain.toml` and release.yml, the default); gnullvm dropped. Never
   changed unasked (working-rules.md)
@@ -25,12 +23,10 @@ Updated: 2026-12-01, W12 (letter C62) committed on `main` (`3cb1b84`, surface `2
   gate (review-process.md §1a); wazmrt adopted it too (letter C55, closed 2026-12-01)
 - Workspace letters (2026-12-01): wasmrt CLOSED C50, C51, C55, C58 and C61 as their creator, C50 / C58 / C61 verified
   by running both runtimes (wazmrt built from its pushed `a0dec9b`); H47 agreed and built by both (its close is the
-  workspace's). Contract v45 mirrored (v43 H47's rows, v44–v45 C50's): 12 files sha256-equal. Still open: C52 (to
-  binaryang) answered, close on the owner's word (R1). The workspace edits are uncommitted there; its session
-  commits them
+  workspace's). Contract v46 mirrored 2026-12-02 (v43 H47's rows, v44–v45 C50's, v46 C62's): 12 files sha256-equal. C52 CLOSED
+  2026-12-02 by wasmrt (creator; R1 done). The workspace edits are uncommitted there; its session commits them
 
 ## Review
-- The 4.0.0 review (2026-11-30): complete at `8b1d7cb`; its log is in the gitignored `cmem/local/review-issues-archive.md`.
 - The 4.1.0 review over `v4.0.0..4254d2e` (2026-11-30, branch `review-4.1.0`): B1 (the C ABI's `inherit_stdin` had no
   test) fixed in `ded1f7c`; B2 (wazmrt disagreements) recorded in divergences.md and letter C58; the re-review EMPTY
   in all five classes; the full suite PASSED on win-x64 and linux-x64 (WSL); the release notes re-reviewed EMPTY.
@@ -41,18 +37,23 @@ Updated: 2026-12-01, W12 (letter C62) committed on `main` (`3cb1b84`, surface `2
   full suite PASSED on win-x64 and linux-x64. Fixes `cb41a89`; `Review complete: cb41a89`. MERGED to `main`
   2026-12-01 (fast-forward to `bf45ce5`, pushed and read back; the branch deleted on GitHub and locally)
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md.
-  ⚠️ The mark `cb41a89` no longer covers HEAD (review-gate.ts names W12's files): review `cb41a89..` before release
+  The W12 review over `cb41a89..e08f269` (owner: "proceed with 1 to 3"): all five EMPTY, no fixes; the full suite
+  PASSED on win-x64 and linux-x64 (gate 22 / 22 both). `Review complete: e08f269`. ⚠️ No longer covers the tree:
+  W13, R1, W9 (`5446c21`, surface `afd4e11`) change `crates/` and `.cargo/` — review `e08f269..` before release
 
 ## Next
-1. W11: reviewed (`cb41a89`), merged to `main`; W12 (below) needs a review of its diff before 5.0.0 (MAJOR)
-2. W9 (optional): item 9's unexplained 2-6% on compute-bound runs — measure on a quiet machine
-3. R1 / C52: count binaryang's four D1 spellings as a MATCH, then close C52 — on the owner's word
-4. `interop.md`: contract v45, mirrored 2026-12-01 (12 files byte-identical in both); wazmrt holds the pen. W12
+1. 5.0.0 (MAJOR): W11, W12 reviewed; v46 mirrored 2026-12-02. W13 + R1 built (owner: "before" 5.0.0, "follow suit"),
+   committed `5446c21` + surface `afd4e11` (not pushed): next a "review" of `e08f269..`, then "release"
+2. W9 RESOLVED 2026-12-02: code layout, not item 9; 64-byte function alignment in `.cargo/config.toml` (open-work.md)
+3. W13 (open-work.md): the declared-supertype refusals at decode, in wasm-tools' words and order; and R1 (C52)
+4. `interop.md`: contract v46, mirrored 2026-12-02 (12 files byte-identical in both); wazmrt holds the pen. W12
    (letter C62, AGREED 2026-12-01): subtype depth 63 and 100 memories, BUILT and committed, IN 5.0.0 (owner);
-   5.0.0 waits for wazmrt's v46 mirrored (open-work.md). check-cmem: only `best-practices-shared.md` line 114
+   v46 mirrored and run on both (open-work.md). check-cmem: only `best-practices-shared.md` line 114
 
 ## Waiting on owner
-- W9's call; R1's close; "review" for W12, then "release" for 5.0.0 (after wazmrt's v46 is mirrored)
+- "review" of `e08f269..` (W13, R1, W9; Linux and Miri not yet run), then "release" 5.0.0
+- Whether to remove the toolchain `1.100.0-x86_64-pc-windows-gnu` rustup auto-installed 2026-12-02 (same as stable)
+- (W9 done: owner chose 64-byte function alignment, +3.6% CLI size)
 
 ## Read next
 - open-work.md: the open list

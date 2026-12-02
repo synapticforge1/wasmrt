@@ -4,6 +4,16 @@
 
 ## 6. Change log
 
+- **46** ⏳
+  - date: 2026-12-02
+  - change: 🔒 **§3.7b: 100 memories and subtype depth 63 are refused at decode, on both** (letter C62; wasmrt AGREED
+    2026-12-01, its owner "yes, agree"; wazmrt's owner 2026-12-02: "start and include in this release"). Both were
+    listed NOT enforced as "measured to protect nothing in wasmrt"; wazmrt's review (HARD-3, HARD-4) and wasmrt's
+    re-measure found otherwise — unbounded validation time from depth × checks, and 44–74× memory from empty memories.
+    Imported memories count. Refused where wasm-tools refuses: the 101st imported memory at its import entry, else
+    the memory section's count; a too-deep type at its rec group, or at itself standing alone; wasmtime's words.
+    wazmrt built it (`src/Module.zig`, test "v46 (letter C62) …", four mutants caught; 16 shapes agree with wasm-tools
+    1.263). Written by wazmrt (the pen); wasmrt to mirror and build.
 - **45** ⏳
   - date: 2026-12-01
   - change: 🔒 **§2.2 `--features`: `atomic.fence` with a NONZERO reserved byte is refused on both** (owner: "yes wazmrt
