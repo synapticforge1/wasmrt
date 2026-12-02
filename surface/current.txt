@@ -2736,6 +2736,8 @@ rust:wasmrt-core	pub wasmrt_core::types::DecodeError::SectionOrder
 rust:wasmrt-core	pub wasmrt_core::types::DecodeError::SectionSizeMismatch
 rust:wasmrt-core	pub wasmrt_core::types::DecodeError::SimdIndexOutOfBounds
 rust:wasmrt-core	pub wasmrt_core::types::DecodeError::SizeOutOfBounds(&'static str)
+rust:wasmrt-core	pub wasmrt_core::types::DecodeError::SubtypeTooDeep
+rust:wasmrt-core	pub wasmrt_core::types::DecodeError::SubtypeTooDeep::depth: u32
 rust:wasmrt-core	pub wasmrt_core::types::DecodeError::SupertypeNotBefore
 rust:wasmrt-core	pub wasmrt_core::types::DecodeError::TooManyElements
 rust:wasmrt-core	pub wasmrt_core::types::DecodeError::TooManyLocals
