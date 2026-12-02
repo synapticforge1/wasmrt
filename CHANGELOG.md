@@ -19,6 +19,23 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ## [Unreleased]
 
+## [5.0.1] — 2026-12-02 — the 5.0.0 review's notes: type indexes and hand-built modules held to the same limits
+
+Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)
+Tested on: Ubuntu 26.04.1 LTS under WSL (`linux-x64`)
+Other platforms: not yet tested.
+
+A patch release of the notes the 5.0.0 review left below its severity floor. The public API is
+unchanged. One stricter rule is the release owner's call to ship as a patch: a `Module` built in
+code — or from `.wat` text — with more than 100 memories or a subtype chain deeper than 63 is now
+refused by `validate`, as a decoded one already was in 5.0.0. Measured against 5.0.0 built today
+the same way: no module changes verdict in the behaviour corpus or over wasmtk's corpus, the spec
+testsuite passes 64,603 / 0 / 0 over 288 files on both platforms above, and 5.0.0's integration
+tests pass against this release (90 / 0). The CLI is 1,072,640 bytes (5.0.0: 1,072,128, +512) and
+the C ABI library 701,440 bytes (699,904, +1,536): the new checks. Speed is unchanged within the
+run-to-run spread: cold start of a 48 KB module 1.70–1.71 ms (5.0.0: 1.74–1.77 ms), steady
+419–456 Mops/s (432–445).
+
 ### Changed
 
 - **A type index past 1,048,575 is refused where it is read, in wasm-tools' words.** wasm-tools holds a
@@ -31,6 +48,15 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 - **A `Module` built in code is held to the memory count and the subtype depth** (`validate`), with the
   decoder's errors (`ValidateError::Decode`). Until now only a decoded module was; the `.wat` builder
   and an embedder that fills a `Module` itself skipped both.
+- **The licence ledger each crate ships (`third_party/LICENSES.md`) names more of what wasmrt takes
+  from wasmparser**: the rec-group sentences of `canonical.rs` and their order, and the two limit values
+  `MAX_WASM_MEMORIES` (100) and `MAX_WASM_SUBTYPING_DEPTH` (63). The crate documentation says the
+  "Ported from wazmrt" headers mark the project owner's own code.
+
+### Fixed
+
+- **The API documentation builds without a warning**: twelve links to private or missing items
+  were unlinked, and the local gate now builds the docs with warnings as errors.
 
 ## [5.0.0] — 2026-12-02 — one byte budget, a GC byte ceiling, wasmtime's limits, type refusals at decode
 

@@ -37,6 +37,8 @@ plus the size and speed numbers that decide inclusion. Detail:
   11 rows in the refusal table, 2 valid shapes, 3 hand-built cases): 657 / 0 / 1 (count unchanged: rows in existing
   tests), S2 and the floor unchanged, Miri 37 + 1 ignored, on win-x64 AND linux-x64 (WSL). 🔁 5.0.0 (2026-12-02):
   **657 / 0 / 1 ignored** on both; S3 over wasmtk's corpus 0 / 0 (30,023 pairs) against v4.1.0.
+  🔁 5.0.1 (2026-12-02, `2801ab0`): **657 / 0 / 1 ignored** on both (the notes' cases are rows in existing tests);
+  5.0.0's own tests 90 / 0 against it; S2, S1 / S3 floors patch vs v5.0.0; gate 23 / 23 both.
 - 🔒 Every review starts by rebuilding the C ABI and running its gate (review-process.md §1a, owner 2026-11-30).
 - Self-tests: privacy gate 33, review gate 30, bump 14, previous-tests cleanup 9, release record 40, release page 55,
   crates.io 53, versions 23; `licence-copies.ts` checks 6 files in each of 3 crates. Counts in the dated sections

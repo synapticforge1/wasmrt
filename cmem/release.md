@@ -29,6 +29,33 @@ round N, date."; no release was made under that rule.)* Releases before 2026-11-
 
 ## Release History
 
+### 5.0.1 — 2026-12-02 — the 5.0.0 review's notes: type indexes and hand-built modules held to the same limits
+
+A patch release (owner, 2026-12-02: "release", level "Patch, 5.0.1" — chosen over the floor's MAJOR for one stricter
+rule: a `Module` built in code or from `.wat` with more than 100 memories or a subtype chain deeper than 63 is now
+refused by `validate`, as a decoded one was in 5.0.0). The below-floor notes of the 5.0.0 reviews (`b59dbfb`): a type
+index past 2^20 − 1 refused where read in wasm-tools' words (wasmparser's `PackedIndex`); `check_decode_limits`; twelve
+rustdoc links unlinked and `cargo doc -D warnings` in the gate (23 steps); the licence ledger names `canonical.rs` and the
+C62 values, and each crate's copy matches it (`2801ab0`). Public API unchanged (surface current).
+
+Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)
+Tested on: Ubuntu 26.04.1 LTS under WSL (`linux-x64`)
+Other platforms: not yet tested.
+
+- **Review:** the five-class review over `v5.0.0..85bc877`: EMPTY in all five. Full suite 1 failed on both platforms at the
+  gate's licence-copies step (L1: the crate copies of `third_party/LICENSES.md` not updated with the root) — fixed
+  `2801ab0`, re-review 1 EMPTY in all five, full suite 2 green. `Review complete: 2801ab0`, fast-forwarded into `main`.
+- **Platforms verified** (nightly `708c94ef0`, `2801ab0`, 2026-12-02):
+  - `win-x64`: gate 23 / 23, workspace 657 / 0 / 1 ignored, 5.0.0's tests 90 / 0, C gate, Miri PASSED, S2 64,603 / 0 / 0
+    over 288 (0 regressed), carry-forward vs v5.0.0 floor patch (S1) and over wasmtk's corpus (S3) floor patch.
+  - `linux-x64`: gate 23 / 23, workspace 657 / 0 / 1 ignored, 5.0.0's tests 90 / 0, C gate, Miri PASSED, S2
+    64,603 / 0 / 0, carry-forward floor patch.
+- **Checklist:** floor PATCH by the API (surface unchanged) and by behaviour (S1 / S3); the hand-built rule is the
+  owner's patch. Size (5.0.0 built today from `git archive` in its own target dir): CLI 1,072,640 B (1,072,128, +512),
+  DLL 701,440 B (699,904, +1,536) — the new checks. Speed (bench, A/B): cold 1.70–1.71 ms (1.74–1.77; one 2.28 outlier
+  not repeated in three re-runs), steady 419–456 Mops/s (432–445): within the spread. Both binaries import only
+  Windows-provided DLLs; the CLI runs from an empty folder on a system-only `PATH`.
+
 ### 5.0.0 — 2026-12-02 — one byte budget, a GC byte ceiling, wasmtime's limits, type refusals at decode
 
 A major release (owner, 2026-12-02: "merge to main, then release"; the level MAJOR set by the API, recorded since

@@ -7,10 +7,12 @@ A fixed defect's lasting lesson: its cause, its fix and the test that pins it. L
   [archive/known-issues-to-2.0.2.md](archive/known-issues-to-2.0.2.md), verbatim; search it by ID.
 - The port's intentional divergences: [divergences.md](divergences.md).
 
-## Fixed since 2.0.2 (through 5.0.0, unreleased)
+## Fixed since 2.0.2 (through 5.0.1)
 
 - **L1 (2.0.2):** no published crate carried a licence text — cargo packages only a crate's own folder.
   Fixed: the licence set copied into each crate, held equal to the root by `scripts/licence-copies.ts`.
+  🔁 2026-12-02: the gate caught it again — an edit of the root `third_party/LICENSES.md` (`b59dbfb`) without the
+  three copies; a reviewer reading the root file alone does not see it. Edit the root, then copy it over each crate's.
 - **I9 (2026-11-20):** `prev-tag-tests.ts` let a failed cleanup override its result. Fixed: `removeScratch`
   retries and warns; `scripts/check-prev-tag-tests.ts`.
 - **B1 / H1 (2026-11-24):** `array.new_fixed` was bounded by the body's instruction count: two passes refused a

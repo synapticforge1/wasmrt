@@ -1,13 +1,13 @@
 # STATE: wasmrt
 
-Updated: 2026-12-02, 5.0.0 RELEASED; the 5.0.0 reviews' below-floor notes fixed (8 of 13), committed `b59dbfb`
+Updated: 2026-12-02, 5.0.1 in release: review complete (`2801ab0`), notes written; next the bump and `release.ts`
 
 ## Version
-- Released: 5.0.0 on 2026-12-02 (UTC); tag `v5.0.0` on `85b94a8`, crates.io (all three crates, trusted publishing),
-  Release page by CI (run `46972345135`); read back as a user (`cargo install wasmrt --version 5.0.0` →
-  `wasmrt 5.0.0 (abi 1)`); released surface `611b6d6`
-- Previous: 4.1.0 on 2026-11-30. Working branch: `main`. Unreleased: the review notes fixed
-  2026-12-02 (`b59dbfb`, not pushed ; review-issues.md: 7, 10, 13, 4, 9, 12, 6, 8) — a PATCH by the floor; a review covers `v5.0.0..`
+- Released: 5.0.0 on 2026-12-02 (UTC); tag `v5.0.0` on `85b94a8`, crates.io ×3, run `46972345135`; read back as a
+  user; released surface `611b6d6`. Previous: 4.1.0 on 2026-11-30. Working branch: `main`
+- In release: 5.0.1 (owner, 2026-12-02: "release", patch): the 5.0.0 reviews' notes (`b59dbfb`) and the licence
+  copies (`2801ab0`); the five-class review EMPTY, the full suite's L1 fixed and re-reviewed EMPTY; `Review complete:
+  2801ab0`; notes and release.md entry written
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -37,6 +37,10 @@ Updated: 2026-12-02, 5.0.0 RELEASED; the 5.0.0 reviews' below-floor notes fixed 
   index past the rec group) and B2 (the descriptor clause rules) moved to decode in wasm-tools' words and order;
   "same finality" not adopted (divergences.md); the re-review EMPTY in all five; the full suite PASSED on win-x64 and
   linux-x64 (gate 21 / 22 both, the dry run refusing the then-uncommitted fix). `Review complete: b376948`
+
+- The 5.0.1 review over `v5.0.0..85bc877` (owner, 2026-12-02: "release"; branch `review-5.0.1`, deleted after the
+  fast-forward): EMPTY in all five; full suite 1 failed at the licence copies (L1), fixed `2801ab0`, re-review EMPTY,
+  full suite 2 PASSED on win-x64 and linux-x64 (gate 23 / 23 both). `Review complete: 2801ab0`
 
 ## Next
 1. Nothing for a release. Optional: W14 (open-work.md), a dispatch that keeps W9's 12% without aligning every branch
