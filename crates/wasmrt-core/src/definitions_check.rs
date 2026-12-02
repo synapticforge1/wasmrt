@@ -46,14 +46,9 @@ use crate::types::{DecodeError, RefHeap, ValType};
 const KNOWN: &[(&str, &str, &str)] = &[
     // (`return_call_ref`'s D1 feature, and D2's `sat-float-to-int` spelling, were KNOWN here until
     // binaryang v2.1.0 adopted wasmrt's answers; both became stale on 2026-10-24 and were removed.)
-    // ---- naming conventions of the two TABLES; the bytes and the text forms agree ----
-    ("name", "1c",
-     "D1 names both select opcodes `select`. wasmrt's 0x1c carries the internal sentinel `select.t`, \
-      which no source can spell; its text form is `select (result t)`, as in D1."),
-    ("name", "fb 15", "D1 spells the nullable form `ref.test null`; wasmrt keeps one mnemonic and the \
-      nullability in the RefType immediate. Same bytes; wasmrt's assembler reads `(ref null ht)`."),
-    ("name", "fb 17", "as fb 15, for `ref.cast null`."),
-    ("name", "fb 24", "as fb 15, for `ref.cast_desc_eq null`."),
+    // (0x1c and the three nullable casts — fb 15, fb 17, fb 24 — were KNOWN name differences here
+    // until letter C52: binaryang answered 2026-11-27 that D1 intends its spellings, and they are now
+    // compared through `d1_label`.)
     // ---- D2 vocabulary: what wasmrt's --features accepts (a CONTRACT surface, interop.md §2.2) ----
     ("d2-spelling", "annotations",
      "no wasmrt flag: custom annotations are always parsed (T13 track A shipped without a flag)."),
@@ -120,10 +115,25 @@ fn wasmrt_view(op: Op, imm: &Imm, d1_name: &str) -> (Result<(), String>, Option<
             (named, op_feature(op))
         }
         _ => {
-            let n = op.text_name();
+            let n = d1_label(op, imm);
             let named = if n == d1_name { Ok(()) } else { Err(format!("wasmrt calls it `{n}`")) };
             (named, op_feature(op))
         }
+    }
+}
+
+/// wasmrt's name for a decoded instruction, spelled by D1's rule (letter C52; binaryang 2026-11-27):
+/// a name labels one ENCODING, so 0x1c is `select` (shared with 0x1b; wasmrt's own `select.t` is an
+/// internal sentinel no source can spell), and a test or cast whose RefType immediate is nullable —
+/// a separate opcode in the binary, one mnemonic in text — is `<op> null`. Everything else is
+/// wasmrt's text name as it stands.
+fn d1_label(op: Op, imm: &Imm) -> String {
+    match (op, imm) {
+        (Op::SelectT, _) => String::from("select"),
+        (Op::RefTest | Op::RefCastOp | Op::RefCastDescEq, Imm::RefCast(rt)) if rt.nullable => {
+            format!("{} null", op.text_name())
+        }
+        _ => String::from(op.text_name()),
     }
 }
 

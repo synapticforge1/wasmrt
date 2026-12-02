@@ -749,6 +749,12 @@ pub enum DecodeError {
         /// The refused type's depth.
         depth: u32,
     },
+    /// A declared supertype the subtype may not have, refused at the type's rec group in wasm-tools'
+    /// words: a FINAL supertype ("sub type cannot have a final super type"), composite types that do
+    /// not match ("sub type must match super type"), or — custom-descriptors — a descriptor or
+    /// `describes` link the two do not share ("supertype of descriptor does not match", …), or a
+    /// `describes` naming itself or a later type ("forward describes reference").
+    BadSubtype(&'static str),
 }
 
 impl fmt::Display for DecodeError {
@@ -775,6 +781,7 @@ impl fmt::Display for DecodeError {
             DecodeError::OutsideBlock { found, frame } => return write!(f, "`{found}` found outside `{frame}` block"),
             DecodeError::NotAFuncType(i) => return write!(f, "type index {i} is not a function type"),
             DecodeError::UnknownType(i) => return write!(f, "unknown type {i}: type index out of bounds"),
+            DecodeError::BadSubtype(words) => words,
             DecodeError::MultipleSupertypes => "multiple supertypes",
             DecodeError::SupertypeNotBefore => "supertypes must be defined before subtypes",
             DecodeError::TypeSizeTooLarge => "effective type size exceeds the limit of 1000000",

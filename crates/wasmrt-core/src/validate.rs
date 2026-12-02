@@ -741,46 +741,132 @@ fn check_type_index_scope(module: &Module) -> ValidateResult<()> {
 ///    functions contravariant in parameters and covariant in results, structs extending by appending
 ///    fields, and each shared field matching per [`field_matches`].
 fn check_declared_subtyping(module: &Module) -> ValidateResult<()> {
+    // The decoder refuses every one of these at the type's rec group, in wasm-tools' words
+    // (`module::check_rec_group`). This stays for a `Module` nobody decoded — its fields are public —
+    // and asks the same two questions, so the rules have one definition.
     for (i, sup) in module.supertypes.iter().enumerate() {
         let Some(s) = *sup else { continue };
         let s = s as usize;
         // The decoder already refuses a forward or self supertype, so `s < i` holds and this cannot
         // walk in a circle — but read it out of the module rather than assuming, because
         // `Module`'s fields are public and `validate` may be handed one nobody decoded.
-        let (Some(sub_ct), Some(sup_ct)) = (module.comp_types.get(i), module.comp_types.get(s))
-        else {
+        if module.comp_types.get(i).is_none() || module.comp_types.get(s).is_none() {
             return Err(ValidateError::UndefinedType);
-        };
-        // `type_finals` defaults to final for anything not recorded: a missing entry means "we do
-        // not know it is open", and the safe reading of that is to refuse the extension.
-        if module.type_finals.get(s).copied().unwrap_or(true) {
-            return Err(ValidateError::SubType);
         }
-        if !comp_type_matches(module, sub_ct, sup_ct) {
-            return Err(ValidateError::SubType);
-        }
-        // custom-descriptors: a subtype must keep its supertype's descriptor relationships, and in
-        // the same DIRECTION. Each rule is a case `descriptors.wast` asserts:
-        //   * the supertype has a descriptor  → so must the subtype, and a SUBTYPE of that descriptor;
-        //   * the supertype describes a type  → so must the subtype, describing a SUBTYPE of it;
-        //   * the subtype describes a type    → the supertype must describe one too (and the rule
-        //                                       above then relates the two).
-        // Only the subtype gaining a DESCRIPTOR its supertype lacks is allowed.
-        let own = module.type_links.get(i).copied().unwrap_or_default();
-        let parent = module.type_links.get(s).copied().unwrap_or_default();
-        if let Some(pd) = parent.descriptor
-            && !own.descriptor.is_some_and(|od| module.is_subtype(od, pd)) {
-                return Err(ValidateError::SubType);
-            }
-        if let Some(px) = parent.describes
-            && !own.describes.is_some_and(|ox| module.is_subtype(ox, px)) {
-                return Err(ValidateError::SubType);
-            }
-        if own.describes.is_some() && parent.describes.is_none() {
+        if super_fault(module, &module.comp_types, &module.type_finals, i, s).is_some()
+            || descriptor_fault(module, &module.type_links, i, s).is_some()
+        {
             return Err(ValidateError::SubType);
         }
     }
     Ok(())
+}
+
+/// The type questions the subtype rules ask, answered by a decoded [`Module`] or — while its type
+/// section is still being read — by the decoder's own view of the types so far.
+pub(crate) trait TypeSpace {
+    /// Is type `a` a (reflexive, transitive) declared subtype of type `b`?
+    fn is_subtype(&self, a: u32, b: u32) -> bool;
+    /// Are types `a` and `b` the same type (canonically)?
+    fn types_equal(&self, a: u32, b: u32) -> bool;
+}
+
+impl TypeSpace for Module {
+    fn is_subtype(&self, a: u32, b: u32) -> bool {
+        Module::is_subtype(self, a, b)
+    }
+    fn types_equal(&self, a: u32, b: u32) -> bool {
+        Module::types_equal(self, a, b)
+    }
+}
+
+/// Why a declared supertype is refused, in wasmparser 0.263's words (`check_subtype` and
+/// `check_descriptors`, which wasm-tools 1.263 and wasmtime report at the type's rec group).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SubtypeFault {
+    /// The supertype is final: declared `sub final`, or a bare composite type.
+    FinalSuper,
+    /// The composite types do not match (§3.4.5).
+    Mismatch,
+    /// The supertype has a descriptor and the subtype has none.
+    DescriptorMissing,
+    /// Both have descriptors, and the subtype's is not a subtype of the supertype's.
+    DescriptorMismatch,
+    /// The supertype describes a type and the subtype describes none.
+    DescribesMissing,
+    /// Both describe types, and the subtype's is not a subtype of the supertype's.
+    DescribesMismatch,
+    /// The subtype describes a type and the supertype describes none.
+    DescribesExtra,
+}
+
+impl SubtypeFault {
+    /// wasm-tools' words for the refusal.
+    pub(crate) const fn words(self) -> &'static str {
+        match self {
+            SubtypeFault::FinalSuper => "sub type cannot have a final super type",
+            SubtypeFault::Mismatch => "sub type must match super type",
+            SubtypeFault::DescriptorMissing => "supertype of type without descriptor cannot have descriptor",
+            SubtypeFault::DescriptorMismatch => {
+                "supertype of described type must be described by supertype of descriptor"
+            }
+            SubtypeFault::DescribesMissing => "supertype of non-descriptor type cannot be a descriptor",
+            SubtypeFault::DescribesMismatch => "supertype of descriptor does not match",
+            SubtypeFault::DescribesExtra => "supertype of descriptor must be a descriptor",
+        }
+    }
+}
+
+/// Type `i`'s declared supertype `s` is refused if it is FINAL, then if the composite types do not
+/// MATCH — wasm-tools' order. Both indices must be in `comp` and `finals` (an absent finality reads as
+/// final: "we do not know it is open", and the safe reading of that is to refuse the extension).
+pub(crate) fn super_fault<T: TypeSpace + ?Sized>(
+    types: &T,
+    comp: &[CompType],
+    finals: &[bool],
+    i: usize,
+    s: usize,
+) -> Option<SubtypeFault> {
+    if finals.get(s).copied().unwrap_or(true) {
+        return Some(SubtypeFault::FinalSuper);
+    }
+    match (comp.get(i), comp.get(s)) {
+        (Some(sub), Some(sup)) if comp_type_matches(types, sub, sup) => None,
+        _ => Some(SubtypeFault::Mismatch),
+    }
+}
+
+/// custom-descriptors: a subtype must keep its supertype's descriptor relationships, and in the same
+/// DIRECTION. Each rule is a case `descriptors.wast` asserts:
+/// * the supertype has a descriptor: so must the subtype, and a SUBTYPE of that descriptor;
+/// * the supertype describes a type: so must the subtype, describing a SUBTYPE of it;
+/// * the subtype describes a type: the supertype must describe one too (and the rule above then
+///   relates the two).
+///
+/// Only the subtype gaining a DESCRIPTOR its supertype lacks is allowed: the spec suite's
+/// `descriptors.wast` asserts it valid, where wasm-tools 1.263 refuses it ("sub type with descriptor
+/// must have super type with descriptor"; recorded in divergences.md).
+pub(crate) fn descriptor_fault<T: TypeSpace + ?Sized>(
+    types: &T,
+    links: &[crate::module::TypeLinks],
+    i: usize,
+    s: usize,
+) -> Option<SubtypeFault> {
+    let own = links.get(i).copied().unwrap_or_default();
+    let parent = links.get(s).copied().unwrap_or_default();
+    if let Some(pd) = parent.descriptor {
+        match own.descriptor {
+            None => return Some(SubtypeFault::DescriptorMissing),
+            Some(od) if !types.is_subtype(od, pd) => return Some(SubtypeFault::DescriptorMismatch),
+            Some(_) => {}
+        }
+    }
+    match (own.describes, parent.describes) {
+        (None, Some(_)) => Some(SubtypeFault::DescribesMissing),
+        (Some(ox), Some(px)) if !types.is_subtype(ox, px) => Some(SubtypeFault::DescribesMismatch),
+        (Some(_), None) => Some(SubtypeFault::DescribesExtra),
+        _ => None,
+    }
 }
 
 /// custom-descriptors: the descriptor type of `ti`, or `InvalidDescriptor` ("type without
@@ -864,7 +950,7 @@ fn check_descriptor_links(module: &Module) -> ValidateResult<()> {
 /// Does composite type `sub` match `sup` (§3.4.5)? The variance is the whole content of this
 /// function, and getting a direction backwards is silent: it would accept a hierarchy that lets a
 /// caller pass the wrong type to a `call_ref`.
-fn comp_type_matches(module: &Module, sub: &CompType, sup: &CompType) -> bool {
+fn comp_type_matches<T: TypeSpace + ?Sized>(module: &T, sub: &CompType, sup: &CompType) -> bool {
     match (sub, sup) {
         (CompType::Func(a), CompType::Func(b)) => {
             a.params.len() == b.params.len()
@@ -898,8 +984,8 @@ fn comp_type_matches(module: &Module, sub: &CompType, sup: &CompType) -> bool {
 /// Does field type `sub` match `sup`? Mutability must be **equal**, and it decides the variance:
 /// an immutable field is covariant (read-only, so narrowing is safe), a mutable one is invariant
 /// (it is also written through, so narrowing would let a write of the wider type land in it).
-fn field_matches(
-    module: &Module,
+fn field_matches<T: TypeSpace + ?Sized>(
+    module: &T,
     sub: &crate::module::FieldType,
     sup: &crate::module::FieldType,
 ) -> bool {
@@ -3320,7 +3406,7 @@ fn ref_type_val_type(module: &Module, rt: RefType) -> ValidateResult<V> {
 /// Is `sub` a subtype of `sup` (operand matching)? Identical types match; reference
 /// subtyping follows the WasmGC hierarchy on the heap type combined with nullability
 /// (`(ref t) <: (ref null t)`).
-fn subtype_of(module: &Module, sub: V, sup: V) -> bool {
+fn subtype_of<T: TypeSpace + ?Sized>(module: &T, sub: V, sup: V) -> bool {
     if sub == sup {
         return true;
     }
@@ -3784,9 +3870,43 @@ mod tests {
     // --- declared subtyping, §3.4.5 (2026-08-08) ---
 
     /// Assemble, decode and validate `src`, returning the verdict.
+    ///
+    /// The decoder refuses a declared supertype at the type's rec group, in wasm-tools' words
+    /// (`DecodeError::BadSubtype`); the rule is the one these tests pin (`super_fault` /
+    /// `descriptor_fault`), so that refusal reads here as the validator's `SubType`. The validator's
+    /// own copy of the check, for a `Module` nobody decoded, is pinned by
+    /// `a_hand_built_module_is_held_to_the_same_subtype_rules`.
     fn v(src: &str) -> ValidateResult<()> {
         let bytes = crate::wat::assemble(src.as_bytes()).expect("assemble");
-        validate(&decode(&bytes).expect("decode"))
+        match decode(&bytes) {
+            Ok(m) => validate(&m),
+            Err(DecodeError::BadSubtype(_)) => Err(ValidateError::SubType),
+            Err(e) => panic!("decode: {e:?}"),
+        }
+    }
+
+    /// A `Module`'s fields are public, so `validate` may be handed one the decoder never saw: it
+    /// still refuses a final supertype, a mismatch and a dropped descriptor link.
+    #[test]
+    fn a_hand_built_module_is_held_to_the_same_subtype_rules() {
+        let open = |src: &str| decode(&crate::wat::assemble(src.as_bytes()).expect("assemble")).expect("decode");
+        let base = open("(module (type $t (sub (struct (field i32)))) (type $s (sub $t (struct (field i32)))))");
+        validate(&base).expect("the hierarchy as decoded is valid");
+        let mut m = base.clone();
+        m.type_finals[0] = true;
+        assert_eq!(validate(&m), Err(ValidateError::SubType), "a final supertype");
+        let mut m = base.clone();
+        m.comp_types[1] = CompType::Struct(Vec::new());
+        assert_eq!(validate(&m), Err(ValidateError::SubType), "a subtype that drops a field");
+        let d = open(
+            "(module (rec (type $a (sub (descriptor $ad) (struct))) (type $ad (sub (describes $a) (struct)))
+               (type $b (sub $a (descriptor $bd) (struct))) (type $bd (sub $ad (describes $b) (struct)))))",
+        );
+        validate(&d).expect("a described hierarchy");
+        let mut m = d.clone();
+        m.type_links[2].descriptor = None;
+        m.type_links[3].describes = None;
+        assert_eq!(validate(&m), Err(ValidateError::SubType), "a subtype that drops its descriptor");
     }
 
     /// **Finality.** A type is final unless declared `(sub …)`, and a final type cannot be extended.

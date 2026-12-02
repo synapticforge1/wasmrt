@@ -32,4 +32,26 @@
 # DLLs (measured; cmem/platforms.md). This stays for a gnullvm build.
 # platform: win-x64 — the gnullvm host only (cmem/platforms.md)
 [target.x86_64-pc-windows-gnullvm]
-rustflags = ["-C", "target-feature=+crt-static"]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "llvm-args=-align-all-functions=6"]
+
+# ## Why every function is aligned to 64 bytes on the x86-64 hosts (W9, owner 2026-12-02: "Yes, 64-byte")
+#
+# The interpreter's steady speed moved ±5% with edits that did not touch it: where the linker placed the
+# hot loop relative to 64-byte boundaries was a lottery. Measured (win-x64, i9-13980HX, interleaved
+# rounds): lazy decode (`b07224e`, 4.0.0) looked 5% slower than its parent (378 vs 397 Mops/s); with every
+# function aligned to 64 bytes the two are equal (375 vs 378) — the "cost" was the parent's luck. Aligning
+# only `run` does nothing (the hot code spans the loop closure and its helpers); 32-byte alignment does
+# not remove the lottery (371 vs 390); aligning every branch target does more but costs 42% of the binary.
+#
+# Gain on today's tree: bench steady +3-4%; the CLI's `sum(5e7)` 1,735 → 1,545 ms, `fib(30)` 189 → 182 ms.
+# **Cost: CLI +37 KB (1,033,728 → 1,071,104 B, +3.6%), C ABI DLL +27 KB (671,744 → 698,880 B, +4.0%).**
+#
+# ⚠️ It reaches builds made from this repository only. `cargo install` from crates.io does not read this
+# file, and stable Rust has no per-function alignment in source (`#[rustc_align]` is nightly-only). An
+# environment `RUSTFLAGS` replaces these flags. Target-scoped for the same reason as above.
+# platform: win-x64, linux-x64 (cmem/platforms.md)
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "llvm-args=-align-all-functions=6"]
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "llvm-args=-align-all-functions=6"]

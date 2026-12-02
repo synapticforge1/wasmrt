@@ -41,6 +41,25 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
   2.4 MB chain of 100,000 subtypes took 21 s to validate, because each subtype check walks the
   chain. Both are now refused in milliseconds. **Rust API:** `DecodeError` gains the variant
   `SubtypeTooDeep { depth }`.
+- **A refused supertype is now refused at decode, in wasm-tools' words** (as wazmrt does, letter
+  C62). A final supertype, a subtype that does not match its supertype, a forward `describes`, and
+  the four custom-descriptors link rules were refused by the validator as `invalid module: SubType`
+  (or `InvalidDescriptor`), with no offset. They are now refused at the type's rec group, at
+  wasm-tools' offset, with its message ("sub type cannot have a final super type", "sub type must
+  match super type", "forward describes reference", "supertype of descriptor does not match", …),
+  and in its order: a rec group is checked member by member, so a final supertype in one member is
+  named before a too-deep chain in a later one. The same modules are refused as before. One
+  difference stays: a subtype that gains a descriptor its supertype lacks is valid, as the spec
+  testsuite's `descriptors.wast` asserts, where wasm-tools 1.263 refuses it. **Rust API:**
+  `DecodeError` gains the variant `BadSubtype(&'static str)`.
+
+- **Builds from this repository align every function to 64 bytes** on x86-64 Windows and Linux
+  (`.cargo/config.toml`). The interpreter's speed had moved by up to ±5% with unrelated code changes,
+  depending on where the hot loop landed; aligned, it no longer does, and it is faster: a compute-bound
+  `sum` loop runs 11% faster through the CLI. The binaries are 3.6% (CLI) and 4.0% (C ABI DLL) larger.
+  `cargo install` does not read the repository's configuration, so a build from crates.io is unchanged.
+  This also explains the 2–6% that lazy per-function decode (4.0.0) seemed to cost: it was placement,
+  not the decode.
 
 ### Added
 

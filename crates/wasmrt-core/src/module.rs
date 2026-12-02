@@ -1459,7 +1459,9 @@ fn read_storage_type(r: &mut Reader, kinds: &[CompKind]) -> DecodeResult<Storage
 /// a forward reference in the same rec group.
 fn decode_type_section(d: &mut Decoder, r: &mut Reader) -> DecodeResult<()> {
     let mut scan = r.clone(); // Reader is a value cursor — clone for the pre-scan pass.
-    d.type_kinds = prescan_type_kinds(&mut scan).inspect_err(|e| crate::reader::note_failure(&scan, e))?;
+    let (kinds, deferred) =
+        prescan_type_kinds(&mut scan).inspect_err(|e| crate::reader::note_failure(&scan, e))?;
+    d.type_kinds = kinds;
 
     let mut comp: Vec<CompType> = Vec::new();
     let mut supers: Vec<Option<u32>> = Vec::new();
@@ -1468,9 +1470,18 @@ fn decode_type_section(d: &mut Decoder, r: &mut Reader) -> DecodeResult<()> {
     // (start, len) of each rec group. A type written without `(rec …)` is its own singleton group,
     // which is what the spec says it is — so this needs no special case downstream.
     let mut groups: Vec<(u32, u32)> = Vec::new();
+    let mut canon = Canon::default();
+    let mut chains = Chains::default();
     let mut nrec = r.read_var_u32()?;
     while nrec > 0 {
         nrec -= 1;
+        if let Some(df) = deferred.as_ref().filter(|df| df.group == groups.len()) {
+            // every group before it is decoded and checked: now the pre-scan's own refusal
+            if let Some(at) = df.at {
+                crate::reader::note_decode_at(at);
+            }
+            return Err(df.err);
+        }
         let start = comp.len() as u32;
         // wasmtime judges a rec group's type indexes once the group is read, and reports one past the type
         // section at the GROUP (W5). (wasmrt stops at the index, so a malformed byte later in the same group,
@@ -1492,9 +1503,15 @@ fn decode_type_section(d: &mut Decoder, r: &mut Reader) -> DecodeResult<()> {
         } else {
             decode_sub_type(&d.type_kinds, r, &mut comp, &mut supers, &mut finals, &mut links).map_err(at_group)?;
         }
-        groups.push((start, comp.len() as u32 - start));
+        let len = comp.len() as u32 - start;
+        groups.push((start, len));
+        canon.add_group(&comp, &supers, &finals, &links, start, len);
+        chains.add_group(&supers, start, len);
+        let types = DeclTypes { supers: &supers, canon: &canon.ids, chains: &chains };
+        check_rec_group(&types, &comp, &finals, &links, start, len)
+            .inspect_err(|_| crate::reader::note_decode_at(group_at))?;
     }
-    d.type_canon = canonicalize(&comp, &supers, &finals, &links, &groups);
+    d.type_canon = canon.ids;
     d.rec_groups = groups;
     d.comp_types = comp;
     d.supertypes = supers;
@@ -1503,7 +1520,8 @@ fn decode_type_section(d: &mut Decoder, r: &mut Reader) -> DecodeResult<()> {
     Ok(())
 }
 
-/// Assign each type its **canonical identity**: the lowest type index structurally equal to it.
+/// Each type's **canonical identity**: the lowest type index structurally equal to it, assigned one
+/// rec group at a time as the type section is read.
 ///
 /// Rec groups are the unit of identity (§3.1.4), so each group is reduced to a structural key in
 /// which a reference to a *member of the same group* becomes its position — making the group's shape
@@ -1513,28 +1531,146 @@ fn decode_type_section(d: &mut Decoder, r: &mut Reader) -> DecodeResult<()> {
 /// group, which is invalid; it is keyed by a distinct sentinel so this stays **total**:
 /// canonicalisation must never fail or panic on hostile input, and the bad index is the validator's
 /// to report.
-fn canonicalize(
-    comp: &[CompType],
-    supers: &[Option<u32>],
-    finals: &[bool],
-    links: &[TypeLinks],
-    groups: &[(u32, u32)],
-) -> Vec<u32> {
+#[derive(Default)]
+struct Canon {
     // A `BTreeMap`, not a linear scan over previously-seen keys: the number of rec groups is
     // attacker-controlled, and a scan would be O(groups²) — a module of 100k singleton groups would
     // be a denial of service on the decoder. `alloc`'s BTreeMap needs no dependency and no hasher.
-    let mut seen: alloc::collections::BTreeMap<Vec<u8>, u32> = alloc::collections::BTreeMap::new();
-    let mut canon: Vec<u32> = Vec::with_capacity(comp.len());
-    for &(start, len) in groups {
-        // `canon` is filled in index order, so its length is exactly `start` here — which is what
+    seen: alloc::collections::BTreeMap<Vec<u8>, u32>,
+    ids: Vec<u32>,
+}
+
+impl Canon {
+    fn add_group(
+        &mut self,
+        comp: &[CompType],
+        supers: &[Option<u32>],
+        finals: &[bool],
+        links: &[TypeLinks],
+        start: u32,
+        len: u32,
+    ) {
+        // `ids` is filled in index order, so its length is exactly `start` here — which is what
         // makes "outside the group" and "not yet canonicalised" the same test in `push_type_ref`.
-        let key = rec_group_key(comp, supers, finals, links, &canon, start, len);
-        let first = *seen.entry(key).or_insert(start);
-        for i in 0..len {
-            canon.push(first + i);
+        let key = rec_group_key(comp, supers, finals, links, &self.ids, start, len);
+        let first = *self.seen.entry(key).or_insert(start);
+        self.ids.extend((0..len).map(|i| first + i));
+    }
+}
+
+/// Each type's supertype-chain DEPTH (no supertype: 0), and a jump pointer for finding its ancestor
+/// at any depth in O(log depth) steps (Myers' skew-binary jump pointers: one extra index per type).
+///
+/// A group's depths are known — not yet refused — before its members are checked, because wasm-tools
+/// checks member by member (final, match, then depth): a member's MATCH can ask about a later member
+/// of its group whose chain is long, and walking that one step at a time would cost the chain's
+/// length per question. With these, a question costs O(log) whatever the chain.
+#[derive(Default)]
+struct Chains {
+    depth: Vec<u32>,
+    jump: Vec<u32>,
+}
+
+impl Chains {
+    fn add_group(&mut self, supers: &[Option<u32>], start: u32, len: u32) {
+        for t in start..start + len {
+            // the pre-scan refused a supertype not below its subtype, so `p < t` and is already here
+            let (depth, jump) = match supers[t as usize] {
+                None => (0, t),
+                Some(p) => {
+                    let d = |x: u32| self.depth[x as usize];
+                    let jp = self.jump[p as usize];
+                    let jjp = self.jump[jp as usize];
+                    (d(p) + 1, if d(p) - d(jp) == d(jp) - d(jjp) { jjp } else { p })
+                }
+            };
+            self.depth.push(depth);
+            self.jump.push(jump);
         }
     }
-    canon
+
+    /// The ancestor of `t` (or `t` itself) at depth `want`, which must not exceed `t`'s.
+    fn ancestor(&self, supers: &[Option<u32>], t: u32, want: u32) -> u32 {
+        self.ancestor_in_steps(supers, t, want).0
+    }
+
+    /// [`Self::ancestor`], and the steps it took (a test holds them to O(log depth)).
+    fn ancestor_in_steps(&self, supers: &[Option<u32>], mut t: u32, want: u32) -> (u32, u32) {
+        let mut steps = 0;
+        while self.depth[t as usize] > want {
+            let j = self.jump[t as usize];
+            t = if self.depth[j as usize] >= want { j } else { supers[t as usize].unwrap_or(t) };
+            steps += 1;
+        }
+        (t, steps)
+    }
+}
+
+/// The types read so far, as the subtype rules ask about them while the type section is decoded.
+struct DeclTypes<'a> {
+    supers: &'a [Option<u32>],
+    canon: &'a [u32],
+    chains: &'a Chains,
+}
+
+impl crate::validate::TypeSpace for DeclTypes<'_> {
+    /// Canonically equal types have equal depths (a type's key holds its supertype's canonical id),
+    /// so `a <: b` exactly when `a`'s ancestor at `b`'s depth is canonically `b`.
+    fn is_subtype(&self, a: u32, b: u32) -> bool {
+        let n = self.canon.len() as u32;
+        if a >= n || b >= n {
+            return false;
+        }
+        let db = self.chains.depth[b as usize];
+        self.chains.depth[a as usize] >= db
+            && self.canon[self.chains.ancestor(self.supers, a, db) as usize] == self.canon[b as usize]
+    }
+    fn types_equal(&self, a: u32, b: u32) -> bool {
+        match (self.canon.get(a as usize), self.canon.get(b as usize)) {
+            (Some(x), Some(y)) => x == y,
+            _ => a == b,
+        }
+    }
+}
+
+/// Judge one rec group's declared supertypes, member by member, as wasm-tools 1.263 does once the
+/// group is read (wasmparser's `check_subtype`, then the descriptor half of `check_descriptors`): a
+/// FINAL supertype, then composite types that do not MATCH, then a DEPTH past 63 (letter C62), then
+/// the custom-descriptors links. The caller reports a refusal at the group's start.
+///
+/// A link (`describes` / `descriptor`) naming no type is left to the validator, which refuses it
+/// first; so is everything wasm-tools checks before these in a member (the composite type's own
+/// rules), so a member with two faults of those kinds may be named differently there.
+fn check_rec_group(
+    types: &DeclTypes<'_>,
+    comp: &[CompType],
+    finals: &[bool],
+    links: &[TypeLinks],
+    start: u32,
+    len: u32,
+) -> DecodeResult<()> {
+    use crate::validate::{descriptor_fault, super_fault};
+    let named = |x: Option<u32>| x.is_none_or(|x| (x as usize) < comp.len());
+    for t in (start..start + len).map(|t| t as usize) {
+        let sup = types.supers[t].map(|s| s as usize);
+        if let Some(f) = sup.and_then(|s| super_fault(types, comp, finals, t, s)) {
+            return Err(DecodeError::BadSubtype(f.words()));
+        }
+        let depth = types.chains.depth[t];
+        if depth > limits::SUBTYPE_DEPTH {
+            return Err(DecodeError::SubtypeTooDeep { depth });
+        }
+        if let Some(s) = sup {
+            let (own, parent) = (links[t], links[s]);
+            let all_named = [own.describes, own.descriptor, parent.describes, parent.descriptor]
+                .into_iter()
+                .all(named);
+            if let Some(f) = descriptor_fault(types, links, t, s).filter(|_| all_named) {
+                return Err(DecodeError::BadSubtype(f.words()));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The structural key of one rec group, keyed against **arbitrary already-assigned ids** for types
@@ -1775,74 +1911,96 @@ fn decode_comp_type(kinds: &[CompKind], r: &mut Reader) -> DecodeResult<CompType
 // --- Type-kind pre-scan (pass A): record each type's kind without resolving inner
 // reference types (whose family may forward-reference a later type). Mirrors pass B.
 
-fn prescan_type_kinds(r: &mut Reader) -> DecodeResult<Vec<CompKind>> {
+/// A pre-scan failure in rec group `group`, held back so that every group before it is decoded and
+/// checked first: wasm-tools reads, then judges, one group at a time, so a fault in an earlier group is
+/// what it reports even when a later group is malformed.
+struct HeldFailure {
+    group: usize,
+    err: DecodeError,
+    /// Where the failure was noted (from the start of the module), to note again when it is reported.
+    at: Option<usize>,
+}
+
+fn prescan_type_kinds(r: &mut Reader) -> DecodeResult<(Vec<CompKind>, Option<HeldFailure>)> {
     let mut kinds: Vec<CompKind> = Vec::new();
-    let mut depths: Vec<u32> = Vec::new(); // each type's supertype-chain depth (letter C62)
     let at = r.abs_pos();
     let mut nrec = r.read_var_u32()?;
     over(0, nrec, limits::TYPES, "types", at)?; // the rec-group count, at the payload (as wasmtime)
+    let mut group = 0;
     while nrec > 0 {
         nrec -= 1;
-        let group_at = r.abs_pos();
-        if r.peek_byte()? == 0x4e {
-            r.read_byte()?;
-            let kat = r.abs_pos();
-            let mut k = r.read_var_u32()?;
-            bounded(limits::TYPES, "rec group types")(k, kat)?;
-            over(kinds.len(), k, limits::TYPES, "types", group_at)?; // the running total, at the group
-            let first = kinds.len();
-            let mut group = Vec::new();
-            while k > 0 {
-                k -= 1;
-                group.push(scan_sub_type(r, &mut kinds)?);
-            }
-            check_supertypes(first, &group, group_at, &mut depths)?;
-        } else {
-            over(kinds.len(), 1, limits::TYPES, "types", group_at)?;
-            let first = kinds.len();
-            let p = scan_sub_type(r, &mut kinds)?;
-            check_supertypes(first, &[p], group_at, &mut depths)?;
+        let first = kinds.len();
+        if let Err(err) = prescan_rec_group(r, &mut kinds) {
+            crate::reader::note_failure(r, &err);
+            let at = crate::reader::decode_at();
+            crate::reader::reset_decode_at();
+            kinds.truncate(first);
+            return Ok((kinds, Some(HeldFailure { group, err, at })));
         }
+        group += 1;
     }
-    Ok(kinds)
+    Ok((kinds, None))
+}
+
+/// Pre-scan one rec group (or one type standing alone, a group of one): each type's kind, and the
+/// group's supertype count and order.
+fn prescan_rec_group(r: &mut Reader, kinds: &mut Vec<CompKind>) -> DecodeResult<()> {
+    let group_at = r.abs_pos();
+    let first = kinds.len();
+    if r.peek_byte()? == 0x4e {
+        r.read_byte()?;
+        let kat = r.abs_pos();
+        let mut k = r.read_var_u32()?;
+        bounded(limits::TYPES, "rec group types")(k, kat)?;
+        over(kinds.len(), k, limits::TYPES, "types", group_at)?; // the running total, at the group
+        let mut group = Vec::new();
+        while k > 0 {
+            k -= 1;
+            group.push(scan_sub_type(r, kinds)?);
+        }
+        check_supertypes(first, &group, group_at)
+    } else {
+        over(kinds.len(), 1, limits::TYPES, "types", group_at)?;
+        let p = scan_sub_type(r, kinds)?;
+        check_supertypes(first, &[p], group_at)
+    }
 }
 
 /// A rec group's supertypes, judged once the group is read and at its start, as wasmtime: first any
-/// type with more than one ("multiple supertypes"), then any naming itself or a later type
-/// ("supertypes must be defined before subtypes") — so the chain strictly decreases and
-/// `is_subtype`'s walk cannot loop; then each type's chain depth, refused past 63 (letter C62) so that
-/// walk is bounded too. `first` is the group's first type index; `depths` gains the group's depths.
-fn check_supertypes(
-    first: usize,
-    group: &[(u32, Option<u32>)],
-    group_at: usize,
-    depths: &mut Vec<u32>,
-) -> DecodeResult<()> {
+/// type with more than one ("multiple supertypes"); then, type by type, a supertype naming itself or a
+/// later type ("supertypes must be defined before subtypes") and — custom-descriptors — a `describes`
+/// doing the same ("forward describes reference"). So every chain strictly decreases and no walk up one
+/// can loop. `first` is the group's first type index. The rest — a final supertype, a mismatch, the
+/// depth, the descriptor links — needs the decoded types, and is [`check_rec_group`]'s.
+fn check_supertypes(first: usize, group: &[ScannedSub], group_at: usize) -> DecodeResult<()> {
     let fail = |e| {
         crate::reader::note_decode_at(group_at);
         Err(e)
     };
-    if group.iter().any(|&(n, _)| n > 1) {
+    if group.iter().any(|g| g.supers > 1) {
         return fail(DecodeError::MultipleSupertypes);
     }
-    for (k, &(_, sup)) in group.iter().enumerate() {
-        if sup.is_some_and(|s| s as usize >= first + k) {
+    for (k, g) in group.iter().enumerate() {
+        let later = |x: Option<u32>| x.is_some_and(|x| x as usize >= first + k);
+        if later(g.super_idx) {
             return fail(DecodeError::SupertypeNotBefore);
         }
-    }
-    for &(_, sup) in group {
-        // `sup` is a lower index (checked above), so its depth is already known
-        let depth = sup.map_or(0, |s| depths[s as usize] + 1);
-        if depth > limits::SUBTYPE_DEPTH {
-            return fail(DecodeError::SubtypeTooDeep { depth });
+        if later(g.describes) {
+            return fail(DecodeError::BadSubtype("forward describes reference"));
         }
-        depths.push(depth);
     }
     Ok(())
 }
 
-/// Scan one sub type, recording its kind; returns its supertype count and first supertype.
-fn scan_sub_type(r: &mut Reader, kinds: &mut Vec<CompKind>) -> DecodeResult<(u32, Option<u32>)> {
+/// What the pre-scan keeps of one sub type's prefix for [`check_supertypes`].
+struct ScannedSub {
+    supers: u32,
+    super_idx: Option<u32>,
+    describes: Option<u32>,
+}
+
+/// Scan one sub type, recording its kind; returns what [`check_supertypes`] judges of its prefix.
+fn scan_sub_type(r: &mut Reader, kinds: &mut Vec<CompKind>) -> DecodeResult<ScannedSub> {
     let p = read_sub_prefix(r)?;
     let form = r.read_byte()?;
     match form {
@@ -1865,7 +2023,7 @@ fn scan_sub_type(r: &mut Reader, kinds: &mut Vec<CompKind>) -> DecodeResult<(u32
         }
         _ => return Err(DecodeError::InvalidLeadingByte { byte: form, what: "type" }),
     }
-    Ok((p.supers, p.super_idx))
+    Ok(ScannedSub { supers: p.supers, super_idx: p.super_idx, describes: p.links.describes })
 }
 
 fn skip_val_type_vec(r: &mut Reader, max: usize, what: &'static str) -> DecodeResult<()> {
@@ -2783,6 +2941,147 @@ mod tests {
         // a supertype earlier in the same rec group is fine
         decode(&m(&[0x01, 0x0c, 0x01, 0x4e, 0x02, 0x50, 0x00, 0x5f, 0x00, 0x50, 0x01, 0x00, 0x5f, 0x00]))
             .expect("a supertype defined earlier in its rec group");
+    }
+
+    /// The declared-supertype refusals moved from the validator to the decoder (owner, 2026-12-02:
+    /// "follow suit", as wazmrt did for letter C62), in wasm-tools' words, at the type's rec group, and
+    /// in its order: per group, multiple supertypes; then per member, a supertype not before it, then a
+    /// forward `describes`; then, the group read, per member, a FINAL supertype, a MISMATCH, the DEPTH,
+    /// the descriptor links. Every message and offset below is what wasm-tools 1.263 reported for the
+    /// same bytes (`validate --features all`, 2026-12-02).
+    #[test]
+    fn subtype_refusals_in_wasm_tools_words_and_order() {
+        fn leb(mut n: u32) -> Vec<u8> {
+            let mut o = Vec::new();
+            loop {
+                let b = (n & 0x7f) as u8;
+                n >>= 7;
+                if n == 0 {
+                    o.push(b);
+                    return o;
+                }
+                o.push(b | 0x80);
+            }
+        }
+        const STRUCT: &[u8] = &[0x5f, 0x00];
+        const ARRAY_I32: &[u8] = &[0x5e, 0x7f, 0x00];
+        // one sub type: `sub` (open) or `sub final`, at most one supertype, then the descriptor links
+        let ty = |fin: bool, sup: Option<u32>, describes: Option<u32>, descriptor: Option<u32>, comp: &[u8]| {
+            let mut o = vec![if fin { 0x4f } else { 0x50 }];
+            match sup {
+                Some(s) => o.extend([&[1][..], &leb(s)].concat()),
+                None => o.push(0),
+            }
+            if let Some(x) = describes {
+                o.extend([&[0x4c][..], &leb(x)].concat());
+            }
+            if let Some(x) = descriptor {
+                o.extend([&[0x4d][..], &leb(x)].concat());
+            }
+            o.extend_from_slice(comp);
+            o
+        };
+        let open = |sup: Option<u32>| ty(false, sup, None, None, STRUCT);
+        let rec = |members: &[Vec<u8>]| [&[0x4e][..], &leb(members.len() as u32), &members.concat()].concat();
+        let types = |groups: &[Vec<u8>]| {
+            let p = [&leb(groups.len() as u32)[..], &groups.concat()].concat();
+            m(&[&[0x01][..], &leb(p.len() as u32), &p].concat())
+        };
+        // a chain t0 … t63 (t63 at depth 63), each its own group
+        let chain: Vec<Vec<u8>> = (0..64).map(|i| open(if i == 0 { None } else { Some(i - 1) })).collect();
+        let with_chain = |more: &[Vec<u8>]| types(&[chain.clone(), more.to_vec()].concat());
+        let fin = ty(true, None, None, None, STRUCT);
+        let bad = |w: &'static str| DecodeError::BadSubtype(w);
+        let (final_super, mismatch) = (bad("sub type cannot have a final super type"), bad("sub type must match super type"));
+        let too_deep = DecodeError::SubtypeTooDeep { depth: 64 };
+        // custom-descriptors: $a described by $ad
+        let a = ty(false, None, None, Some(1), STRUCT);
+        let ad = ty(false, None, Some(0), None, STRUCT);
+        let cases: Vec<(&str, Vec<u8>, DecodeError, u32)> = vec![
+            ("a final supertype", types(&[fin.clone(), open(Some(0))]), final_super, 15),
+            ("a final supertype, in a rec group", types(&[fin.clone(), rec(&[open(None), open(Some(0))])]), final_super, 15),
+            ("a struct's array subtype", types(&[open(None), ty(false, Some(0), None, None, ARRAY_I32)]), mismatch, 15),
+            ("final before a mismatch", types(&[fin.clone(), ty(false, Some(0), None, None, ARRAY_I32)]), final_super, 15),
+            ("final before the depth", types(&[&chain[..63], &[ty(true, Some(62), None, None, STRUCT), open(Some(63))]].concat()), final_super, 331),
+            ("a mismatch before the depth", with_chain(&[ty(false, Some(63), None, None, ARRAY_I32)]), mismatch, 331),
+            ("member by member: final, then a later member's depth", with_chain(&[fin.clone(), rec(&[open(Some(64)), open(Some(63))])]), final_super, 335),
+            ("member by member: depth, then a later member's final", with_chain(&[fin.clone(), rec(&[open(Some(63)), open(Some(64))])]), too_deep, 335),
+            ("multiple supertypes before a final one", types(&[fin.clone(), [&[0x50, 2, 0, 0][..], STRUCT].concat()]), DecodeError::MultipleSupertypes, 15),
+            ("a supertype not before it, before a final one", types(&[rec(&[open(Some(1)), fin.clone()])]), DecodeError::SupertypeNotBefore, 11),
+            ("a final supertype before a later group's bad byte", [types(&[fin.clone(), open(Some(0))]), vec![0x99]].concat(), final_super, 15),
+            ("a final supertype before a later group's two supertypes", types(&[fin.clone(), open(Some(0)), [&[0x50, 2, 0, 0][..], STRUCT].concat()]), final_super, 15),
+            ("a forward describes", types(&[rec(&[ty(false, None, Some(1), None, STRUCT), ty(false, None, None, Some(0), STRUCT)])]), bad("forward describes reference"), 11),
+            ("a supertype not before it, before a forward describes", types(&[rec(&[ty(false, Some(1), Some(1), None, STRUCT), ty(false, None, None, Some(0), STRUCT)])]), DecodeError::SupertypeNotBefore, 11),
+            ("a forward describes, before a later member's supertype", types(&[rec(&[fin.clone(), ty(false, None, Some(2), None, STRUCT), ty(false, Some(3), None, Some(1), STRUCT), open(None)])]), bad("forward describes reference"), 11),
+            ("a subtype without its supertype's descriptor", types(&[rec(&[a.clone(), ad.clone(), open(Some(0))])]), bad("supertype of type without descriptor cannot have descriptor"), 11),
+            ("a descriptor not below the supertype's", types(&[rec(&[a.clone(), ad.clone(), ty(false, Some(0), None, Some(3), STRUCT), ty(false, None, Some(2), None, STRUCT)])]), bad("supertype of described type must be described by supertype of descriptor"), 11),
+            ("a descriptor's subtype describing nothing", types(&[rec(&[a.clone(), ad.clone(), open(Some(1))])]), bad("supertype of non-descriptor type cannot be a descriptor"), 11),
+            ("a descriptor's subtype describing an unrelated type", types(&[rec(&[a.clone(), ad.clone(), ty(false, None, None, Some(3), STRUCT), ty(false, Some(1), Some(2), None, STRUCT)])]), bad("supertype of descriptor does not match"), 11),
+            ("a descriptor below a non-descriptor", types(&[rec(&[open(None), ty(false, None, None, Some(2), STRUCT), ty(false, Some(0), Some(1), None, STRUCT)])]), bad("supertype of descriptor must be a descriptor"), 11),
+        ];
+        for (name, bytes, err, at) in cases {
+            assert_eq!(decode(&bytes).err(), Some(err), "{name}");
+            assert_eq!(last_decode_offset(), Some(at), "{name}: wasm-tools reports offset {at}");
+        }
+        // The spec suite's `descriptors.wast` asserts a subtype may GAIN a descriptor its supertype lacks;
+        // wasm-tools 1.263 refuses it ("sub type with descriptor must have super type with descriptor").
+        // wasmrt follows the spec (divergences.md).
+        decode(&types(&[rec(&[open(None), ty(false, Some(0), None, Some(2), STRUCT), ty(false, None, Some(1), None, STRUCT)])]))
+            .expect("a subtype gaining a descriptor (descriptors.wast)");
+        // and what is valid stays valid: a 63-deep chain, a described hierarchy, an open supertype
+        decode(&types(&chain)).expect("a chain 63 deep");
+        decode(&types(&[rec(&[a, ad, ty(false, Some(0), None, Some(3), STRUCT), ty(false, Some(1), Some(2), None, STRUCT)])]))
+            .expect("a described hierarchy");
+        decode(&types(&[open(None), open(Some(0))])).expect("an open supertype");
+        // a field may narrow to a subtype two levels down: (ref null $c2) under (ref null $c1), c2 <: c1 <: c0
+        let field = |t: u32| [&[0x5f, 1, 0x63][..], &leb(t), &[0]].concat();
+        decode(&types(&[open(None), open(Some(0)), open(Some(1)), ty(false, None, None, None, &field(1)), ty(false, Some(3), None, None, &field(2))]))
+            .expect("a covariant field through a two-deep chain");
+        assert_eq!(
+            decode(&types(&[open(None), open(Some(0)), ty(false, Some(0), None, None, &[0x5f, 1, 0x7f, 0]), ty(false, None, None, None, &field(1)), ty(false, Some(3), None, None, &field(2))])).err(),
+            Some(mismatch),
+            "a sibling (it adds a field, so it is not the same type) is not a subtype"
+        );
+    }
+
+    /// The decoder's subtype question is answered by jump pointers, not by walking the chain: the
+    /// ancestor at every depth, of every type in a forest of chains and branches, is the one a walk finds.
+    #[test]
+    fn jump_pointers_find_the_ancestor_a_walk_finds() {
+        // a deterministic forest: each type's supertype is an earlier type, or none
+        let mut supers: Vec<Option<u32>> = Vec::new();
+        let mut x: u64 = 0x2545_f491_4f6c_dd1d;
+        for t in 0..3000u32 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            supers.push(match x % 10 {
+                0 => None,
+                1..=6 if t > 0 => Some(t - 1), // long chains
+                _ if t > 0 => Some((x >> 8) as u32 % t),
+                _ => None,
+            });
+        }
+        let mut chains = Chains::default();
+        chains.add_group(&supers, 0, 1000);
+        chains.add_group(&supers, 1000, 2000);
+        // and in O(log depth) steps: a 100,000-deep chain asked for every depth of its deepest type
+        let line: Vec<Option<u32>> = (0..100_000u32).map(|t| t.checked_sub(1)).collect();
+        let mut long = Chains::default();
+        long.add_group(&line, 0, 100_000);
+        let most = (0..100_000).step_by(7).map(|want| long.ancestor_in_steps(&line, 99_999, want).1).max();
+        assert!(most.is_some_and(|m| m <= 3 * 17), "at most 3 log2(100,000) steps: {most:?}");
+        for t in 0..supers.len() as u32 {
+            let mut walk = t;
+            loop {
+                let want = chains.depth[walk as usize];
+                assert_eq!(chains.ancestor(&supers, t, want), walk, "type {t}, depth {want}");
+                match supers[walk as usize] {
+                    Some(p) => walk = p,
+                    None => break,
+                }
+            }
+        }
     }
 
     /// §5.5.12 spells an element segment's explicit type field **reftype**, not valtype — so a
