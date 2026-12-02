@@ -126,10 +126,11 @@ sections below are moved verbatim.
   valid; wasm-tools 1.263 (wasmparser 0.263 `check_subtype`) refuses it, "sub type with descriptor must have super type
   with descriptor". wasmrt accepts it (the spec is its oracle; `descriptor_fault` in validate.rs). wazmrt `786ff17`
   has no such check either. Every other declared-supertype refusal is at decode in wasm-tools' words, offset and order
-  (`module.rs` `check_rec_group`). **Still in wasmrt's own order:** the descriptor link checks the validator makes
-  first (`check_descriptor_links`: a link to a non-struct, outside the rec group, or not linking back), which
-  wasm-tools makes per member after that member's subtype checks — a module with one of those AND a later member's
-  subtype fault is refused either way, but may be named by the other fault.
+  (`module.rs` `check_rec_group`). 🔁 2026-12-02 (review of W13, B1 / B2): so are a type index past its rec group's
+  end and the descriptor clause rules (non-struct, not linking back), which had stayed at validation in wasmrt's own
+  order; 23 shapes now agree with wasm-tools 1.263. **Also not adopted, the same way:** wasm-tools' "descriptor and
+  described type must have the same finality" — `descriptors.wast` ("Descriptor and described types can have
+  mismatched finality") asserts the opposite; wazmrt `786ff17` has no such check (`clause_match_fault`).
 
 ## Inherited from wazmrt — relevant to the port
 

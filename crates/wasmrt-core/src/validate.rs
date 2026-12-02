@@ -780,8 +780,9 @@ impl TypeSpace for Module {
     }
 }
 
-/// Why a declared supertype is refused, in wasmparser 0.263's words (`check_subtype` and
-/// `check_descriptors`, which wasm-tools 1.263 and wasmtime report at the type's rec group).
+/// Why a declared supertype, or a custom-descriptors link, is refused, in wasmparser 0.263's words
+/// (`check_subtype` and `check_descriptors`, which wasm-tools 1.263 and wasmtime report at the type's
+/// rec group).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SubtypeFault {
     /// The supertype is final: declared `sub final`, or a bare composite type.
@@ -798,6 +799,14 @@ pub(crate) enum SubtypeFault {
     DescribesMismatch,
     /// The subtype describes a type and the supertype describes none.
     DescribesExtra,
+    /// A `descriptor` clause on a type that is not a struct.
+    DescriptorOnNonStruct,
+    /// A `describes` clause on a type that is not a struct.
+    DescribesOnNonStruct,
+    /// The type's descriptor does not describe it back.
+    DescriptorUnmatched,
+    /// The type it describes does not name it as its descriptor.
+    DescribesUnmatched,
 }
 
 impl SubtypeFault {
@@ -813,6 +822,10 @@ impl SubtypeFault {
             SubtypeFault::DescribesMissing => "supertype of non-descriptor type cannot be a descriptor",
             SubtypeFault::DescribesMismatch => "supertype of descriptor does not match",
             SubtypeFault::DescribesExtra => "supertype of descriptor must be a descriptor",
+            SubtypeFault::DescriptorOnNonStruct => "descriptor clause on non-struct type",
+            SubtypeFault::DescribesOnNonStruct => "describes clause on non-struct type",
+            SubtypeFault::DescriptorUnmatched => "descriptor with no matching describes",
+            SubtypeFault::DescribesUnmatched => "describes with no matching descriptor",
         }
     }
 }
@@ -869,6 +882,40 @@ pub(crate) fn descriptor_fault<T: TypeSpace + ?Sized>(
     }
 }
 
+/// custom-descriptors: a `descriptor` or `describes` clause only on a STRUCT (the descriptor clause
+/// named first, as wasm-tools). The first of wasmparser's `check_descriptors` questions; the type's own
+/// clauses only (its targets answer for theirs when their turn comes).
+pub(crate) fn clause_kind_fault(comp: &[CompType], links: &[crate::module::TypeLinks], t: usize) -> Option<SubtypeFault> {
+    let own = links.get(t).copied().unwrap_or_default();
+    if matches!(comp.get(t), Some(CompType::Struct(_))) {
+        return None;
+    }
+    if own.descriptor.is_some() {
+        Some(SubtypeFault::DescriptorOnNonStruct)
+    } else if own.describes.is_some() {
+        Some(SubtypeFault::DescribesOnNonStruct)
+    } else {
+        None
+    }
+}
+
+/// custom-descriptors: a type's descriptor must describe it back, and the type it describes must name
+/// it as its descriptor — wasmparser's last two `check_descriptors` questions (asked after
+/// [`descriptor_fault`]). NOT asked, by the spec: that the two have the same finality (wasm-tools 1.263
+/// refuses a mismatch; `descriptors.wast` asserts it valid — divergences.md).
+pub(crate) fn clause_match_fault(links: &[crate::module::TypeLinks], t: usize) -> Option<SubtypeFault> {
+    let at = |x: u32| links.get(x as usize).copied().unwrap_or_default();
+    let own = links.get(t).copied().unwrap_or_default();
+    let me = Some(t as u32);
+    if own.descriptor.is_some_and(|d| at(d).describes != me) {
+        return Some(SubtypeFault::DescriptorUnmatched);
+    }
+    if own.describes.is_some_and(|x| at(x).descriptor != me) {
+        return Some(SubtypeFault::DescribesUnmatched);
+    }
+    None
+}
+
 /// custom-descriptors: the descriptor type of `ti`, or `InvalidDescriptor` ("type without
 /// descriptor") — the precondition of every `*_desc` instruction, decided in one place.
 fn descriptor_of(module: &Module, ti: u32) -> ValidateResult<u32> {
@@ -922,27 +969,21 @@ fn check_descriptor_links(module: &Module) -> ValidateResult<()> {
             .copied()
             .unwrap_or((t, 1))
     };
-    let is_struct = |t: u32| matches!(module.comp_types.get(t as usize), Some(CompType::Struct(_)));
-    let links = |t: u32| module.type_links.get(t as usize).copied().unwrap_or_default();
-    for (i, l) in module.type_links.iter().enumerate() {
+    // The decoder asks these at each rec group, in wasm-tools' words (`module::check_rec_group`, with
+    // the group and forward questions in its pre-scan); this stays for a `Module` nobody decoded, and
+    // asks the clause questions through the same two functions.
+    let (comp, links) = (&module.comp_types, &module.type_links);
+    for (i, l) in links.iter().enumerate() {
         let t = i as u32;
-        if let Some(d) = l.descriptor
-            && (group_of(d) != group_of(t)
-                || !is_struct(t)
-                || !is_struct(d)
-                || links(d).describes != Some(t))
-            {
-                return Err(ValidateError::InvalidDescriptor);
-            }
-        if let Some(x) = l.describes
-            && (group_of(x) != group_of(t)
-                || x >= t
-                || !is_struct(t)
-                || !is_struct(x)
-                || links(x).descriptor != Some(t))
-            {
-                return Err(ValidateError::InvalidDescriptor);
-            }
+        let elsewhere = |x: Option<u32>| x.is_some_and(|x| group_of(x) != group_of(t));
+        if elsewhere(l.descriptor)
+            || elsewhere(l.describes)
+            || l.describes.is_some_and(|x| x >= t)
+            || clause_kind_fault(comp, links, i).is_some()
+            || clause_match_fault(links, i).is_some()
+        {
+            return Err(ValidateError::InvalidDescriptor);
+        }
     }
     Ok(())
 }
@@ -3907,6 +3948,16 @@ mod tests {
         m.type_links[2].descriptor = None;
         m.type_links[3].describes = None;
         assert_eq!(validate(&m), Err(ValidateError::SubType), "a subtype that drops its descriptor");
+        // the clause rules (review of W13, B2), through the same functions as the decoder's
+        let mut m = d.clone();
+        m.type_links[1].describes = None;
+        assert_eq!(validate(&m), Err(ValidateError::InvalidDescriptor), "a descriptor that does not describe back");
+        let mut m = d.clone();
+        m.type_links[0].descriptor = None;
+        assert_eq!(validate(&m), Err(ValidateError::InvalidDescriptor), "a described type without that descriptor");
+        let mut m = d.clone();
+        m.comp_types[1] = CompType::Array(crate::module::FieldType { storage: StorageType::Val(V::I32), mutable: false });
+        assert_eq!(validate(&m), Err(ValidateError::InvalidDescriptor), "a describes clause on an array");
     }
 
     /// **Finality.** A type is final unless declared `(sub …)`, and a final type cannot be extended.

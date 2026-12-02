@@ -1649,9 +1649,10 @@ fn check_rec_group(
     start: u32,
     len: u32,
 ) -> DecodeResult<()> {
-    use crate::validate::{descriptor_fault, super_fault};
-    let named = |x: Option<u32>| x.is_none_or(|x| (x as usize) < comp.len());
+    use crate::validate::{clause_kind_fault, clause_match_fault, descriptor_fault, super_fault};
+    // The pre-scan held every link to the group's end (`check_supertypes`), so each names a decoded type.
     for t in (start..start + len).map(|t| t as usize) {
+        // wasmparser's `check_subtype`: final, match, depth
         let sup = types.supers[t].map(|s| s as usize);
         if let Some(f) = sup.and_then(|s| super_fault(types, comp, finals, t, s)) {
             return Err(DecodeError::BadSubtype(f.words()));
@@ -1660,14 +1661,12 @@ fn check_rec_group(
         if depth > limits::SUBTYPE_DEPTH {
             return Err(DecodeError::SubtypeTooDeep { depth });
         }
-        if let Some(s) = sup {
-            let (own, parent) = (links[t], links[s]);
-            let all_named = [own.describes, own.descriptor, parent.describes, parent.descriptor]
-                .into_iter()
-                .all(named);
-            if let Some(f) = descriptor_fault(types, links, t, s).filter(|_| all_named) {
-                return Err(DecodeError::BadSubtype(f.words()));
-            }
+        // then its `check_descriptors`: the clause on a struct, the supertype's links, the links back
+        let fault = clause_kind_fault(comp, links, t)
+            .or_else(|| sup.and_then(|s| descriptor_fault(types, links, t, s)))
+            .or_else(|| clause_match_fault(links, t));
+        if let Some(f) = fault {
+            return Err(DecodeError::BadSubtype(f.words()));
         }
     }
     Ok(())
@@ -1953,25 +1952,30 @@ fn prescan_rec_group(r: &mut Reader, kinds: &mut Vec<CompKind>) -> DecodeResult<
         let mut k = r.read_var_u32()?;
         bounded(limits::TYPES, "rec group types")(k, kat)?;
         over(kinds.len(), k, limits::TYPES, "types", group_at)?; // the running total, at the group
+        // `over` above bounds `first + k` by the type limit, so the sum cannot wrap.
+        let end = first + k as usize;
         let mut group = Vec::new();
         while k > 0 {
             k -= 1;
-            group.push(scan_sub_type(r, kinds)?);
+            group.push(scan_sub_type(r, kinds, end)?);
         }
         check_supertypes(first, &group, group_at)
     } else {
         over(kinds.len(), 1, limits::TYPES, "types", group_at)?;
-        let p = scan_sub_type(r, kinds)?;
+        let p = scan_sub_type(r, kinds, first + 1)?;
         check_supertypes(first, &[p], group_at)
     }
 }
 
 /// A rec group's supertypes, judged once the group is read and at its start, as wasmtime: first any
 /// type with more than one ("multiple supertypes"); then, type by type, a supertype naming itself or a
-/// later type ("supertypes must be defined before subtypes") and — custom-descriptors — a `describes`
-/// doing the same ("forward describes reference"). So every chain strictly decreases and no walk up one
-/// can loop. `first` is the group's first type index. The rest — a final supertype, a mismatch, the
-/// depth, the descriptor links — needs the decoded types, and is [`check_rec_group`]'s.
+/// later type ("supertypes must be defined before subtypes"), — custom-descriptors — a `describes`
+/// doing the same ("forward describes reference"), and any type index past the group's end ("unknown
+/// type N: type index out of bounds", the first in wasmparser's `remap_indices` order: `descriptor`,
+/// `describes`, then the composite type's references). So every chain strictly decreases, no walk up
+/// one can loop, and every reference names a type read by the end of the group. `first` is the group's
+/// first type index. The rest — a final supertype, a mismatch, the depth, the descriptor links — needs
+/// the decoded types, and is [`check_rec_group`]'s.
 fn check_supertypes(first: usize, group: &[ScannedSub], group_at: usize) -> DecodeResult<()> {
     let fail = |e| {
         crate::reader::note_decode_at(group_at);
@@ -1988,6 +1992,9 @@ fn check_supertypes(first: usize, group: &[ScannedSub], group_at: usize) -> Deco
         if later(g.describes) {
             return fail(DecodeError::BadSubtype("forward describes reference"));
         }
+        if let Some(t) = g.past_end {
+            return fail(DecodeError::UnknownType(t));
+        }
     }
     Ok(())
 }
@@ -1997,42 +2004,64 @@ struct ScannedSub {
     supers: u32,
     super_idx: Option<u32>,
     describes: Option<u32>,
+    /// The first type index it names at or past its group's end, in wasmparser's order.
+    past_end: Option<u32>,
 }
 
-/// Scan one sub type, recording its kind; returns what [`check_supertypes`] judges of its prefix.
-fn scan_sub_type(r: &mut Reader, kinds: &mut Vec<CompKind>) -> DecodeResult<ScannedSub> {
+/// The first type index at or past `end` among those offered, in the order offered.
+struct PastEnd {
+    end: usize,
+    first: Option<u32>,
+}
+
+impl PastEnd {
+    fn offer(&mut self, t: Option<u32>) {
+        if self.first.is_none() {
+            self.first = t.filter(|&t| t as usize >= self.end);
+        }
+    }
+}
+
+/// Scan one sub type, recording its kind; returns what [`check_supertypes`] judges of it. `end` is one
+/// past the last type index of its rec group.
+fn scan_sub_type(r: &mut Reader, kinds: &mut Vec<CompKind>, end: usize) -> DecodeResult<ScannedSub> {
     let p = read_sub_prefix(r)?;
+    let mut past = PastEnd { end, first: None };
+    // wasmparser's `remap_indices` order: the supertype (judged earlier, by "before subtypes"), the
+    // descriptor, the described type, then the composite type's references in order.
+    past.offer(p.links.descriptor);
+    past.offer(p.links.describes);
     let form = r.read_byte()?;
     match form {
         0x60 => {
-            skip_val_type_vec(r, limits::PARAMS, "function params")?;
-            skip_val_type_vec(r, limits::RETURNS, "function returns")?;
+            skip_val_type_vec(r, limits::PARAMS, "function params", &mut past)?;
+            skip_val_type_vec(r, limits::RETURNS, "function returns", &mut past)?;
             kinds.push(CompKind::Func);
         }
         0x5f => {
             let mut n = r.read_count_with(bounded(limits::STRUCT_FIELDS, "struct fields"))?;
             while n > 0 {
                 n -= 1;
-                skip_field_type(r)?;
+                past.offer(skip_field_type(r)?);
             }
             kinds.push(CompKind::Struct);
         }
         0x5e => {
-            skip_field_type(r)?;
+            past.offer(skip_field_type(r)?);
             kinds.push(CompKind::Array);
         }
         _ => return Err(DecodeError::InvalidLeadingByte { byte: form, what: "type" }),
     }
-    Ok(ScannedSub { supers: p.supers, super_idx: p.super_idx, describes: p.links.describes })
+    Ok(ScannedSub { supers: p.supers, super_idx: p.super_idx, describes: p.links.describes, past_end: past.first })
 }
 
-fn skip_val_type_vec(r: &mut Reader, max: usize, what: &'static str) -> DecodeResult<()> {
+fn skip_val_type_vec(r: &mut Reader, max: usize, what: &'static str, past: &mut PastEnd) -> DecodeResult<()> {
     // A count larger than the bytes left is refused AT the count (each type takes a byte), as wasmtime
     // reports "function params size is out of bounds" there (review, 2026-11-23: it ran to the end).
     let mut n = r.read_count_with(bounded(max, what))?;
     while n > 0 {
         n -= 1;
-        skip_val_type(r)?;
+        past.offer(skip_val_type(r)?);
     }
     Ok(())
 }
@@ -2043,26 +2072,33 @@ fn skip_val_type_vec(r: &mut Reader, max: usize, what: &'static str) -> DecodeRe
 /// this was a THIRD copy of that reader, and it read the exact prefix `0x62` as the whole heap type —
 /// leaving the type index behind, so every later byte of the type section was misread and the module
 /// failed two types on as an "invalid composite type entry". A skipper must know the grammar exactly
-/// as well as a reader does; it only gets to ignore the answer.
-fn skip_val_type(r: &mut Reader) -> DecodeResult<()> {
+/// as well as a reader does; it only gets to ignore the answer — all but the type index it names, if
+/// any, which the pre-scan holds against the rec group's end.
+fn skip_val_type(r: &mut Reader) -> DecodeResult<Option<u32>> {
+    use crate::opcode::HeapType as H;
     let b = r.read_byte()?;
     if b == 0x63 || b == 0x64 {
-        crate::opcode::read_heap_type(r).map_err(|e| match e {
+        let ht = crate::opcode::read_heap_type(r).map_err(|e| match e {
             DecodeError::BadHeapType => DecodeError::BadValType,
             e => e,
         })?;
+        if let H::Concrete(t) | H::Exact(t) = ht {
+            return Ok(Some(t));
+        }
     } else if one_byte_val_type(b).is_none() {
         return Err(DecodeError::BadValType);
     }
-    Ok(())
+    Ok(None)
 }
 
-fn skip_field_type(r: &mut Reader) -> DecodeResult<()> {
+/// [`skip_val_type`] for a field: also a packed type, and the mutability byte.
+fn skip_field_type(r: &mut Reader) -> DecodeResult<Option<u32>> {
     let b = r.peek_byte()?;
+    let mut named = None;
     if b == 0x77 || b == 0x78 {
         r.read_byte()?; // packed i16 / i8
     } else {
-        skip_val_type(r)?;
+        named = skip_val_type(r)?;
     }
     // The mutability byte, judged here as `read_field_type` judges it, so the pre-scan reports a bad
     // one before any fault later in the section (as wasmtime, which reads the section in order; I14).
@@ -2070,7 +2106,7 @@ fn skip_field_type(r: &mut Reader) -> DecodeResult<()> {
         crate::reader::note_decode_at(r.abs_pos());
         return Err(DecodeError::MalformedFlag("malformed mutability byte for field type"));
     }
-    Ok(())
+    Ok(named)
 }
 
 fn func_type_at(d: &Decoder, type_index: u32) -> DecodeResult<FuncType> {
@@ -2982,6 +3018,8 @@ mod tests {
             o
         };
         let open = |sup: Option<u32>| ty(false, sup, None, None, STRUCT);
+        // a struct of one `(ref null t)` field
+        let field = |t: u32| [&[0x5f, 1, 0x63][..], &leb(t), &[0]].concat();
         let rec = |members: &[Vec<u8>]| [&[0x4e][..], &leb(members.len() as u32), &members.concat()].concat();
         let types = |groups: &[Vec<u8>]| {
             let p = [&leb(groups.len() as u32)[..], &groups.concat()].concat();
@@ -3018,6 +3056,19 @@ mod tests {
             ("a descriptor's subtype describing nothing", types(&[rec(&[a.clone(), ad.clone(), open(Some(1))])]), bad("supertype of non-descriptor type cannot be a descriptor"), 11),
             ("a descriptor's subtype describing an unrelated type", types(&[rec(&[a.clone(), ad.clone(), ty(false, None, None, Some(3), STRUCT), ty(false, Some(1), Some(2), None, STRUCT)])]), bad("supertype of descriptor does not match"), 11),
             ("a descriptor below a non-descriptor", types(&[rec(&[open(None), ty(false, None, None, Some(2), STRUCT), ty(false, Some(0), Some(1), None, STRUCT)])]), bad("supertype of descriptor must be a descriptor"), 11),
+            // review of W13, B1: a type index past its group's end, in the pre-scan, member by member
+            ("a field naming a later group's type", types(&[ty(false, None, None, None, &field(1)), open(None)]), DecodeError::UnknownType(1), 11),
+            ("an index past the group, before a later member's supertype not before it", types(&[rec(&[ty(false, None, None, None, &field(5)), open(Some(2)), open(None)])]), DecodeError::UnknownType(5), 11),
+            ("a descriptor in a later group", types(&[rec(&[ty(false, None, None, Some(1), STRUCT)]), rec(&[ty(false, None, Some(0), None, STRUCT)])]), DecodeError::UnknownType(1), 11),
+            ("the descriptor named before the fields", types(&[ty(false, None, None, Some(7), &field(5))]), DecodeError::UnknownType(7), 11),
+            // B2: the clause rules at the group, after the supertype's (wasmparser's `check_descriptors`)
+            ("a descriptor clause on a function", types(&[rec(&[ty(false, None, None, Some(1), &[0x60, 0, 0]), ty(false, None, Some(0), None, STRUCT)])]), bad("descriptor clause on non-struct type"), 11),
+            ("a describes clause on a function", types(&[rec(&[ty(false, None, None, Some(1), STRUCT), ty(false, None, Some(0), None, &[0x60, 0, 0])])]), bad("describes clause on non-struct type"), 11),
+            ("a descriptor that does not describe back", types(&[rec(&[ty(false, None, None, Some(1), STRUCT), open(None)])]), bad("descriptor with no matching describes"), 11),
+            ("a described type without that descriptor", types(&[rec(&[open(None), ty(false, None, Some(0), None, STRUCT)])]), bad("describes with no matching descriptor"), 11),
+            ("a link fault before a later member's final supertype", types(&[fin.clone(), rec(&[ty(false, None, None, Some(2), STRUCT), open(None), open(Some(0))])]), bad("descriptor with no matching describes"), 15),
+            ("a link fault before a later group's two supertypes", types(&[rec(&[open(None), ty(false, None, Some(0), None, STRUCT)]), [&[0x50, 2, 0, 0][..], STRUCT].concat()]), bad("describes with no matching descriptor"), 11),
+            ("a link fault before a later group's index past its end", types(&[rec(&[open(None), ty(false, None, Some(0), None, STRUCT)]), ty(false, None, None, None, &field(9))]), bad("describes with no matching descriptor"), 11),
         ];
         for (name, bytes, err, at) in cases {
             assert_eq!(decode(&bytes).err(), Some(err), "{name}");
@@ -3033,8 +3084,12 @@ mod tests {
         decode(&types(&[rec(&[a, ad, ty(false, Some(0), None, Some(3), STRUCT), ty(false, Some(1), Some(2), None, STRUCT)])]))
             .expect("a described hierarchy");
         decode(&types(&[open(None), open(Some(0))])).expect("an open supertype");
+        decode(&types(&[rec(&[ty(false, None, None, None, &field(1)), open(None)])])).expect("a field naming a later member of its group");
+        // wasm-tools 1.263 refuses this ("descriptor and described type must have the same finality");
+        // `descriptors.wast` asserts it valid (divergences.md)
+        decode(&types(&[rec(&[ty(true, None, None, Some(1), STRUCT), ty(false, None, Some(0), None, STRUCT)])]))
+            .expect("a descriptor and its described type may differ in finality (descriptors.wast)");
         // a field may narrow to a subtype two levels down: (ref null $c2) under (ref null $c1), c2 <: c1 <: c0
-        let field = |t: u32| [&[0x5f, 1, 0x63][..], &leb(t), &[0]].concat();
         decode(&types(&[open(None), open(Some(0)), open(Some(1)), ty(false, None, None, None, &field(1)), ty(false, Some(3), None, None, &field(2))]))
             .expect("a covariant field through a two-deep chain");
         assert_eq!(

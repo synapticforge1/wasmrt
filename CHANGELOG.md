@@ -48,9 +48,13 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
   wasm-tools' offset, with its message ("sub type cannot have a final super type", "sub type must
   match super type", "forward describes reference", "supertype of descriptor does not match", …),
   and in its order: a rec group is checked member by member, so a final supertype in one member is
-  named before a too-deep chain in a later one. The same modules are refused as before. One
-  difference stays: a subtype that gains a descriptor its supertype lacks is valid, as the spec
-  testsuite's `descriptors.wast` asserts, where wasm-tools 1.263 refuses it. **Rust API:**
+  named before a too-deep chain in a later one. So are the rest of a rec group's type rules: a type
+  index past the end of its rec group ("unknown type N: type index out of bounds", refused late as
+  `UndefinedType` or `InvalidDescriptor` before), and a descriptor link that is on a non-struct or
+  does not link back ("descriptor with no matching describes", …). The same modules are refused as
+  before. Two differences stay, each a module the spec testsuite's `descriptors.wast` asserts valid
+  and wasm-tools 1.263 refuses: a subtype that gains a descriptor its supertype lacks, and a
+  descriptor whose finality differs from the type it describes. **Rust API:**
   `DecodeError` gains the variant `BadSubtype(&'static str)`.
 
 - **Builds from this repository align every function to 64 bytes** on x86-64 Windows and Linux
