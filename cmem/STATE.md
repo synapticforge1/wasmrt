@@ -1,6 +1,6 @@
 # STATE: wasmrt
 
-Updated: 2026-12-04, 5.0.3 RELEASED (the alignment flag dropped; read back)
+Updated: 2026-12-04, 5.0.3 RELEASED and read back; paused by the owner ("we will pause here for today")
 
 ## Version
 - Released: 5.0.3 on 2026-12-04 (UTC); tag `v5.0.3` on `be05819`, crates.io ×3, run `47416258149`; read back as a
@@ -17,11 +17,9 @@ Updated: 2026-12-04, 5.0.3 RELEASED (the alignment flag dropped; read back)
   (working-rules.md § Owner commands)
 - Review rule (🔒 owner, 2026-11-30): the first check of every review rebuilds the C ABI from HEAD and runs its
   gate (review-process.md §1a); wazmrt adopted it too (letter C55, closed 2026-12-01)
-- Workspace letters (2026-12-01): wasmrt CLOSED C50, C51, C55, C58 and C61 as their creator, C50 / C58 / C61 verified
-  by running both runtimes (wazmrt built from its pushed `a0dec9b`); H47 agreed and built by both (its close is the
-  workspace's). Contract v46 mirrored 2026-12-02 (v43 H47's rows, v44–v45 C50's, v46 C62's): 12 files sha256-equal. C52 CLOSED
-  2026-12-02 by wasmrt (creator; R1 done). The workspace edits are uncommitted there; its session commits them
-
+- Workspace letters: wasmrt closed C50, C51, C55, C58, C61 (2026-12-01), C52 (12-02) and C63 (12-04) as their creator.
+  The workspace's edits from this project (H6's answer, C62's bullet, C63 closed, C64) are uncommitted there; the
+  workspace session commits them
 ## Review
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md.
   Earlier reviews (W12, W13, 5.0.0) are in release.md and review-issues.md.
@@ -32,21 +30,18 @@ Updated: 2026-12-04, 5.0.3 RELEASED (the alignment flag dropped; read back)
   24 / 24, 665 / 0 / 1). `Review complete: a837887`
 
 ## Next
-1. The below-floor notes I2-I10 and N1 (owner, 2026-12-04: "we will need to fix" them). Then C64 (wazmrt agreed, the
-   pen is wasmrt's): mirror v47, write v48, measure wazmrt's findings (a)-(d) (open-work.md). C63 CLOSED 2026-12-04 by
-   wasmrt (wazmrt: nothing charged for the descriptor, as wasmrt). Workspace edits (C63 closed, C64), uncommitted there
-2. Letter H47: wasmrt released steps 1-3 in 5.0.0; wazmrt's part is left (the workspace's sweep); C62's wasmrt bullet
-   marked released (workspace edit, uncommitted there)
-3. `interop.md`: contract v46, mirrored 2026-12-02 (12 files byte-identical in both); wazmrt holds the pen.
-   check-cmem: line 114 of best-practices-shared.md; 2 in wazmrt's mirrored interop
+1. The below-floor notes (owner, 2026-12-04: "we will need to fix" them; open-work.md "Notes"): proposed, not yet
+   approved — fix I5, I6, I10, N1; re-measure I3; I8 by `ErrorKind`; look at I2, I7; I4 waits on binaryang
+2. C64 — the contract's pen is wasmrt's (owner, 2026-12-04; wazmrt agreed): mirror v47, write v48, measure wazmrt's
+   findings (a)-(d) (open-work.md). wasmrt mirrors v46 today
+3. Letter H47: wasmrt released steps 1-3 in 5.0.0; wazmrt's part is left (the workspace's sweep).
+   check-cmem: line 114 of best-practices-shared.md; 2 in the mirrored interop files (fixed when wasmrt writes v48)
 
 ## Waiting on owner
 - Decided 2026-12-04 and done: W15 and W14 built (owner); the CPU model not a privacy item; P1 fixed (`binary-paths.ts`);
   H1's wide-host table outside the GC charge acknowledged (owner: "I acknowledge item 3")
 - R4 (owner: "Fix item 5"): the GitHub Support request is written (`local/r4-github-support-request.md`); the owner
   files it. Also open: the repository settings the 5.0.2 security review listed
-- 2026-12-04: H6 answered (late; workspace edit, uncommitted there); definitions re-pinned to binaryang `v4.2.0` (data
-  byte-identical to `v2.2.0`; labels in PIN.json, definitions.rs, tables.rs, the ledger)
 
 ## Read next
 - open-work.md: the open list

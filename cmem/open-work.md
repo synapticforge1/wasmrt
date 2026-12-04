@@ -14,6 +14,12 @@ W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02), W14 and W15 in 5.0.2, Al
   `proc_exit` there ends the run; (b) `proc_exit(256)` exits 0; (c) output to an inherited handle is written at the
   file's position; (d) stderr writes succeed when stdout is dead.
 
+- **Notes — the below-floor review notes** (owner, 2026-12-04: "we will need to fix the 'below the floor' items"): I2-I8
+  and I10 (review-issues.md, gitignored) and N1 (5.0.3 hardening: the gate's RUSTFLAGS warning does not name gnullvm's
+  `+crt-static`). Proposed to the owner, waiting for "go": fix I5 (architecture.md's wasm32 artifact claim), I6 (stale
+  counts), I10 (CLI tests' temp folders), N1; re-measure I3 then close or fix; I8 with `ErrorKind::DirectoryNotEmpty`
+  (no Mac to test); read I2 and I7 first; I4 stays open until binaryang's D1 changes.
+
 ## To relay — wasmrt cannot write there
 
 - **R4 — GitHub:** commit ids from wasmrt's two history rewrites stay retrievable until GitHub's garbage
