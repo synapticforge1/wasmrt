@@ -125,7 +125,7 @@ struct HostFlags {
     env: Vec<(String, String)>,
     max_memory: Option<usize>,
     max_table_elems: Option<usize>,
-    /// `--max-gc-bytes <size>` (letter H47, 5.0.0): the GC objects' notional bytes.
+    /// `--max-gc-bytes <size>` (letter H47, 5.0.0): the GC objects' charged bytes (8 an object plus the fields' declared widths).
     max_gc_bytes: Option<usize>,
     /// `--max-iterations <count>`; `0` means unlimited at the CLI.
     max_iterations: Option<u64>,

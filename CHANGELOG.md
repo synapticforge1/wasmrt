@@ -35,7 +35,9 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
   a `block`, `if`, `try_table` or typed `select` whose result names a missing type now gives wasm-tools'
   words, "unknown type N: type index out of bounds".
 - **The built CLI and C-ABI library name no path of the build machine**: the standard library's panic
-  locations read `/rustc/<commit>/library/...`, and a gate step refuses a build where they do not.
+  locations read `/rustc/<commit>/library/...`, and a gate step refuses a build where they do not. The flag that
+  does it is nightly-only, so a build from a checkout needs the pinned nightly (`rust-toolchain.toml`, as before);
+  the published crates still build with stable Rust 1.100 or later (README, Building from source).
 
 ## [5.0.1] — 2026-12-02 — the 5.0.0 review's notes: type indexes and hand-built modules held to the same limits
 

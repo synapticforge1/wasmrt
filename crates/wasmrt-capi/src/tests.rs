@@ -960,7 +960,7 @@ fn a_lowered_memory_ceiling_reaches_the_engine() {
 }
 
 /// `wasmrt_config_set_max_gc_bytes` reaches the store (letter H47, 5.0.0; review B2). The start function
-/// allocates an `i8` array of 2,000 elements, 2,008 notional bytes: instantiation succeeds at 2,008 and
+/// allocates an `i8` array of 2,000 elements, 2,008 charged bytes: instantiation succeeds at 2,008 and
 /// traps at 2,007; 0 leaves the value unchanged (the 256 MiB default). Inverted (the setter a no-op), the
 /// 2,007 case instantiates.
 #[test]
@@ -985,7 +985,7 @@ fn a_gc_byte_ceiling_reaches_the_engine() {
         let mut trap: *mut wasmrt_trap = core::ptr::null_mut();
         let err = wasmrt_linker_instantiate(linker, store, m, &raw mut inst, &raw mut trap);
         assert!(err.is_null(), "ceiling {ceiling}: no error, only a trap");
-        assert_eq!(trap.is_null(), fits, "ceiling {ceiling}: 2,008 notional bytes");
+        assert_eq!(trap.is_null(), fits, "ceiling {ceiling}: 2,008 charged bytes");
         if !trap.is_null() {
             wasmrt_trap_delete(trap);
         }

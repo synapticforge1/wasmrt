@@ -141,7 +141,7 @@ fn the_ceiling_and_env_flags_are_accepted_in_both_positions() {
 }
 
 /// `--max-gc-bytes` reaches the store (letter H47, 5.0.0; review B2): an `i8` array of 2,000 elements is
-/// 8 + 2,000 = 2,008 notional bytes — run at exactly 2,008, refused at 2,007, in both flag positions.
+/// 8 + 2,000 = 2,008 charged bytes — run at exactly 2,008, refused at 2,007, in both flag positions.
 /// Inverted (the flag parsed but not passed on), the 256 MiB default lets the refused runs pass.
 #[test]
 fn the_gc_byte_ceiling_reaches_the_guest() {

@@ -360,7 +360,9 @@ pub struct ResourceLimits {
     /// charge is what they hold. Outside it, each object costs a fixed host record of about 24-40 bytes
     /// (its owner, type and a pointer to its bytes, and the allocator's own overhead) against the 8 the
     /// header is charged: many small objects can take up to about five times the ceiling, a large array
-    /// barely more than it. [`ResourceLimits::max_gc_objects`] bounds the count.
+    /// barely more than it. [`ResourceLimits::max_gc_objects`] bounds the count. Also outside it: a host
+    /// address of 2^62 or more that the embedder stores in a GC field is kept once in a side table (about
+    /// 40 bytes a distinct value, for the store's life); a guest cannot make one.
     ///
     /// ⚠️ It bounds the bytes the store's GC objects EVER take, not what they hold at once: wasmrt
     /// frees no GC object (no collector in the runtime, by the owner's decision on letter H47; a
@@ -626,8 +628,9 @@ struct Pools {
     gc_heap: Vec<HeapObject>,
     /// Host addresses too wide to store inline in a GC object's reference field (`n >= 2^62`, which a
     /// real handle never is): the field holds an index here ([`encode_ref`], W15). Interned; it grows
-    /// only with distinct such values the embedder hands in, never with what a guest does.
-    wide_hosts: Vec<u64>,
+    /// only with distinct such values the embedder hands in, never with what a guest does, and lies
+    /// outside the GC charge (design W15 § 11, as wasmtime's host-data table does).
+    wide_hosts: WideHosts,
     /// Exceptions boxed so they can be `exnref` values (`catch_ref`/`catch_all_ref` push one,
     /// `throw_ref` consumes one) — an `exnref` value is an index here. Only the `_ref` forms
     /// box; an ordinary `throw`/`catch` round-trip never touches this, so a throwing loop
@@ -5048,7 +5051,7 @@ fn alloc_values(store: &mut Pools, module: &Module, owner: usize, type_index: u3
 /// The bytes of an array of `len` elements, each `v` (already narrowed by [`pack_field`]): the element is
 /// encoded once and repeated, so a guest-sized `array.new` never holds a 16-byte `Value` per element. The
 /// caller has admitted the size ([`gc_admit`]), which bounds `len × width`.
-fn filled_array(wide: &mut Vec<u64>, storage: StorageType, len: usize, v: Value) -> Box<[u8]> {
+fn filled_array(wide: &mut WideHosts, storage: StorageType, len: usize, v: Value) -> Box<[u8]> {
     let w = gc_storage_bytes(storage);
     let mut one = [0u8; 16];
     write_slot(&mut one[..w], storage, v, wide);
@@ -5090,6 +5093,27 @@ fn ref_layout(storage: StorageType) -> Option<RefLayout> {
     })
 }
 
+/// The table behind [`Pools::wide_hosts`]: each wide host address once, by index (`vals`), with an
+/// ordered index to find one in O(log n) — a linear search made storing n distinct addresses
+/// quadratic (review of 5.0.2, hardening H1: 160,000 stores, 2.55 s).
+#[derive(Default)]
+struct WideHosts {
+    vals: Vec<u64>,
+    index: alloc::collections::BTreeMap<u64, u64>,
+}
+
+impl WideHosts {
+    /// The index of `n`, added on first sight.
+    fn intern(&mut self, n: u64) -> u64 {
+        let next = self.vals.len() as u64;
+        let k = *self.index.entry(n).or_insert(next);
+        if k == next {
+            self.vals.push(n);
+        }
+        k
+    }
+}
+
 /// The top two bits of a stored `any` / `extern` reference: `00` a GC index, `10` an i31 (its own tag,
 /// bit 63), `01` a host address below 2^62 inline, `11` an index into [`Pools::wide_hosts`].
 /// All ones is null.
@@ -5098,7 +5122,7 @@ const HOST_WIDE: u64 = 3 << 62;
 const LOW_62: u64 = (1 << 62) - 1;
 
 /// A reference value → its 8 stored bytes' integer (W15 design § 2).
-fn encode_ref(layout: RefLayout, v: Value, wide: &mut Vec<u64>) -> u64 {
+fn encode_ref(layout: RefLayout, v: Value, wide: &mut WideHosts) -> u64 {
     if v == NULL_REF {
         return u64::MAX;
     }
@@ -5112,18 +5136,11 @@ fn encode_ref(layout: RefLayout, v: Value, wide: &mut Vec<u64>) -> u64 {
     if n <= LOW_62 {
         return HOST_INLINE | n;
     }
-    let k = match wide.iter().position(|&x| x == n) {
-        Some(k) => k,
-        None => {
-            wide.push(n);
-            wide.len() - 1
-        }
-    };
-    HOST_WIDE | k as u64
+    HOST_WIDE | wide.intern(n)
 }
 
 /// The stored integer → the reference value [`encode_ref`] was given.
-fn decode_ref(layout: RefLayout, w: u64, wide: &[u64]) -> Value {
+fn decode_ref(layout: RefLayout, w: u64, wide: &WideHosts) -> Value {
     if w == u64::MAX {
         return NULL_REF;
     }
@@ -5132,7 +5149,7 @@ fn decode_ref(layout: RefLayout, w: u64, wide: &[u64]) -> Value {
     }
     let v = match w >> 62 {
         0b01 => host_ref(w & LOW_62),
-        0b11 => match usize::try_from(w & LOW_62).ok().and_then(|k| wide.get(k)) {
+        0b11 => match usize::try_from(w & LOW_62).ok().and_then(|k| wide.vals.get(k)) {
             Some(&n) => host_ref(n),
             None => return NULL_REF, // unreachable: only `encode_ref` writes the index
         },
@@ -5142,7 +5159,7 @@ fn decode_ref(layout: RefLayout, w: u64, wide: &[u64]) -> Value {
 }
 
 /// Store `v` (already narrowed by [`pack_field`]) into `slot`, which is exactly the field's width.
-fn write_slot(slot: &mut [u8], storage: StorageType, v: Value, wide: &mut Vec<u64>) {
+fn write_slot(slot: &mut [u8], storage: StorageType, v: Value, wide: &mut WideHosts) {
     match ref_layout(storage) {
         Some(layout) => slot.copy_from_slice(&encode_ref(layout, v, wide).to_le_bytes()),
         None => {
@@ -5154,7 +5171,7 @@ fn write_slot(slot: &mut [u8], storage: StorageType, v: Value, wide: &mut Vec<u6
 
 /// Read a field's value back out of `slot` (its width), as [`pack_field`] would have left it: a packed
 /// field zero-extended (then [`unpack_field`] widens it for `_s`/`_u`), a reference decoded.
-fn read_slot(slot: &[u8], storage: StorageType, wide: &[u64]) -> Value {
+fn read_slot(slot: &[u8], storage: StorageType, wide: &WideHosts) -> Value {
     match ref_layout(storage) {
         Some(layout) => {
             let mut b = [0u8; 8];
@@ -9439,7 +9456,7 @@ mod tests {
         assert_eq!(Instance::new_with(md, Imports::new(), limits).err(), Some(Trap::TableLimitExceeded));
     }
 
-    /// Letter H47, step 2 (5.0.0): the GC heap is charged NOTIONAL bytes — 8 per object plus each field's or
+    /// Letter H47, step 2 (5.0.0): the GC heap is charged bytes — 8 per object plus each field's or
     /// element's declared width — against `max_gc_bytes`. An `i8` array of n elements is 8 + n; a struct of
     /// (i32, i64, f32) is 8 + 4 + 8 + 4 = 24. Inverted (no byte check), the refusals below are granted.
     #[test]
@@ -9476,7 +9493,7 @@ mod tests {
             host_ref(u64::MAX - 1),
             host_ref(u64::MAX),
         ];
-        let mut wide = Vec::new();
+        let mut wide = WideHosts::default();
         for &v in &any {
             let w = encode_ref(RefLayout::Any, v, &mut wide);
             assert_eq!(decode_ref(RefLayout::Any, w, &wide), v, "any {v:#x}");
@@ -9485,13 +9502,33 @@ mod tests {
             assert_eq!(decode_ref(RefLayout::Extern, w, &wide), x, "extern {x:#x}");
         }
         // the three wide addresses, each interned once however often it is stored
-        assert_eq!(wide, [1 << 62, u64::MAX - 1, u64::MAX]);
+        assert_eq!(wide.vals, [1 << 62, u64::MAX - 1, u64::MAX]);
         // the two spaces stay apart: host 2 and GC object 2 store differently
         assert_ne!(encode_ref(RefLayout::Any, host_ref(2), &mut wide), encode_ref(RefLayout::Any, 2, &mut wide));
         for v in [NULL_REF, 0, 0x8000_0001_0000_0005, Value::from(u64::MAX - 1)] {
             let w = encode_ref(RefLayout::Verbatim, v, &mut wide);
             assert_eq!(decode_ref(RefLayout::Verbatim, w, &wide), v, "func/exn {v:#x}");
         }
+    }
+
+    /// Review of 5.0.2, hardening H1: storing n distinct wide host addresses is O(n log n), not quadratic.
+    /// 200,000 of them, each stored twice, take milliseconds; inverted (a linear search of the table), about
+    /// 2 × 10^10 comparisons, past the bound in any build.
+    #[test]
+    fn many_distinct_wide_host_addresses_are_stored_quickly() {
+        let mut wide = WideHosts::default();
+        let t = std::time::Instant::now();
+        for round in 0..2 {
+            for i in 0..200_000u64 {
+                let v = host_ref(u64::MAX - i);
+                let w = encode_ref(RefLayout::Any, v, &mut wide);
+                assert_eq!(w, HOST_WIDE | i, "round {round}: interned once, in order");
+                assert_eq!(decode_ref(RefLayout::Any, w, &wide), v);
+            }
+        }
+        assert_eq!(wide.vals.len(), 200_000);
+        let took = t.elapsed();
+        assert!(took < std::time::Duration::from_secs(3), "400,000 stores took {took:?}");
     }
 
     /// W15 (5.0.2): an object holds exactly the bytes it is charged for its fields — the declared widths
@@ -9570,7 +9607,7 @@ mod tests {
             assert_eq!(as_i32(one(&mut inst, "s8")), -1, "0x1ff stored in an i8 keeps 0xff");
             assert_eq!(as_i32(one(&mut inst, "s16")), -2, "the i8 write did not reach its neighbour");
         }
-        assert_eq!(inst.store.pools.wide_hosts, [1 << 62, u64::MAX - 1]);
+        assert_eq!(inst.store.pools.wide_hosts.vals, [1 << 62, u64::MAX - 1]);
         let a8 = |inst: &mut Instance, i| inst.invoke("a8", &[i32_value(i)]).unwrap().iter().map(|&v| as_i32(v)).collect::<Vec<_>>();
         assert_eq!(a8(&mut inst, 0), [-128, 0x80]);
         assert_eq!(a8(&mut inst, 1), [0x7f, 0x7f]);
@@ -9660,16 +9697,17 @@ mod tests {
     }
 
     /// H47 step 2's other half: an array whose length the GUEST chooses is checked BEFORE its elements are
-    /// built. 2^32 - 1 `i8` elements are 4 GiB notional, past the 256 MiB default; built first, they would be
-    /// 64 GiB of wasmrt's 16-byte slots, each WRITTEN with the nonzero init (a zero default could be handed
-    /// lazily-zeroed pages and pass unnoticed: review B1 for 5.0.0). Inverted (the check only after
-    /// building): either the host allocation fails and aborts the test, or — measured on win-x64, 64 GB and a
-    /// page file — all 64 GiB are written, 60.5 s, past the time bound. Fixed: immediate.
+    /// built. 2^32 - 1 `v128` elements are 64 GiB charged, past the 256 MiB default; built first, they would be
+    /// 64 GiB WRITTEN with the nonzero init (a zero default could be handed lazily-zeroed pages and pass
+    /// unnoticed: review B1 for 5.0.0). Inverted (the check only after building): the host allocates and writes
+    /// them all, or fails and aborts the test — measured for 5.0.0 on win-x64, 64 GB and a page file: all 64 GiB
+    /// written, 60.5 s, past the time bound. Fixed: immediate. 🔁 5.0.2 review: the element was `i8`, which since
+    /// W15 is 4 GiB stored, written in about a second: the inverted check passed. A `v128` keeps it 64 GiB.
     #[test]
     fn a_huge_array_is_refused_before_it_is_allocated() {
         let md = wat_module(
-            r#"(module (type $a (array (mut i8)))
-                 (func (export "arr") (param i32) (drop (array.new $a (i32.const 1) (local.get 0)))))"#,
+            r#"(module (type $a (array (mut v128)))
+                 (func (export "arr") (param i32) (drop (array.new $a (v128.const i64x2 1 1) (local.get 0)))))"#,
         );
         let mut inst = Instance::new(md).unwrap();
         let t = std::time::Instant::now();
@@ -9678,7 +9716,7 @@ mod tests {
         assert!(took < std::time::Duration::from_secs(5), "refused only after {took:?}: the elements were built first");
     }
 
-    /// The notional widths are the contract's list (letter H47).
+    /// The charged widths are the contract's list (letter H47).
     #[test]
     fn the_gc_widths_are_the_contracts() {
         assert_eq!(gc_object_bytes_for_test(), 8 + 4 + 8 + 4);
