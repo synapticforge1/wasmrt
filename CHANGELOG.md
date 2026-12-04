@@ -19,6 +19,13 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ## [Unreleased]
 
+### Changed
+
+- **`--max-gc-bytes` is documented as the notional count it is** (`ResourceLimits::max_gc_bytes`, `wasmrt.h`,
+  the README, `--help`): it charges 8 bytes an object plus each field's declared width, while wasmrt stores
+  each field or element in 16 bytes today, so an `i8` array takes up to 16 times what it is charged. Storing
+  fields at their declared widths is planned.
+
 ## [5.0.1] — 2026-12-02 — the 5.0.0 review's notes: type indexes and hand-built modules held to the same limits
 
 Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)

@@ -32,7 +32,7 @@
 # DLLs (measured; cmem/platforms.md). This stays for a gnullvm build.
 # platform: win-x64 — the gnullvm host only (cmem/platforms.md)
 [target.x86_64-pc-windows-gnullvm]
-rustflags = ["-C", "target-feature=+crt-static", "-C", "llvm-args=-align-all-functions=6"]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "llvm-args=-align-all-functions=6", "-Z", "translate-remapped-path-to-local-path=no"]
 
 # ## Why every function is aligned to 64 bytes on the x86-64 hosts (W9, owner 2026-12-02: "Yes, 64-byte")
 #
@@ -51,7 +51,24 @@ rustflags = ["-C", "target-feature=+crt-static", "-C", "llvm-args=-align-all-fun
 # environment `RUSTFLAGS` replaces these flags. Target-scoped for the same reason as above.
 # platform: win-x64, linux-x64 (cmem/platforms.md)
 [target.x86_64-pc-windows-gnu]
-rustflags = ["-C", "llvm-args=-align-all-functions=6"]
+rustflags = ["-C", "llvm-args=-align-all-functions=6", "-Z", "translate-remapped-path-to-local-path=no"]
 
 [target.x86_64-unknown-linux-gnu]
-rustflags = ["-C", "llvm-args=-align-all-functions=6"]
+rustflags = ["-C", "llvm-args=-align-all-functions=6", "-Z", "translate-remapped-path-to-local-path=no"]
+
+# ## Why `-Z translate-remapped-path-to-local-path=no` (review note P1 of 5.0.0; owner, 2026-12-04: "fix the paths
+# issue unless it is just relative and not specific")
+#
+# std's code names its source as `/rustc/<commit>/library/...`: public, and the same on every machine. But with the
+# `rust-src` component installed, rustc TRANSLATES that path to the local copy when it compiles std's generic code
+# into our crates, so a panic location in the built binary read `<home>/scoop/persist/rustup-gnu/.rustup/toolchains/
+# nightly-.../lib/rustlib/src/rust/library/...` — this machine's home directory, user name included. This option
+# keeps the `/rustc/<commit>` form. Measured 2026-12-04: local paths in `wasmrt.exe` / `wasmrt_capi.dll` 2+ → 0;
+# size 1,072,640 → 1,070,592 B (shorter strings). `scripts/binary-paths.ts` (in the gate) keeps it so.
+#
+# ⚠️ Nightly-only (`-Z`), like the toolchain `rust-toolchain.toml` pins for every build from this repository; CI
+# builds nothing (`cargo publish --no-verify`), and `cargo install` does not read this file — a user's own build
+# names the user's own paths, which is theirs. Stable cargo's `trim-paths` would do the same once stabilised.
+# `[build]` carries it alone for the targets with no table above (wasm32), where the host flags do not belong.
+[build]
+rustflags = ["-Z", "translate-remapped-path-to-local-path=no"]

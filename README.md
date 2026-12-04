@@ -42,7 +42,9 @@ wasmtime's observable behaviour, and on a corpus of real WASI programs.
 > `--max-memory`, `--max-table-elems`, `--max-gc-bytes` and `--max-iterations` cap what it may consume
 > (`--max-memory` is one byte budget for all of a module's memories and tables together, 8 bytes a table
 > entry, when they grow as when it starts; `--max-gc-bytes` bounds the bytes of the GC objects it ever
-> makes, 8 bytes each plus their fields: none is freed, as wasmrt has no collector), and
+> makes, 8 bytes each plus their fields' declared widths: none is freed, as wasmrt has no collector;
+> the count is notional — wasmrt stores each field in 16 bytes today, so an `i8` array takes up to 16
+> times what it is charged), and
 > `--features <list>` restricts which proposals it may use.
 >
 > **A runaway guest is stopped rather than hanging the host**: one loop back-edge or one tail-call hop

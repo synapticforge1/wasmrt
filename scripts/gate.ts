@@ -67,6 +67,8 @@ const steps: Step[] = [
   ["licence copies in every crate", bun, ["scripts/licence-copies.ts"]],
   ["shared definitions", bun, ["scripts/definitions.ts", "--check"]],
   ["build (release)", "cargo", ["build", "--workspace", "--release", "--locked"]],
+  // The binaries just built name no path of this machine (review note P1; owner, 2026-12-04).
+  ["no machine path in the built binaries", bun, ["scripts/binary-paths.ts"]],
   ["tests", "cargo", ["test", "--workspace", "--locked"]],
   ["clippy", "cargo", ["clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"]],
   [`clippy for the other OS (${otherOs})`, "cargo", ["clippy", "--workspace", "--all-targets", "--locked", "--target", otherOs, "--", "-D", "warnings"]],

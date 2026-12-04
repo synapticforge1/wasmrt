@@ -355,6 +355,10 @@ pub struct ResourceLimits {
     /// width ([`gc_storage_bytes`]), the size wazmrt charges too. A separate ceiling from
     /// `max_memory_bytes`; checked BEFORE an array's elements are allocated.
     ///
+    /// ⚠️ Notional, not what wasmrt stores: today each object takes 32 bytes and each field or element
+    /// a 16-byte slot, whatever its declared width — an `i8` array takes about 16 times its count, an
+    /// `i64` or reference field twice. The default (256 MiB) keeps the worst case within 4 GiB.
+    ///
     /// ⚠️ It bounds the bytes the store's GC objects EVER take, not what they hold at once: wasmrt
     /// frees no GC object (no collector in the runtime, by the owner's decision on letter H47; a
     /// language that needs collection brings its own, in linear memory). A long-running guest that

@@ -6,7 +6,7 @@ Updated: 2026-12-02, 5.0.1 RELEASED (the 5.0.0 reviews' notes; read back)
 - Released: 5.0.1 on 2026-12-02 (UTC); tag `v5.0.1` on `3b95e7b`, crates.io ×3 (trusted publishing), Release page
   by CI (run `46990793690`); read back as a user (`cargo install wasmrt --version 5.0.1` → `wasmrt 5.0.1 (abi 1)`);
   released surface `a7b9a18`
-- Previous: 5.0.0 on 2026-12-02. Working branch: `main`. Unreleased: nothing; the next review covers `v5.0.1..`
+- Previous: 5.0.0 on 2026-12-02. Working branch: `main`. Unreleased: the GC docs and P1 (2026-12-04); the next review covers `v5.0.1..`
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -24,11 +24,6 @@ Updated: 2026-12-02, 5.0.1 RELEASED (the 5.0.0 reviews' notes; read back)
   2026-12-02 by wasmrt (creator; R1 done). The workspace edits are uncommitted there; its session commits them
 
 ## Review
-- The 5.0.0 review over `v4.1.0..c26cea0` (owner, 2026-12-01: "commit then review"; branch `review-5.0.0`): B1-B3
-  (tests, comments) and H1 (a grow walked the instance: running totals now) fixed, uncommitted; H2 RECORDED (owner:
-  a raised ceiling past host RAM aborts; security-model.md); P1, P2 rejected; the re-review EMPTY in all five; the
-  full suite PASSED on win-x64 and linux-x64. Fixes `cb41a89`; `Review complete: cb41a89`. MERGED to `main`
-  2026-12-01 (fast-forward to `bf45ce5`, pushed and read back; the branch deleted on GitHub and locally)
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md.
   The W12 review over `cb41a89..e08f269` (owner: "proceed with 1 to 3"): all five EMPTY, no fixes; the full suite
   PASSED on win-x64 and linux-x64 (gate 22 / 22 both). `Review complete: e08f269`.
@@ -42,16 +37,18 @@ Updated: 2026-12-02, 5.0.1 RELEASED (the 5.0.0 reviews' notes; read back)
   full suite 2 PASSED on win-x64 and linux-x64 (gate 23 / 23 both). `Review complete: 2801ab0`
 
 ## Next
-1. Nothing for a release. Optional: W14 (open-work.md), a dispatch that keeps W9's 12% without aligning every branch
-   target; the I-items in review-issues.md (all below the floor)
+1. The W15 and W14 designs to the owner; then W15 built for the next release
 2. Letter H47: wasmrt released steps 1-3 in 5.0.0; wazmrt's part is left (the workspace's sweep); C62's wasmrt bullet
    marked released (workspace edit, uncommitted there)
 3. `interop.md`: contract v46, mirrored 2026-12-02 (12 files byte-identical in both); wazmrt holds the pen.
    check-cmem: line 114 of best-practices-shared.md; 2 in wazmrt's mirrored interop
 
 ## Waiting on owner
-- Note 1 (GC bytes counted notional, stored as 16-byte values): compact array storage (efficiency redesign), a
-  contract change to count stored bytes (letter to wazmrt), or leave as documented
+- Decided 2026-12-04: note 1 becomes W15 — documented as is now (`ResourceLimits::max_gc_bytes`,
+  `wasmrt.h`, README, `--help`, CHANGELOG Unreleased), fixed by storing fields at their declared widths, docs finalized
+  in that release; W14: "Design it". Both designs in progress (open-work.md W14, W15); each goes to the owner
+- Decided 2026-12-04: the CPU-model note is not a privacy item (closed); P1 FIXED: std's paths kept as `/rustc/<commit>`
+  (`.cargo/config.toml`), gate step `binary-paths.ts`; gate 24 / 24 on win-x64 and linux-x64 (scratch clones)
 
 ## Read next
 - open-work.md: the open list

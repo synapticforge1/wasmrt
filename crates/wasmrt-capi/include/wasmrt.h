@@ -199,6 +199,8 @@ void wasmrt_config_all_features(wasmrt_config_t *, bool enabled);
  * memory bytes plus 8 bytes a table entry; max_table_elements stays an extra ceiling.
  * max_gc_bytes (new in 5.0.0) bounds the GC objects' notional bytes: 8 per object plus each
  * field's declared width (i8 1, i16 2, i32/f32 4, i64/f64 8, v128 16, a reference 8).
+ * Notional, not stored: wasmrt keeps 32 bytes an object and 16 a field or element today, so
+ * an i8 array takes about 16 times its counted bytes, an i64 or reference field twice.
  * It counts every GC object a store EVER makes, not those alive at once: wasmrt frees no
  * GC object (there is no collector in the runtime). */
 void wasmrt_config_set_max_memory_bytes(wasmrt_config_t *, uint64_t);
