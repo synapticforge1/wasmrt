@@ -1,24 +1,17 @@
 # open-work.md — the open items, and nothing else
 
-Every item still to do, one per entry. Last verified: 2026-12-02. Done items leave this file for
+Every item still to do, one per entry. Last verified: 2026-12-04. Done items leave this file for
 `archive/` (the file up to 2026-11-23, and items closed since: [archive/open-work-to-2026-11-23.md](archive/open-work-to-2026-11-23.md));
 where the project stands: [STATE.md](STATE.md); each release's record: [release.md](release.md).
 
 ## Open
 
-W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02) and moved to the archive; the 5.0.0 reviews' notes shipped in 5.0.1.
+W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02), W14 and W15 in 5.0.2 (2026-12-04); all moved to the archive.
 
-- **W15 — GC objects stored at their declared widths: BUILT 2026-12-04, ships in 5.0.2** (owner: "approved",
-  design § 11): `HeapObject` holds its fields' bytes (`data: Box<[u8]>`, 24 B a record); a reference is 8 bytes
-  (null all ones; `any`/`extern` told apart by the top two bits, extern internalized; a host address past 2^62 in
-  `Pools::wide_hosts`); func/exn verbatim. Docs finalized (Rust doc, `wasmrt.h`, README, `--help`, CHANGELOG,
-  security-model.md). Left: the descriptor slot's charge, asked of wazmrt in letter C63; this entry moves to the
-  archive when 5.0.2 is released.
-
-- **W14 — a dispatch whose hot targets do not depend on placement: BUILT 2026-12-04, ships in 5.0.2** (owner: "Do W14
-  first, then release"): [design-w14-dispatch.md](design-w14-dispatch.md) option B. Left: whether to drop the 64-byte
-  function alignment (W9's flag), which W14 makes unnecessary for speed (−37 KB CLI) — the owner's call; Linux
-  numbers not measured. Moves to the archive when 5.0.2 is released.
+- **Align — the 64-byte function alignment (W9's flag, `.cargo/config.toml`)**: since W14 (5.0.2) it buys no speed
+  (align 0 / 16 / 64 within 1-5%); dropping it saves about 37 KB of the CLI. The owner's call; Linux not measured.
+- **C63 — the descriptor slot's charge**: W15 charges 8 bytes an object for it; asked of wazmrt in letter C63
+  (2026-12-04), open until wazmrt answers.
 
 ## To relay — wasmrt cannot write there
 

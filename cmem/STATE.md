@@ -1,15 +1,12 @@
 # STATE: wasmrt
 
-Updated: 2026-12-04, 5.0.2 in release: review complete (`6f3d463`), notes written; next the bump and `release.ts`
+Updated: 2026-12-04, 5.0.2 RELEASED (W15, W14, "unknown type", P1; read back)
 
 ## Version
-- Released: 5.0.1 on 2026-12-02 (UTC); tag `v5.0.1` on `3b95e7b`, crates.io ×3 (trusted publishing), Release page
-  by CI (run `46990793690`); read back as a user (`cargo install wasmrt --version 5.0.1` → `wasmrt 5.0.1 (abi 1)`);
-  released surface `a7b9a18`
-- Previous: 5.0.0 on 2026-12-02. Working branch: `main`
-- In release: 5.0.2 (owner, 2026-12-04: "release", patch): W15 (GC fields at declared widths), W14 (a hot first
-  match), GC slots, "unknown type" offsets and words, P1 (no machine path), the re-pin; review complete `6f3d463`;
-  notes and release.md entry written
+- Released: 5.0.2 on 2026-12-04 (UTC); tag `v5.0.2` on `a7b402c`, crates.io ×3 (trusted publishing), Release page
+  by CI (run `47388905330`); read back as a user (`cargo install wasmrt --version 5.0.2` → `wasmrt 5.0.2 (abi 1)`);
+  released surface `ac900c1`
+- Previous: 5.0.1 on 2026-12-02. Working branch: `main`. Unreleased: nothing
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -37,10 +34,9 @@ Updated: 2026-12-04, 5.0.2 in release: review complete (`6f3d463`), notes writte
   in all five; full suite PASSED on win-x64 and linux-x64 (gate 24 / 24, 665 / 0 / 1 both). `Review complete: 6f3d463`
 
 ## Next
-1. Release 5.0.2: notes re-review, `bump.ts patch`, `release.ts`, CI, U10, surface. Then W14 / W15 to the open-work
-   archive. Owner's calls raised: drop the 64-byte function alignment (W14 made it buy nothing; ~37 KB), H1's wide-host
-   table outside the charge (as designed), repository settings (the security review). Letter C63 (wasmrt → wazmrt,
-   2026-12-04): the descriptor slot's charge (workspace edit, uncommitted there)
+1. Owner's calls (raised 2026-12-04): drop the 64-byte function alignment (open-work.md "Align"); H1's wide-host
+   table outside the charge (as designed); repository settings (the 5.0.2 security review). Letter C63 (wasmrt →
+   wazmrt): the descriptor slot's charge (workspace edit, uncommitted there)
 2. Letter H47: wasmrt released steps 1-3 in 5.0.0; wazmrt's part is left (the workspace's sweep); C62's wasmrt bullet
    marked released (workspace edit, uncommitted there)
 3. `interop.md`: contract v46, mirrored 2026-12-02 (12 files byte-identical in both); wazmrt holds the pen.

@@ -334,3 +334,19 @@ the gitignored `review-issues.md`. On the local branch `review-2.0.2`, uncommitt
   2026-10-24, untracked — stale, replaced by wasmtk's next bundle build. No letter was needed.
 - R3: wazmrt found the cause itself (its `cmem/testing.md`, 2026-12-02): the static lib's size moves with the build
   path (+22 to +28 between clones); owner: "leave it to the CI" — the lib is graded in CI only. Not re-measured.
+
+## Shipped in 5.0.2 (2026-12-04), moved here from open-work.md
+
+As they stood at the release (tag `v5.0.2` on `a7b402c`); the two "Left" items stay open there (Align, C63).
+
+- **W15 — GC objects stored at their declared widths: BUILT 2026-12-04, ships in 5.0.2** (owner: "approved",
+  design § 11): `HeapObject` holds its fields' bytes (`data: Box<[u8]>`, 24 B a record); a reference is 8 bytes
+  (null all ones; `any`/`extern` told apart by the top two bits, extern internalized; a host address past 2^62 in
+  `Pools::wide_hosts`); func/exn verbatim. Docs finalized (Rust doc, `wasmrt.h`, README, `--help`, CHANGELOG,
+  security-model.md). Left: the descriptor slot's charge, asked of wazmrt in letter C63; this entry moves to the
+  archive when 5.0.2 is released.
+
+- **W14 — a dispatch whose hot targets do not depend on placement: BUILT 2026-12-04, ships in 5.0.2** (owner: "Do W14
+  first, then release"): [design-w14-dispatch.md](design-w14-dispatch.md) option B. Left: whether to drop the 64-byte
+  function alignment (W9's flag), which W14 makes unnecessary for speed (−37 KB CLI) — the owner's call; Linux
+  numbers not measured. Moves to the archive when 5.0.2 is released.
