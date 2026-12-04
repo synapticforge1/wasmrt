@@ -1,12 +1,11 @@
 # STATE: wasmrt
 
-Updated: 2026-12-04, 5.0.3 in release: review complete (`a837887`), notes written; next the bump and `release.ts`
+Updated: 2026-12-04, 5.0.3 RELEASED (the alignment flag dropped; read back)
 
 ## Version
-- Released: 5.0.2 on 2026-12-04 (UTC); tag `v5.0.2` on `a7b402c`, crates.io ×3 (trusted publishing), Release page
-  by CI (run `47388905330`); read back as a user (`cargo install wasmrt --version 5.0.2` → `wasmrt 5.0.2 (abi 1)`);
-  released surface `ac900c1`
-- Previous: 5.0.1 on 2026-12-02. Working branch: `main`. In release: 5.0.3, the alignment flag dropped
+- Released: 5.0.3 on 2026-12-04 (UTC); tag `v5.0.3` on `be05819`, crates.io ×3, run `47416258149`; read back as a
+  user (`wasmrt 5.0.3 (abi 1)`); released surface `3fd1dcb`
+- Previous: 5.0.2 on 2026-12-04. Working branch: `main`. Unreleased: nothing
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -33,10 +32,9 @@ Updated: 2026-12-04, 5.0.3 in release: review complete (`a837887`), notes writte
   24 / 24, 665 / 0 / 1). `Review complete: a837887`
 
 ## Next
-1. Release 5.0.3 (owner, 2026-12-04: "release"): review EMPTY, full suite green both, notes written; next the notes
-   re-review, bump, `release.ts`. Then the below-floor notes I2-I10 and N1 (owner: "we will need to fix" them).
-   Letters (workspace edits, uncommitted there): C63 (the descriptor slot's charge); C64 (owner, 2026-12-04: wasmrt
-   takes the contract's pen — "this project is now ahead of wazmrt and should drive the contract now"; handover after v47)
+1. The below-floor notes I2-I10 and N1 (owner, 2026-12-04: "we will need to fix" them). Then C64 (wazmrt agreed, the
+   pen is wasmrt's): mirror v47, write v48, measure wazmrt's findings (a)-(d) (open-work.md). C63 CLOSED 2026-12-04 by
+   wasmrt (wazmrt: nothing charged for the descriptor, as wasmrt). Workspace edits (C63 closed, C64), uncommitted there
 2. Letter H47: wasmrt released steps 1-3 in 5.0.0; wazmrt's part is left (the workspace's sweep); C62's wasmrt bullet
    marked released (workspace edit, uncommitted there)
 3. `interop.md`: contract v46, mirrored 2026-12-02 (12 files byte-identical in both); wazmrt holds the pen.

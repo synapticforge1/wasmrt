@@ -350,3 +350,9 @@ As they stood at the release (tag `v5.0.2` on `a7b402c`); the two "Left" items s
   first, then release"): [design-w14-dispatch.md](design-w14-dispatch.md) option B. Left: whether to drop the 64-byte
   function alignment (W9's flag), which W14 makes unnecessary for speed (−37 KB CLI) — the owner's call; Linux
   numbers not measured. Moves to the archive when 5.0.2 is released.
+
+## Shipped in 5.0.3 (2026-12-04), moved here from open-work.md
+
+- **Align — drop the 64-byte function alignment: DONE 2026-12-04, released in 5.0.3** (owner: "Drop it"): flag removed
+  from the three x86-64 tables of `.cargo/config.toml`; measured level on win-x64, level or faster on linux-x64; CLI
+  −38 KB. Ships in the next release; moves to the archive then.

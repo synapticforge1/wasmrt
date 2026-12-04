@@ -51,6 +51,11 @@ Other platforms: not yet tested.
   772,272 → 740,592 B. Speed (process CPU ms, median of 9 interleaved, with → without): win-x64 sum 1,297 / 1,312,
   mem 1,766 / 1,750, fib 453 / 453, struct 453 / 469, array 594 / 578; linux-x64 sum 1,602 / 1,611, mem 2,384 / 2,093,
   fib 499 / 495, struct 576 / 538, array 668 / 650.
+- **The run** (after the bump `be05819`, pushed by `release.ts` after `gate --release` 28 / 28; the notes `217efb6`
+  re-reviewed to EMPTY first, `Review complete: 217efb6`): workflow run `47416258149`, success. Tag `v5.0.3` on
+  `be05819`, read back; the Release page by `github-actions[bot]`; crates.io 5.0.3 for the three crates, none yanked.
+- **As a user (U10):** `cargo +stable install wasmrt --version 5.0.3 --locked` into a scratch folder: `wasmrt --version`
+  → `wasmrt 5.0.3 (abi 1)`; `sum(1000)` → 499500. Released surface recorded (`3fd1dcb`).
 
 ### 5.0.2 — 2026-12-04 — GC fields at their declared widths, faster interpretation, "unknown type" where wasm-tools reports it
 
