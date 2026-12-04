@@ -15,11 +15,10 @@ W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02) and moved to the archive;
   security-model.md). Left: the descriptor slot's charge, asked of wazmrt in letter C63; this entry moves to the
   archive when 5.0.2 is released.
 
-- **W14 — W9's follow-up (optional, not for any release yet):** with EVERY branch target aligned to 64 B, not only
-  functions, the bench ran up to 12% faster (W9's measurement, archived); by compiler flag that costs +42% size. A
-  dispatch whose hot targets do not depend on placement would take the gain without the size: a design question.
-  Design (owner, 2026-12-04: "Design it"): [design-w14-dispatch.md](design-w14-dispatch.md) — recommends a small hot
-  pre-match ahead of the big one (+11-18% on `sum` for +0.3% size, measured on a loaded machine: a quiet rerun first).
+- **W14 — a dispatch whose hot targets do not depend on placement: BUILT 2026-12-04, ships in 5.0.2** (owner: "Do W14
+  first, then release"): [design-w14-dispatch.md](design-w14-dispatch.md) option B. Left: whether to drop the 64-byte
+  function alignment (W9's flag), which W14 makes unnecessary for speed (−37 KB CLI) — the owner's call; Linux
+  numbers not measured. Moves to the archive when 5.0.2 is released.
 
 ## To relay — wasmrt cannot write there
 

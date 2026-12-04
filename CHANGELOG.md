@@ -27,6 +27,15 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
   fields hold: an `i8` array of a million elements takes 1 MB, not 16. Each object also takes a fixed host
   record of about 24-40 bytes outside the charge (8 is charged for it); `max_gc_objects` bounds the count.
   Nothing a guest can observe changes: the spec suite and every test give the same results.
+- **Faster interpretation** (W14): the operations that dominate real code (locals, constants, integer arithmetic
+  and comparisons, `block` / `loop` / `end` / `br` / `br_if`, memory loads and stores, GC field and element
+  access) are dispatched by a small first match that does the whole job, ahead of the general one. Measured on
+  win-x64 against 5.0.1 (process CPU time, median of 9 interleaved runs): a tight integer loop 22% faster, a
+  load/store loop 25%, a struct get/set loop 14%, an array get/set loop 15%; call-bound code (`fib`) unchanged.
+  The hot loop's speed no longer depends on where the compiler places the code: built without the 64-byte function
+  alignment, or with 16-byte, it runs within 1-5% of the default build (5.0.1's code moved 9-13%).
+- **Size:** `wasmrt` 1,072,640 → 1,084,928 bytes (+1.1%), `wasmrt_capi` 701,440 → 713,216 (+1.7%), win-x64: W15's
+  storage code and the wide-host index, and W14's first match (about 4 KB).
 
 ### Fixed
 

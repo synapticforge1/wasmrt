@@ -1465,6 +1465,10 @@ struct InstanceData {
     maps: IndexMaps,
     /// One entry per **imported** function, in declaration order.
     imports: Vec<FuncTarget>,
+    /// Each type's GC slots, by type index ([`gc_slots`]): a struct's fields (offset and kind), an
+    /// array's one element at offset 0, nothing for a function type. Computed once here so a field
+    /// access does not walk the field list (owner, 2026-12-04, release step 1a of 5.0.2).
+    gc_slots: Box<[Box<[Slot]>]>,
 }
 
 /// A group of instances that share resources — the unit of linking.
@@ -2481,7 +2485,9 @@ impl Store {
             index: self.code.len(),
         };
         let start = module.start;
+        let gc_slots = gc_slots(&module);
         self.code.push(InstanceData {
+            gc_slots,
             module,
             type_ids,
             func_bodies,
@@ -3272,13 +3278,277 @@ fn run(
         let ir = frame.ir;
         while pc < ir.len() {
             let instr = &ir[pc];
+            // W14 (owner, 2026-12-04: "Do W14 first, then release"; design cmem/design-w14-dispatch.md, option B):
+            // the ops that dominate real code are dispatched HERE, one small jump table whose arms do the whole job
+            // and `continue`; everything else falls through to the big match below. Two things follow. A hot op
+            // pays one dispatch, not the two or three of `_ => exec_numeric` -> `cmp_i32` / `bin_i32`. And the hot
+            // arms' speed no longer depends on where the big match's ~90 cold arms happen to land: an edit to a
+            // cold arm (W15's GC rewrite moved the plain `sum` loop by 5-10%) no longer moves the hot loop.
+            // The moved arms are the big match's own, unchanged but for `continue`; the numeric ones call the same
+            // `cmp_i32` / `bin_i32` / `cmp_i64` / `bin_i64` as `exec_numeric` (inlined, the constant opcode folds
+            // their switch away), so each op's semantics still live in one place.
+            macro_rules! cmp32 {
+                ($code:expr) => {{
+                    let b = frame.pop_i32();
+                    let a = frame.pop_i32();
+                    frame.push_i32(i32::from(cmp_i32($code, a, b)));
+                    pc += 1;
+                    continue;
+                }};
+            }
+            macro_rules! cmp64 {
+                ($code:expr) => {{
+                    let b = frame.pop_i64();
+                    let a = frame.pop_i64();
+                    frame.push_i32(i32::from(cmp_i64($code, a, b)));
+                    pc += 1;
+                    continue;
+                }};
+            }
+            macro_rules! bin32 {
+                ($code:expr) => {{
+                    let b = frame.pop_i32();
+                    let a = frame.pop_i32();
+                    frame.push_i32(bin_i32($code, a, b)?);
+                    pc += 1;
+                    continue;
+                }};
+            }
+            macro_rules! bin64 {
+                ($code:expr) => {{
+                    let b = frame.pop_i64();
+                    let a = frame.pop_i64();
+                    frame.push_i64(bin_i64($code, a, b)?);
+                    pc += 1;
+                    continue;
+                }};
+            }
             match instr.op {
-                Op::Nop => pc += 1,
-                Op::Unreachable => return Err(Trap::Unreachable),
                 Op::Drop => {
                     frame.pop();
                     pc += 1;
+                    continue;
                 }
+                Op::I32Const => {
+                    let Imm::I32(x) = instr.imm else {
+                        return Err(Trap::UnsupportedInstruction);
+                    };
+                    frame.push_i32(x);
+                    pc += 1;
+                    continue;
+                }
+                Op::I64Const => {
+                    let Imm::I64(x) = instr.imm else {
+                        return Err(Trap::UnsupportedInstruction);
+                    };
+                    frame.push_i64(x);
+                    pc += 1;
+                    continue;
+                }
+                Op::LocalGet => {
+                    let i = local_index(instr)?;
+                    let v = *frame.locals.get(i).ok_or(Trap::StackUnderflow)?;
+                    frame.push(v);
+                    pc += 1;
+                    continue;
+                }
+                Op::LocalSet => {
+                    let i = local_index(instr)?;
+                    let v = frame.pop();
+                    *frame.locals.get_mut(i).ok_or(Trap::StackUnderflow)? = v;
+                    pc += 1;
+                    continue;
+                }
+                Op::LocalTee => {
+                    let i = local_index(instr)?;
+                    let v = *frame.vstack.last().ok_or(Trap::StackUnderflow)?;
+                    *frame.locals.get_mut(i).ok_or(Trap::StackUnderflow)? = v;
+                    pc += 1;
+                    continue;
+                }
+                Op::Block => {
+                    let bt = block_type(instr)?;
+                    let params = block_arity(ctx, bt, true);
+                    let arity = block_arity(ctx, bt, false);
+                    let stack_base = frame.stack_base(params as usize)?;
+                    frame
+                        .labels
+                        .push(plain_label(false, arity, body.end_of[pc] as usize + 1, stack_base));
+                    pc += 1;
+                    continue;
+                }
+                Op::Loop => {
+                    let bt = block_type(instr)?;
+                    let params = block_arity(ctx, bt, true);
+                    let stack_base = frame.stack_base(params as usize)?;
+                    frame
+                        .labels
+                        .push(plain_label(true, params, pc + 1, stack_base));
+                    pc += 1;
+                    continue;
+                }
+                Op::End => {
+                    frame.labels.pop();
+                    pc += 1;
+                    continue;
+                }
+                Op::BrIf => {
+                    if frame.pop_i32() != 0 {
+                        pc = frame.branch(label_imm(instr)?, store)?;
+                    } else {
+                        pc += 1;
+                    }
+                    continue;
+                }
+                Op::Br => {
+                    pc = frame.branch(label_imm(instr)?, store)?;
+                    continue;
+                }
+                Op::I32Load
+                | Op::I64Load
+                | Op::F32Load
+                | Op::F64Load
+                | Op::I32Load8S
+                | Op::I32Load8U
+                | Op::I32Load16S
+                | Op::I32Load16U
+                | Op::I64Load8S
+                | Op::I64Load8U
+                | Op::I64Load16S
+                | Op::I64Load16U
+                | Op::I64Load32S
+                | Op::I64Load32U
+                | Op::I32Store
+                | Op::I64Store
+                | Op::F32Store
+                | Op::F64Store
+                | Op::I32Store8
+                | Op::I32Store16
+                | Op::I64Store8
+                | Op::I64Store16
+                | Op::I64Store32
+                | Op::MemorySize
+                | Op::MemoryGrow => {
+                    exec_memory(frame, store, ctx.maps, instr)?;
+                    pc += 1;
+                    continue;
+                }
+                Op::StructGet | Op::StructGetS | Op::StructGetU => {
+                    let Imm::GcField { type_index, field } = instr.imm else {
+                        return Err(Trap::UnsupportedInstruction);
+                    };
+                    // The accessing module's type: a subtype's fields begin with its supertype's, so the
+                    // offsets it gives hold for the object's own (possibly another module's) type.
+                    let r = frame.pop();
+                    frame.push(gc_load(ctx.code, ctx.inst, store, r, type_index, field, 0, instr.op == Op::StructGetS)?);
+                    pc += 1;
+                    continue;
+                }
+                Op::StructSet => {
+                    let Imm::GcField { type_index, field } = instr.imm else {
+                        return Err(Trap::UnsupportedInstruction);
+                    };
+                    let v = frame.pop();
+                    let r = frame.pop();
+                    gc_store(ctx.code, ctx.inst, store, r, type_index, field, 0, v)?;
+                    pc += 1;
+                    continue;
+                }
+                Op::ArrayGet | Op::ArrayGetS | Op::ArrayGetU => {
+                    let Imm::GcType(ti) = instr.imm else {
+                        return Err(Trap::UnsupportedInstruction);
+                    };
+                    let index = frame.pop_i32() as u32 as usize;
+                    let r = frame.pop();
+                    frame.push(gc_load(ctx.code, ctx.inst, store, r, ti, 0, index, instr.op == Op::ArrayGetS)?);
+                    pc += 1;
+                    continue;
+                }
+                Op::ArraySet => {
+                    let Imm::GcType(ti) = instr.imm else {
+                        return Err(Trap::UnsupportedInstruction);
+                    };
+                    let v = frame.pop();
+                    let index = frame.pop_i32() as u32 as usize;
+                    let r = frame.pop();
+                    gc_store(ctx.code, ctx.inst, store, r, ti, 0, index, v)?;
+                    pc += 1;
+                    continue;
+                }
+                Op::I32Eq => cmp32!(0x46),
+                Op::I32Ne => cmp32!(0x47),
+                Op::I32LtS => cmp32!(0x48),
+                Op::I32LtU => cmp32!(0x49),
+                Op::I32GtS => cmp32!(0x4a),
+                Op::I32GtU => cmp32!(0x4b),
+                Op::I32LeS => cmp32!(0x4c),
+                Op::I32LeU => cmp32!(0x4d),
+                Op::I32GeS => cmp32!(0x4e),
+                Op::I32GeU => cmp32!(0x4f),
+                Op::I64Eq => cmp64!(0x51),
+                Op::I64Ne => cmp64!(0x52),
+                Op::I64LtS => cmp64!(0x53),
+                Op::I64LtU => cmp64!(0x54),
+                Op::I64GtS => cmp64!(0x55),
+                Op::I64GtU => cmp64!(0x56),
+                Op::I64LeS => cmp64!(0x57),
+                Op::I64LeU => cmp64!(0x58),
+                Op::I64GeS => cmp64!(0x59),
+                Op::I64GeU => cmp64!(0x5a),
+                Op::I32Add => bin32!(0x6a),
+                Op::I32Sub => bin32!(0x6b),
+                Op::I32Mul => bin32!(0x6c),
+                Op::I32And => bin32!(0x71),
+                Op::I32Or => bin32!(0x72),
+                Op::I32Xor => bin32!(0x73),
+                Op::I32Shl => bin32!(0x74),
+                Op::I32ShrS => bin32!(0x75),
+                Op::I32ShrU => bin32!(0x76),
+                Op::I64Add => bin64!(0x7c),
+                Op::I64Sub => bin64!(0x7d),
+                Op::I64Mul => bin64!(0x7e),
+                Op::I64And => bin64!(0x83),
+                Op::I64Or => bin64!(0x84),
+                Op::I64Xor => bin64!(0x85),
+                Op::I64Shl => bin64!(0x86),
+                Op::I64ShrS => bin64!(0x87),
+                Op::I64ShrU => bin64!(0x88),
+                Op::I32Eqz => {
+                    let v = frame.pop_i32();
+                    frame.push_i32(i32::from(v == 0));
+                    pc += 1;
+                    continue;
+                }
+                Op::I64Eqz => {
+                    let v = frame.pop_i64();
+                    frame.push_i32(i32::from(v == 0));
+                    pc += 1;
+                    continue;
+                }
+                Op::I64ExtendI32S => {
+                    let v = frame.pop_i32();
+                    frame.push_i64(i64::from(v));
+                    pc += 1;
+                    continue;
+                }
+                Op::I64ExtendI32U => {
+                    let v = frame.pop_i32();
+                    frame.push_i64(i64::from(v as u32));
+                    pc += 1;
+                    continue;
+                }
+                Op::I32WrapI64 => {
+                    let v = frame.pop_i64();
+                    frame.push_i32(v as i32);
+                    pc += 1;
+                    continue;
+                }
+                _ => {}
+            }
+            // The big match: every op the hot match above does not take.
+            match instr.op {
+                Op::Nop => pc += 1,
+                Op::Unreachable => return Err(Trap::Unreachable),
                 Op::Select | Op::SelectT => {
                     let c = frame.pop_i32();
                     let b = frame.pop();
@@ -3288,20 +3558,6 @@ fn run(
                 }
 
                 // --- Constants ---
-                Op::I32Const => {
-                    let Imm::I32(x) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    frame.push_i32(x);
-                    pc += 1;
-                }
-                Op::I64Const => {
-                    let Imm::I64(x) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    frame.push_i64(x);
-                    pc += 1;
-                }
                 Op::F32Const => {
                     let Imm::F32(bits) = instr.imm else {
                         return Err(Trap::UnsupportedInstruction);
@@ -3318,24 +3574,6 @@ fn run(
                 }
 
                 // --- Variables ---
-                Op::LocalGet => {
-                    let i = local_index(instr)?;
-                    let v = *frame.locals.get(i).ok_or(Trap::StackUnderflow)?;
-                    frame.push(v);
-                    pc += 1;
-                }
-                Op::LocalSet => {
-                    let i = local_index(instr)?;
-                    let v = frame.pop();
-                    *frame.locals.get_mut(i).ok_or(Trap::StackUnderflow)? = v;
-                    pc += 1;
-                }
-                Op::LocalTee => {
-                    let i = local_index(instr)?;
-                    let v = *frame.vstack.last().ok_or(Trap::StackUnderflow)?;
-                    *frame.locals.get_mut(i).ok_or(Trap::StackUnderflow)? = v;
-                    pc += 1;
-                }
                 Op::GlobalGet => {
                     let Imm::Global(gi) = instr.imm else {
                         return Err(Trap::UnsupportedInstruction);
@@ -3354,25 +3592,6 @@ fn run(
                 }
 
                 // --- Structured control flow ---
-                Op::Block => {
-                    let bt = block_type(instr)?;
-                    let params = block_arity(ctx, bt, true);
-                    let arity = block_arity(ctx, bt, false);
-                    let stack_base = frame.stack_base(params as usize)?;
-                    frame
-                        .labels
-                        .push(plain_label(false, arity, body.end_of[pc] as usize + 1, stack_base));
-                    pc += 1;
-                }
-                Op::Loop => {
-                    let bt = block_type(instr)?;
-                    let params = block_arity(ctx, bt, true);
-                    let stack_base = frame.stack_base(params as usize)?;
-                    frame
-                        .labels
-                        .push(plain_label(true, params, pc + 1, stack_base));
-                    pc += 1;
-                }
                 Op::If => {
                     let c = frame.pop_i32();
                     let bt = block_type(instr)?;
@@ -3394,10 +3613,6 @@ fn run(
                     }
                 }
                 Op::Else => pc = body.end_of[pc] as usize, // end of then-branch: skip to matching end
-                Op::End => {
-                    frame.labels.pop();
-                    pc += 1;
-                }
 
                 // --- Exception handling: try_table (exnref encoding) ---
                 Op::TryTable => {
@@ -3491,14 +3706,6 @@ fn run(
                         .ok_or(Trap::UncaughtException)?;
                     pc = frame.raise(store, &ctx.maps.tags, exn)?;
                 }
-                Op::Br => pc = frame.branch(label_imm(instr)?, store)?,
-                Op::BrIf => {
-                    if frame.pop_i32() != 0 {
-                        pc = frame.branch(label_imm(instr)?, store)?;
-                    } else {
-                        pc += 1;
-                    }
-                }
                 Op::BrTable => {
                     let Imm::BrTable(bt) = &instr.imm else {
                         return Err(Trap::UnsupportedInstruction);
@@ -3552,34 +3759,6 @@ fn run(
                 }
 
                 // --- Linear memory (loads/stores, size/grow) ---
-                Op::I32Load
-                | Op::I64Load
-                | Op::F32Load
-                | Op::F64Load
-                | Op::I32Load8S
-                | Op::I32Load8U
-                | Op::I32Load16S
-                | Op::I32Load16U
-                | Op::I64Load8S
-                | Op::I64Load8U
-                | Op::I64Load16S
-                | Op::I64Load16U
-                | Op::I64Load32S
-                | Op::I64Load32U
-                | Op::I32Store
-                | Op::I64Store
-                | Op::F32Store
-                | Op::F64Store
-                | Op::I32Store8
-                | Op::I32Store16
-                | Op::I64Store8
-                | Op::I64Store16
-                | Op::I64Store32
-                | Op::MemorySize
-                | Op::MemoryGrow => {
-                    exec_memory(frame, store, ctx.maps, instr)?;
-                    pc += 1;
-                }
                 Op::MemoryCopy => {
                     exec_memory_copy(frame, store, ctx.maps, instr)?;
                     pc += 1;
@@ -4086,35 +4265,6 @@ fn run(
                     frame.push(d);
                     pc += 1;
                 }
-                Op::StructGet | Op::StructGetS | Op::StructGetU => {
-                    let Imm::GcField { type_index, field } = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let idx = gc_object_index(store, frame.pop())?;
-                    // The accessing module's type: a subtype's fields begin with its supertype's, so the
-                    // offsets it gives hold for the object's own (possibly another module's) type.
-                    let fs = ctx.module.struct_fields(type_index).ok_or(Trap::UndefinedType)?;
-                    let storage = fs.get(field as usize).ok_or(Trap::GcOutOfBounds)?.storage;
-                    let at = struct_field_range(fs, field as usize).ok_or(Trap::GcOutOfBounds)?;
-                    let slot = store.gc_heap[idx].data.get(at).ok_or(Trap::GcOutOfBounds)?;
-                    let v = read_slot(slot, storage, &store.wide_hosts);
-                    frame.push(unpack_field(storage, v, instr.op == Op::StructGetS));
-                    pc += 1;
-                }
-                Op::StructSet => {
-                    let Imm::GcField { type_index, field } = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let v = frame.pop();
-                    let idx = gc_object_index(store, frame.pop())?;
-                    let fs = ctx.module.struct_fields(type_index).ok_or(Trap::UndefinedType)?;
-                    let storage = fs.get(field as usize).ok_or(Trap::GcOutOfBounds)?.storage;
-                    let at = struct_field_range(fs, field as usize).ok_or(Trap::GcOutOfBounds)?;
-                    let Pools { gc_heap, wide_hosts, .. } = store;
-                    let slot = gc_heap[idx].data.get_mut(at).ok_or(Trap::GcOutOfBounds)?;
-                    write_slot(slot, storage, pack_field(storage, v), wide_hosts);
-                    pc += 1;
-                }
 
                 // --- WasmGC: array objects ---
                 Op::ArrayNew => {
@@ -4154,33 +4304,6 @@ fn run(
                     frame.vstack.truncate(base);
                     let r = alloc_values(store, ctx.module, ctx.inst, type_index, &obj)?;
                     frame.push(r);
-                    pc += 1;
-                }
-                Op::ArrayGet | Op::ArrayGetS | Op::ArrayGetU => {
-                    let Imm::GcType(ti) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let f = ctx.module.array_field(ti).ok_or(Trap::UndefinedType)?;
-                    let index = frame.pop_i32() as u32 as usize;
-                    let idx = gc_object_index(store, frame.pop())?;
-                    let data = &store.gc_heap[idx].data;
-                    let at = array_elem_range(data, gc_storage_bytes(f.storage), index).ok_or(Trap::GcOutOfBounds)?;
-                    let v = read_slot(&data[at], f.storage, &store.wide_hosts);
-                    frame.push(unpack_field(f.storage, v, instr.op == Op::ArrayGetS));
-                    pc += 1;
-                }
-                Op::ArraySet => {
-                    let Imm::GcType(ti) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let f = ctx.module.array_field(ti).ok_or(Trap::UndefinedType)?;
-                    let v = frame.pop();
-                    let index = frame.pop_i32() as u32 as usize;
-                    let idx = gc_object_index(store, frame.pop())?;
-                    let Pools { gc_heap, wide_hosts, .. } = store;
-                    let data = &mut gc_heap[idx].data;
-                    let at = array_elem_range(data, gc_storage_bytes(f.storage), index).ok_or(Trap::GcOutOfBounds)?;
-                    write_slot(&mut data[at], f.storage, pack_field(f.storage, v), wide_hosts);
                     pc += 1;
                 }
                 Op::ArrayLen => {
@@ -4900,18 +5023,6 @@ fn pack_field(storage: StorageType, v: Value) -> Value {
     }
 }
 
-/// Widen a stored field value back to an i32 slot: `_s` sign-extends a packed field, `_u`
-/// zero-extends; an unpacked field is verbatim.
-fn unpack_field(storage: StorageType, v: Value, signed: bool) -> Value {
-    match storage {
-        StorageType::Val(_) => v,
-        StorageType::I8 if signed => i32_value(i32::from(v as u8 as i8)),
-        StorageType::I8 => i32_value(i32::from(v as u8)),
-        StorageType::I16 if signed => i32_value(i32::from(v as u16 as i16)),
-        StorageType::I16 => i32_value(i32::from(v as u16)),
-    }
-}
-
 /// The default slot for a field/element of `storage` at `*.new_default` (null for a ref, else 0).
 fn default_field(storage: StorageType) -> Value {
     if storage.unpacked().is_ref() {
@@ -4947,6 +5058,7 @@ fn object_descriptor(code: &[InstanceData], store: &Pools, idx: usize) -> Option
 
 /// The element count of array object `idx`: its bytes over its element width, which its OWN type gives
 /// (`array.len` names no type, and the object may be another module's).
+#[inline(never)]
 fn array_len(code: &[InstanceData], store: &Pools, idx: usize) -> Result<usize> {
     let obj = &store.gc_heap[idx];
     let owner = &code.get(obj.owner as usize).ok_or(Trap::UndefinedType)?.module;
@@ -5005,6 +5117,7 @@ struct TailCall {
 /// [`ResourceLimits::max_gc_bytes`] (letter H47, 5.0.0) — since W15 (5.0.2) [`GC_HEADER_BYTES`] plus
 /// exactly the bytes `data` holds for its fields. An array whose length the guest chooses is checked with [`gc_admit`] BEFORE its
 /// bytes are built, by the caller.
+#[inline(never)]
 fn alloc_object(store: &mut Pools, module: &Module, owner: usize, type_index: u32, n: usize, data: Box<[u8]>) -> Result<Value> {
     let bytes = gc_object_bytes(module, type_index, n);
     gc_admit(store, bytes)?;
@@ -5018,6 +5131,7 @@ fn alloc_object(store: &mut Pools, module: &Module, owner: usize, type_index: u3
 /// narrowed by [`pack_field`]): a struct's fields in order, plus its descriptor as one more value when the
 /// type has one; an array's elements. For the small objects — `struct.new`, `array.new_fixed`, an element
 /// segment's run: a guest-sized `array.new` builds its bytes directly ([`filled_array`]).
+#[inline(never)]
 fn alloc_values(store: &mut Pools, module: &Module, owner: usize, type_index: u32, vals: &[Value]) -> Result<Value> {
     match module.comp_types.get(type_index as usize) {
         Some(crate::module::CompType::Struct(fs)) => {
@@ -5051,6 +5165,7 @@ fn alloc_values(store: &mut Pools, module: &Module, owner: usize, type_index: u3
 /// The bytes of an array of `len` elements, each `v` (already narrowed by [`pack_field`]): the element is
 /// encoded once and repeated, so a guest-sized `array.new` never holds a 16-byte `Value` per element. The
 /// caller has admitted the size ([`gc_admit`]), which bounds `len × width`.
+#[inline(never)]
 fn filled_array(wide: &mut WideHosts, storage: StorageType, len: usize, v: Value) -> Box<[u8]> {
     let w = gc_storage_bytes(storage);
     let mut one = [0u8; 16];
@@ -5065,6 +5180,11 @@ fn filled_array(wide: &mut WideHosts, storage: StorageType, len: usize, v: Value
 /// descriptor is a struct). Uncharged, as the contract with wazmrt has it (W15 § 11).
 const DESC_STORAGE: StorageType = StorageType::Val(crate::types::ValType::STRUCTREF);
 
+// ⚠️ The GC storage helpers (`alloc_object`, `alloc_values`, `filled_array`, `encode_ref`, `decode_ref`, `write_slot`,
+// `read_slot`, `array_len`, the accessors `gc_load` / `gc_store`) are `#[inline(never)]`. Inlined into `run`'s
+// dispatch they slowed the steady loop, which runs none of them, by ~4% (bench `sum(1e7)`, interleaved, win-x64:
+// 394 → 378 Mops/s against the commit before W15); out of line it ran at 438, and the GC loops 1-6% faster than
+// inlined (release step 1a for 5.0.2).
 /// How a reference field's value is laid out in its 8 bytes (W15): by the field's hierarchy, which
 /// subtyping never changes, so the layout chosen from the accessing module's type is right for an object
 /// another module allocated.
@@ -5122,6 +5242,7 @@ const HOST_WIDE: u64 = 3 << 62;
 const LOW_62: u64 = (1 << 62) - 1;
 
 /// A reference value → its 8 stored bytes' integer (W15 design § 2).
+#[inline(never)]
 fn encode_ref(layout: RefLayout, v: Value, wide: &mut WideHosts) -> u64 {
     if v == NULL_REF {
         return u64::MAX;
@@ -5140,6 +5261,7 @@ fn encode_ref(layout: RefLayout, v: Value, wide: &mut WideHosts) -> u64 {
 }
 
 /// The stored integer → the reference value [`encode_ref`] was given.
+#[inline(never)]
 fn decode_ref(layout: RefLayout, w: u64, wide: &WideHosts) -> Value {
     if w == u64::MAX {
         return NULL_REF;
@@ -5159,6 +5281,7 @@ fn decode_ref(layout: RefLayout, w: u64, wide: &WideHosts) -> Value {
 }
 
 /// Store `v` (already narrowed by [`pack_field`]) into `slot`, which is exactly the field's width.
+#[inline(never)]
 fn write_slot(slot: &mut [u8], storage: StorageType, v: Value, wide: &mut WideHosts) {
     match ref_layout(storage) {
         Some(layout) => slot.copy_from_slice(&encode_ref(layout, v, wide).to_le_bytes()),
@@ -5170,7 +5293,8 @@ fn write_slot(slot: &mut [u8], storage: StorageType, v: Value, wide: &mut WideHo
 }
 
 /// Read a field's value back out of `slot` (its width), as [`pack_field`] would have left it: a packed
-/// field zero-extended (then [`unpack_field`] widens it for `_s`/`_u`), a reference decoded.
+/// field zero-extended, a reference decoded. (`struct.get` / `array.get` read through [`gc_load`].)
+#[inline(never)]
 fn read_slot(slot: &[u8], storage: StorageType, wide: &WideHosts) -> Value {
     match ref_layout(storage) {
         Some(layout) => {
@@ -5186,18 +5310,140 @@ fn read_slot(slot: &[u8], storage: StorageType, wide: &WideHosts) -> Value {
     }
 }
 
-/// The byte range of struct field `field` in an object of type `fs`, or `None` past the fields.
-fn struct_field_range(fs: &[crate::module::FieldType], field: usize) -> Option<core::ops::Range<usize>> {
-    let f = fs.get(field)?;
-    let at: usize = fs[..field].iter().map(|f| gc_storage_bytes(f.storage)).sum();
-    Some(at..at + gc_storage_bytes(f.storage))
+/// A GC field's or element's place: its byte offset in the object (an array's is 0, the element index
+/// scaling by the width) and how it is stored. One per struct field, one per array type
+/// ([`InstanceData::gc_slots`]).
+#[derive(Clone, Copy)]
+struct Slot {
+    off: u32,
+    kind: SlotKind,
 }
 
-/// The byte range of array element `index` (width `w`) in `data`, or `None` out of bounds.
-fn array_elem_range(data: &[u8], w: usize, index: usize) -> Option<core::ops::Range<usize>> {
-    let at = index.checked_mul(w)?;
-    let end = at.checked_add(w)?;
-    (end <= data.len()).then_some(at..end)
+/// How a slot is stored: its width, and for a reference its layout ([`RefLayout`]).
+#[derive(Clone, Copy)]
+enum SlotKind {
+    I8,
+    I16,
+    B4,
+    B8,
+    B16,
+    Ref(RefLayout),
+}
+
+impl SlotKind {
+    fn of(storage: StorageType) -> SlotKind {
+        match (storage, ref_layout(storage)) {
+            (StorageType::I8, _) => SlotKind::I8,
+            (StorageType::I16, _) => SlotKind::I16,
+            (_, Some(l)) => SlotKind::Ref(l),
+            _ => match gc_storage_bytes(storage) {
+                4 => SlotKind::B4,
+                8 => SlotKind::B8,
+                _ => SlotKind::B16,
+            },
+        }
+    }
+
+    fn width(self) -> usize {
+        match self {
+            SlotKind::I8 => 1,
+            SlotKind::I16 => 2,
+            SlotKind::B4 => 4,
+            SlotKind::B8 | SlotKind::Ref(_) => 8,
+            SlotKind::B16 => 16,
+        }
+    }
+}
+
+/// Every type's slots in `module`, by type index ([`InstanceData::gc_slots`]): a struct's fields at the
+/// running sum of the earlier fields' widths, an array's element, nothing for a function type.
+fn gc_slots(module: &Module) -> Box<[Box<[Slot]>]> {
+    module
+        .comp_types
+        .iter()
+        .map(|ct| match ct {
+            crate::module::CompType::Struct(fs) => {
+                let mut off = 0u32;
+                fs.iter()
+                    .map(|f| {
+                        let kind = SlotKind::of(f.storage);
+                        let s = Slot { off, kind };
+                        off = off.saturating_add(kind.width() as u32);
+                        s
+                    })
+                    .collect()
+            }
+            crate::module::CompType::Array(f) => Box::from([Slot { off: 0, kind: SlotKind::of(f.storage) }]),
+            _ => Box::default(),
+        })
+        .collect()
+}
+
+/// The slot of field `field` of type `ti` in instance `inst` (element 0 for an array type).
+#[inline]
+fn gc_slot(code: &[InstanceData], inst: usize, ti: u32, field: u32) -> Result<Slot> {
+    let slots = code.get(inst).and_then(|d| d.gc_slots.get(ti as usize)).ok_or(Trap::UndefinedType)?;
+    slots.get(field as usize).copied().ok_or(Trap::GcOutOfBounds)
+}
+
+/// The byte offset of element `index` of `slot` in an object of `len` bytes, or `None` out of bounds.
+#[inline]
+fn slot_at(slot: Slot, index: usize, len: usize) -> Option<usize> {
+    let w = slot.kind.width();
+    let at = index.checked_mul(w)?.checked_add(slot.off as usize)?;
+    (at.checked_add(w)? <= len).then_some(at)
+}
+
+/// The `N` bytes of `d` at `at` (the caller has bounds-checked them).
+#[inline]
+fn take<const N: usize>(d: &[u8], at: usize) -> [u8; N] {
+    let mut b = [0u8; N];
+    b.copy_from_slice(&d[at..at + N]);
+    b
+}
+
+/// `struct.get*` / `array.get*`: field `field` of type `ti` (element `index` of an array) of the object
+/// `r` references, as the running instance `inst` reads it, widened as the instruction asks (`signed` for
+/// `_s`; a packed field otherwise zero-extends). The whole access is one call, so `run` keeps only a pop
+/// and a push per arm (see the note above [`RefLayout`]).
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn gc_load(code: &[InstanceData], inst: usize, store: &Pools, r: Value, ti: u32, field: u32, index: usize, signed: bool) -> Result<Value> {
+    let idx = gc_object_index(store, r)?;
+    let slot = gc_slot(code, inst, ti, field)?;
+    let d = &store.gc_heap[idx].data;
+    let at = slot_at(slot, index, d.len()).ok_or(Trap::GcOutOfBounds)?;
+    Ok(match slot.kind {
+        SlotKind::I8 if signed => i32_value(i32::from(d[at] as i8)),
+        SlotKind::I8 => i32_value(i32::from(d[at])),
+        SlotKind::I16 if signed => i32_value(i32::from(i16::from_le_bytes(take(d, at)))),
+        SlotKind::I16 => i32_value(i32::from(u16::from_le_bytes(take(d, at)))),
+        SlotKind::B4 => Value::from(u32::from_le_bytes(take(d, at))),
+        SlotKind::B8 => Value::from(u64::from_le_bytes(take(d, at))),
+        SlotKind::B16 => u128::from_le_bytes(take(d, at)),
+        SlotKind::Ref(l) => decode_ref(l, u64::from_le_bytes(take(d, at)), &store.wide_hosts),
+    })
+}
+
+/// `struct.set` / `array.set`: store `v` into field `field` of type `ti` (element `index` of an array) of
+/// the object `r` references, narrowed to the field's width; one call, as [`gc_load`].
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn gc_store(code: &[InstanceData], inst: usize, store: &mut Pools, r: Value, ti: u32, field: u32, index: usize, v: Value) -> Result<()> {
+    let idx = gc_object_index(store, r)?;
+    let slot = gc_slot(code, inst, ti, field)?;
+    let Pools { gc_heap, wide_hosts, .. } = store;
+    let d = &mut gc_heap[idx].data;
+    let at = slot_at(slot, index, d.len()).ok_or(Trap::GcOutOfBounds)?;
+    match slot.kind {
+        SlotKind::I8 => d[at] = v as u8,
+        SlotKind::I16 => d[at..at + 2].copy_from_slice(&(v as u16).to_le_bytes()),
+        SlotKind::B4 => d[at..at + 4].copy_from_slice(&(v as u32).to_le_bytes()),
+        SlotKind::B8 => d[at..at + 8].copy_from_slice(&(v as u64).to_le_bytes()),
+        SlotKind::B16 => d[at..at + 16].copy_from_slice(&v.to_le_bytes()),
+        SlotKind::Ref(l) => d[at..at + 8].copy_from_slice(&encode_ref(l, v, wide_hosts).to_le_bytes()),
+    }
+    Ok(())
 }
 
 /// The type index of a *defined* function (for a funcref `ref.cast` to a concrete func type);
@@ -6977,6 +7223,7 @@ fn exec_atomic(frame: &mut Frame, store: &mut Pools, maps: &IndexMaps, at: crate
     Ok(())
 }
 
+#[inline]
 fn cmp_i32(op: u8, a: i32, b: i32) -> bool {
     let (ua, ub) = (a as u32, b as u32);
     match op {
@@ -6993,6 +7240,7 @@ fn cmp_i32(op: u8, a: i32, b: i32) -> bool {
     }
 }
 
+#[inline]
 fn cmp_i64(op: u8, a: i64, b: i64) -> bool {
     let (ua, ub) = (a as u64, b as u64);
     match op {
@@ -7009,6 +7257,7 @@ fn cmp_i64(op: u8, a: i64, b: i64) -> bool {
     }
 }
 
+#[inline]
 fn bin_i32(op: u8, a: i32, b: i32) -> Result<i32> {
     let (ua, ub) = (a as u32, b as u32);
     Ok(match op {
@@ -7059,6 +7308,7 @@ fn bin_i32(op: u8, a: i32, b: i32) -> Result<i32> {
     })
 }
 
+#[inline]
 fn bin_i64(op: u8, a: i64, b: i64) -> Result<i64> {
     let (ua, ub) = (a as u64, b as u64);
     Ok(match op {
@@ -9531,6 +9781,101 @@ mod tests {
         assert!(took < std::time::Duration::from_secs(3), "400,000 stores took {took:?}");
     }
 
+    /// W14: every op the hot dispatch computes itself gives Rust's own answer for edge operands. The hot
+    /// arms call the same helpers as `exec_numeric`, so what is new — and checked here, against plain Rust
+    /// arithmetic — is each arm's opcode constant, its operand order and its result type. A swapped
+    /// constant (`i32.lt_s` computed as `lt_u`) fails here.
+    #[test]
+    fn the_hot_numeric_ops_compute_what_rust_computes() {
+        type B32 = fn(i32, i32) -> i32;
+        type B64 = fn(i64, i64) -> i64;
+        let b32: [(&str, B32); 19] = [
+            ("i32.add", |a, b| a.wrapping_add(b)),
+            ("i32.sub", |a, b| a.wrapping_sub(b)),
+            ("i32.mul", |a, b| a.wrapping_mul(b)),
+            ("i32.and", |a, b| a & b),
+            ("i32.or", |a, b| a | b),
+            ("i32.xor", |a, b| a ^ b),
+            ("i32.shl", |a, b| a.wrapping_shl(b as u32)),
+            ("i32.shr_s", |a, b| a.wrapping_shr(b as u32)),
+            ("i32.shr_u", |a, b| (a as u32).wrapping_shr(b as u32) as i32),
+            ("i32.eq", |a, b| i32::from(a == b)),
+            ("i32.ne", |a, b| i32::from(a != b)),
+            ("i32.lt_s", |a, b| i32::from(a < b)),
+            ("i32.lt_u", |a, b| i32::from((a as u32) < (b as u32))),
+            ("i32.gt_s", |a, b| i32::from(a > b)),
+            ("i32.gt_u", |a, b| i32::from((a as u32) > (b as u32))),
+            ("i32.le_s", |a, b| i32::from(a <= b)),
+            ("i32.le_u", |a, b| i32::from((a as u32) <= (b as u32))),
+            ("i32.ge_s", |a, b| i32::from(a >= b)),
+            ("i32.ge_u", |a, b| i32::from((a as u32) >= (b as u32))),
+        ];
+        let b64: [(&str, B64); 19] = [
+            ("i64.add", |a, b| a.wrapping_add(b)),
+            ("i64.sub", |a, b| a.wrapping_sub(b)),
+            ("i64.mul", |a, b| a.wrapping_mul(b)),
+            ("i64.and", |a, b| a & b),
+            ("i64.or", |a, b| a | b),
+            ("i64.xor", |a, b| a ^ b),
+            ("i64.shl", |a, b| a.wrapping_shl(b as u32)),
+            ("i64.shr_s", |a, b| a.wrapping_shr(b as u32)),
+            ("i64.shr_u", |a, b| (a as u64).wrapping_shr(b as u32) as i64),
+            ("i64.eq", |a, b| i64::from(a == b)),
+            ("i64.ne", |a, b| i64::from(a != b)),
+            ("i64.lt_s", |a, b| i64::from(a < b)),
+            ("i64.lt_u", |a, b| i64::from((a as u64) < (b as u64))),
+            ("i64.gt_s", |a, b| i64::from(a > b)),
+            ("i64.gt_u", |a, b| i64::from((a as u64) > (b as u64))),
+            ("i64.le_s", |a, b| i64::from(a <= b)),
+            ("i64.le_u", |a, b| i64::from((a as u64) <= (b as u64))),
+            ("i64.ge_s", |a, b| i64::from(a >= b)),
+            ("i64.ge_u", |a, b| i64::from((a as u64) >= (b as u64))),
+        ];
+        let is_cmp = |n: &str| ["eq", "ne", "lt_", "gt_", "le_", "ge_"].iter().any(|c| n.contains(c));
+        let mut src = String::from("(module\n");
+        for (n, _) in &b32 {
+            src += &format!("(func (export \"{n}\") (param i32 i32) (result i32) ({n} (local.get 0) (local.get 1)))\n");
+        }
+        for (n, _) in &b64 {
+            let r = if is_cmp(n) { "i32" } else { "i64" };
+            src += &format!("(func (export \"{n}\") (param i64 i64) (result {r}) ({n} (local.get 0) (local.get 1)))\n");
+        }
+        src += r#"(func (export "i32.eqz") (param i32) (result i32) (i32.eqz (local.get 0)))
+            (func (export "i64.eqz") (param i64) (result i32) (i64.eqz (local.get 0)))
+            (func (export "i64.extend_i32_s") (param i32) (result i64) (i64.extend_i32_s (local.get 0)))
+            (func (export "i64.extend_i32_u") (param i32) (result i64) (i64.extend_i32_u (local.get 0)))
+            (func (export "i32.wrap_i64") (param i64) (result i32) (i32.wrap_i64 (local.get 0))))"#;
+        let mut inst = Instance::new(wat_module(&src)).unwrap();
+        let v32 = [0, 1, -1, 2, 31, 32, 33, 7, i32::MIN, i32::MAX, 0x5555_5555, -0x1234_5678];
+        let v64 = [0, 1, -1, 2, 63, 64, 65, 7, i64::MIN, i64::MAX, 0x5555_5555_5555_5555, -0x1234_5678_9abc];
+        for (n, f) in &b32 {
+            for &a in &v32 {
+                for &b in &v32 {
+                    let got = as_i32(inst.invoke(n, &[i32_value(a), i32_value(b)]).unwrap()[0]);
+                    assert_eq!(got, f(a, b), "{n} {a} {b}");
+                }
+            }
+        }
+        for (n, f) in &b64 {
+            for &a in &v64 {
+                for &b in &v64 {
+                    let r = inst.invoke(n, &[i64_value(a), i64_value(b)]).unwrap()[0];
+                    let got = if is_cmp(n) { i64::from(as_i32(r)) } else { as_i64(r) };
+                    assert_eq!(got, f(a, b), "{n} {a} {b}");
+                }
+            }
+        }
+        for &a in &v32 {
+            assert_eq!(as_i32(inst.invoke("i32.eqz", &[i32_value(a)]).unwrap()[0]), i32::from(a == 0));
+            assert_eq!(as_i64(inst.invoke("i64.extend_i32_s", &[i32_value(a)]).unwrap()[0]), i64::from(a));
+            assert_eq!(as_i64(inst.invoke("i64.extend_i32_u", &[i32_value(a)]).unwrap()[0]), i64::from(a as u32));
+        }
+        for &a in &v64 {
+            assert_eq!(as_i32(inst.invoke("i64.eqz", &[i64_value(a)]).unwrap()[0]), i32::from(a == 0));
+            assert_eq!(as_i32(inst.invoke("i32.wrap_i64", &[i64_value(a)]).unwrap()[0]), a as i32);
+        }
+    }
+
     /// W15 (5.0.2): an object holds exactly the bytes it is charged for its fields — the declared widths
     /// — and no 16-byte slot per field. Inverted (a `Vec<Value>`), the struct holds 8 × 16 and the array
     /// 100 × 16.
@@ -9973,6 +10318,36 @@ mod backtrace_tests {
         // Only the `unreachable` after the handler — NOT the two frames the throw unwound through.
         let frames: Vec<u32> = store.backtrace().iter().map(|f| f.func_index).collect();
         assert_eq!(frames, vec![1], "the caught throw's frames must have been discarded");
+    }
+
+    /// W14: a trap raised by an op the hot dispatch handles reports that op's own offset, as the big
+    /// match did — a load past the memory inside a hot loop, and a `struct.get` of null. The expected
+    /// offset is found in the module's bytes (the op's unique encoding), not taken from the runtime.
+    #[test]
+    fn a_trap_in_a_hot_op_reports_its_own_offset() {
+        fn at(bytes: &[u8], needle: &[u8]) -> u32 {
+            let hits: Vec<usize> = (0..bytes.len()).filter(|&i| bytes[i..].starts_with(needle)).collect();
+            assert_eq!(hits.len(), 1, "{needle:02x?} must occur once");
+            hits[0] as u32
+        }
+        let src = br#"(module (memory 1)
+            (type $s (struct (field i32)))
+            (func (export "walk") (local $a i32)
+              (loop $l
+                (drop (i32.load offset=7 align=1 (local.get $a)))
+                (local.set $a (i32.add (local.get $a) (i32.const 4096)))
+                (br $l)))
+            (func (export "null") (result i32) (struct.get $s 0 (ref.null $s))))"#;
+        let bytes = crate::wat::assemble(src).unwrap();
+        let (mut store, id) = store_with(src);
+        let walk = func_index(&store, id, "walk");
+        assert_eq!(store.invoke_index(id, walk, &[]), Err(Trap::MemoryOutOfBounds));
+        // i32.load: 0x28, align 0, offset 7
+        assert_eq!(store.backtrace()[0].offset, at(&bytes, &[0x28, 0x00, 0x07]));
+        let null = func_index(&store, id, "null");
+        assert_eq!(store.invoke_index(id, null, &[]), Err(Trap::NullReference));
+        // struct.get $s 0: 0xfb 0x02, type 0, field 0
+        assert_eq!(store.backtrace()[0].offset, at(&bytes, &[0xfb, 0x02, 0x00, 0x00]));
     }
 
     /// Names come from the name section when there is one.
