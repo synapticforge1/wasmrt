@@ -1,12 +1,12 @@
 # STATE: wasmrt
 
-Updated: 2026-12-04, 5.0.2 RELEASED (read back); since: the 64-byte function alignment dropped (owner)
+Updated: 2026-12-04, 5.0.3 in release: review complete (`a837887`), notes written; next the bump and `release.ts`
 
 ## Version
 - Released: 5.0.2 on 2026-12-04 (UTC); tag `v5.0.2` on `a7b402c`, crates.io ×3 (trusted publishing), Release page
   by CI (run `47388905330`); read back as a user (`cargo install wasmrt --version 5.0.2` → `wasmrt 5.0.2 (abi 1)`);
   released surface `ac900c1`
-- Previous: 5.0.1 on 2026-12-02. Working branch: `main`. Unreleased: the alignment flag dropped (a patch by the floor)
+- Previous: 5.0.1 on 2026-12-02. Working branch: `main`. In release: 5.0.3, the alignment flag dropped
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -26,17 +26,17 @@ Updated: 2026-12-04, 5.0.2 RELEASED (read back); since: the 64-byte function ali
 ## Review
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md.
   Earlier reviews (W12, W13, 5.0.0) are in release.md and review-issues.md.
-- The 5.0.1 review over `v5.0.0..85bc877` (owner, 2026-12-02: "release"; branch `review-5.0.1`, deleted after the
-  fast-forward): EMPTY in all five; full suite 1 failed at the licence copies (L1), fixed `2801ab0`, re-review EMPTY,
-  full suite 2 PASSED on win-x64 and linux-x64 (gate 23 / 23 both). `Review complete: 2801ab0`
 - The 5.0.2 review over `v5.0.1..379398c` (owner, 2026-12-04: "release"): B1, B2, H1 fixed (`8a3eb4f`), re-review
   EMPTY, full suite green; S1 (release step 1a) led to the GC slots and W14 (owner), reviewed `8a3eb4f..6f3d463`: EMPTY
   in all five; full suite PASSED on win-x64 and linux-x64 (gate 24 / 24, 665 / 0 / 1 both). `Review complete: 6f3d463`
+- The 5.0.3 review over `v5.0.2..a837887` (the alignment flag): EMPTY in all five; full suite PASSED on both (gate
+  24 / 24, 665 / 0 / 1). `Review complete: a837887`
 
 ## Next
-1. Release 5.0.3 (owner, 2026-12-04: "release"): the 64-byte function alignment dropped (open-work.md "Align"); review
-   of `v5.0.2..`, full suite, notes, bump. Then the below-floor review notes I2-I10 (owner: "we will need to fix" them).
-   Letter C63 (wasmrt → wazmrt): the descriptor slot's charge (workspace edit, uncommitted there)
+1. Release 5.0.3 (owner, 2026-12-04: "release"): review EMPTY, full suite green both, notes written; next the notes
+   re-review, bump, `release.ts`. Then the below-floor notes I2-I10 and N1 (owner: "we will need to fix" them).
+   Letters (workspace edits, uncommitted there): C63 (the descriptor slot's charge); C64 (owner, 2026-12-04: wasmrt
+   takes the contract's pen — "this project is now ahead of wazmrt and should drive the contract now"; handover after v47)
 2. Letter H47: wasmrt released steps 1-3 in 5.0.0; wazmrt's part is left (the workspace's sweep); C62's wasmrt bullet
    marked released (workspace edit, uncommitted there)
 3. `interop.md`: contract v46, mirrored 2026-12-02 (12 files byte-identical in both); wazmrt holds the pen.

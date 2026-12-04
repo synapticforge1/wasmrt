@@ -46,6 +46,8 @@ plus the size and speed numbers that decide inclusion. Detail:
   `many_distinct_wide_host_addresses_are_stored_quickly`, W14's `the_hot_numeric_ops_compute_what_rust_computes` and
   `a_trap_in_a_hot_op_reports_its_own_offset`; `a_huge_array_is_refused_before_it_is_allocated` a `v128` array again,
   B2); 5.0.1's tests 90 / 0; S2, S1 / S3 floors patch vs v5.0.1; gate 24 / 24 both (+ `binary-paths.ts`).
+  🔁 5.0.3 (2026-12-04, `a837887`, the alignment flag dropped): **665 / 0 / 1 ignored** on both; 5.0.2's tests 90 / 0;
+  S2, S1 / S3 floors patch vs v5.0.2; gate 24 / 24 both.
 - 🔒 Every review starts by rebuilding the C ABI and running its gate (review-process.md §1a, owner 2026-11-30).
 - Self-tests: privacy gate 33, review gate 30, bump 14, previous-tests cleanup 9, release record 40, release page 55,
   crates.io 53, versions 23; `licence-copies.ts` checks 6 files in each of 3 crates. Counts in the dated sections

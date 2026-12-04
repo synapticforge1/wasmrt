@@ -29,6 +29,29 @@ round N, date."; no release was made under that rule.)* Releases before 2026-11-
 
 ## Release History
 
+### 5.0.3 — 2026-12-04 — smaller builds: the 64-byte function alignment dropped
+
+A patch release (owner, 2026-12-04: "Drop it", then "release"). `.cargo/config.toml` loses W9's
+`-align-all-functions=6` on the three x86-64 host tables (`98082ff`): measured with and without on both hosts, level
+on win-x64, level or faster on linux-x64. No code change; public API unchanged (surface current).
+
+Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)
+Tested on: Ubuntu 26.04.1 LTS under WSL (`linux-x64`)
+Other platforms: not yet tested.
+
+- **Review:** the five-class review over `v5.0.2..a837887`: EMPTY in all five (one below-floor note, N1: the gate's
+  RUSTFLAGS warning names only the path flag). `Review complete: a837887`.
+- **Platforms verified** (nightly `708c94ef0`, `a837887`, 2026-12-04):
+  - `win-x64`: gate 24 / 24, workspace 665 / 0 / 1 ignored, 5.0.2's tests 90 / 0, C gate, binary-paths PASSED, Miri
+    PASSED, S2 64,603 / 0 / 0 over 288 (0 regressed), carry-forward vs v5.0.2 floor patch (S1) and over wasmtk's corpus
+    (S3) floor patch.
+  - `linux-x64`: the same, every count equal.
+- **Checklist:** floor PATCH by the API (surface unchanged) and by behaviour (S1 / S3). Size (5.0.2 → 5.0.3, win-x64):
+  CLI 1,084,928 → 1,046,528 B (−3.5%), DLL 713,216 → 685,056 B (−3.9%); linux-x64 CLI 1,161,424 → 1,119,632 B, `.so`
+  772,272 → 740,592 B. Speed (process CPU ms, median of 9 interleaved, with → without): win-x64 sum 1,297 / 1,312,
+  mem 1,766 / 1,750, fib 453 / 453, struct 453 / 469, array 594 / 578; linux-x64 sum 1,602 / 1,611, mem 2,384 / 2,093,
+  fib 499 / 495, struct 576 / 538, array 668 / 650.
+
 ### 5.0.2 — 2026-12-04 — GC fields at their declared widths, faster interpretation, "unknown type" where wasm-tools reports it
 
 A patch release (owner, 2026-12-04: "We will release these fixes in the patch 5.0.2", then "release"; during the

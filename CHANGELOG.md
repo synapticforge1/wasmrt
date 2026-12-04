@@ -19,6 +19,17 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ## [Unreleased]
 
+## [5.0.3] — 2026-12-04 — smaller builds: the 64-byte function alignment dropped
+
+Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)
+Tested on: Ubuntu 26.04.1 LTS under WSL (`linux-x64`)
+Other platforms: not yet tested.
+
+A patch release with no code change: builds from this repository drop 5.0.0's 64-byte function alignment, which
+5.0.2's faster dispatch made unnecessary. The public API and every result are unchanged: the spec testsuite passes
+64,603 / 0 / 0 over 288 files on both platforms above, no module changes verdict in the behaviour corpus or over
+wasmtk's corpus, and 5.0.2's integration tests pass against this release (90 / 0).
+
 ### Changed
 
 - **Builds from this repository no longer align every function to 64 bytes** (5.0.0's flag): since 5.0.2's faster
