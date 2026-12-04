@@ -29,6 +29,37 @@ round N, date."; no release was made under that rule.)* Releases before 2026-11-
 
 ## Release History
 
+### 5.0.2 — 2026-12-04 — GC fields at their declared widths, faster interpretation, "unknown type" where wasm-tools reports it
+
+A patch release (owner, 2026-12-04: "We will release these fixes in the patch 5.0.2", then "release"; during the
+release "Optimize struct access first" and "Do W14 first, then release"). W15: GC fields and elements stored at their
+declared widths (a reference as an 8-byte code; wide host addresses in an indexed table), so `max_gc_bytes` counts what
+the fields hold; per-instance GC slots (`gc_load` / `gc_store`). W14 (option B): a hot first match ahead of the big one.
+"unknown type N" at wasm-tools' offset and in its words. P1: no build-machine path in the binaries (std's paths kept as
+`/rustc/<commit>`, gate step `binary-paths.ts`; a checkout builds with the pinned nightly). Definitions re-pinned to
+binaryang `v4.2.0` (labels only). Public API unchanged (surface current).
+
+Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)
+Tested on: Ubuntu 26.04.1 LTS under WSL (`linux-x64`)
+Other platforms: not yet tested.
+
+- **Review:** the five-class review over `v5.0.1..379398c`: B1 (a checkout needs the pinned nightly; docs), B2 (the
+  huge-array test at 64 GiB again), H1 (wide hosts indexed, O(log n)) fixed in `8a3eb4f`, re-review EMPTY, full suite
+  green. Release step 1a then found S1 (W15's helpers inlined into `run`: `sum` 4% slower), fixed by keeping them out
+  of line; the owner chose the GC slots and W14 (`6f3d463`); its review (`8a3eb4f..6f3d463`) EMPTY in all five.
+  `Review complete: 6f3d463`, fast-forwarded into `main`.
+- **Platforms verified** (nightly `708c94ef0`, `6f3d463`, 2026-12-04):
+  - `win-x64`: gate 24 / 24, workspace 665 / 0 / 1 ignored, 5.0.1's tests 90 / 0, C gate, binary-paths PASSED, Miri
+    PASSED, S2 64,603 / 0 / 0 over 288 (0 regressed), carry-forward vs v5.0.1 floor patch (S1) and over wasmtk's corpus
+    (S3) floor patch.
+  - `linux-x64`: the same, every count equal.
+- **Checklist:** floor PATCH by the API (surface unchanged) and by behaviour (S1 / S3). Size (5.0.1 built today from
+  `git archive` in its own target dir): CLI 1,084,928 B (1,072,640, +1.1%), DLL 713,216 B (701,440, +1.7%) — W15's
+  storage and index, W14's first match. Speed (process CPU time, median of 9 interleaved rounds, vs 5.0.1): `sum` 1,766
+  → 1,375 ms (−22%), `mem` 2,516 → 1,891 (−25%), struct get/set 562 → 484 (−14%), array 719 → 609 (−15%), `fib`
+  469 → 484 (min 453 → 438: level). Placement (function align 0 / 16 / 64): `sum` within 1–5% (5.0.1: 9–13%). Both
+  binaries import only Windows-provided DLLs; the CLI runs from an empty folder on a system-only `PATH`.
+
 ### 5.0.1 — 2026-12-02 — the 5.0.0 review's notes: type indexes and hand-built modules held to the same limits
 
 A patch release (owner, 2026-12-02: "release", level "Patch, 5.0.1" — chosen over the floor's MAJOR for one stricter

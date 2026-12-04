@@ -205,6 +205,11 @@ the perf ladder is now the plan. A JIT stays out unless the owner decides otherw
 rungs are measured; `vision.md`, "Fast".)* See [design-decisions.md](design-decisions.md) for the perf
 ladder and the load-bearing invariants (ValType packing, slot encoding, the `#[inline(never)]` trap
 path, shared Memory/Table, etc.).
+🆕 *(5.0.2, W14 option B: `run` matches the hot operations first — locals, constants, integer arithmetic and
+compares, `block` / `loop` / `end` / `br` / `br_if`, linear memory, GC get/set — each arm doing the whole job and
+`continue`ing; every other op falls to the big match. The arms were moved, not copied. W15: a GC object's fields are
+bytes at their declared widths, read and written through per-instance slots, `InstanceData::gc_slots`;
+design-w14-dispatch.md, design-w15-gc-storage.md.)*
 
 ### 🔒 The call path: recursion for calls, a LOOP for tail calls (T9f, 2026-08-14)
 

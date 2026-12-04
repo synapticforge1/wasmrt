@@ -60,6 +60,7 @@ Legend: ✅ done & verified · 🚧 in progress · ⬜ planned
 | **4.1.0** | stdin and summed ceilings | a WASI guest reads the process's stdin on demand (`WasiCtx::inherit_stdin`, on in `wasmrt wasi`, and in the C ABI); `memory.grow` / `table.grow` count all of an instance's memories / tables against the ceiling | ✅ |
 | **5.0.0** | One budget, wasmtime's limits, wasm-tools' type refusals | memories and tables share one byte budget; a GC ceiling in bytes (`--max-gc-bytes`; no collector, by decision); more than 100 memories or a subtype chain deeper than 63 refused at decode; a rec group's type rules refused at decode in wasm-tools' words, offset and order; 64-byte function alignment (faster, and steady across code changes) | ✅ |
 | **5.0.1** | The 5.0.0 review's notes | a type index past 1,048,575 refused where it is read, in wasm-tools' words; a `Module` built in code (or from `.wat`) held to the 100-memory and depth-63 limits; API docs built with warnings as errors; the licence ledger names `canonical.rs` and the two limit values | ✅ |
+| **5.0.2** | GC storage at declared widths, a faster interpreter | GC fields and elements stored at their declared widths, so `--max-gc-bytes` counts what they hold; the hot operations dispatched by a first match (14–25% faster, steady across code placement); "unknown type" at wasm-tools' offset and in its words; no build-machine path in the binaries | ✅ |
 
 ## What you can do with wasmrt (use-case matrix)
 

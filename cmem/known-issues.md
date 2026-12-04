@@ -7,7 +7,14 @@ A fixed defect's lasting lesson: its cause, its fix and the test that pins it. L
   [archive/known-issues-to-2.0.2.md](archive/known-issues-to-2.0.2.md), verbatim; search it by ID.
 - The port's intentional divergences: [divergences.md](divergences.md).
 
-## Fixed since 2.0.2 (through 5.0.1)
+## Fixed since 2.0.2 (through 5.0.2)
+
+- **B2 (5.0.2):** a test sized in elements stopped testing when the element shrank: under W15 the "huge" `i8` array
+  was 4 GiB and allocated in a second, so the test passed with the pre-check removed. Fixed: a `v128` array (64 GiB).
+  Lesson: after a storage change, re-run each limit test with its guard removed. Test:
+  `a_huge_array_is_refused_before_it_is_allocated`.
+- **S1 (5.0.2):** new GC helpers inlined into `run` slowed a loop that runs no GC code (`sum` 4%). Fixed: the storage
+  helpers `#[inline(never)]`, then W14's first match. Lesson: time the plain loop after any change to `run`'s callees.
 
 - **L1 (2.0.2):** no published crate carried a licence text — cargo packages only a crate's own folder.
   Fixed: the licence set copied into each crate, held equal to the root by `scripts/licence-copies.ts`.

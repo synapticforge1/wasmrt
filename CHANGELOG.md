@@ -19,6 +19,18 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ## [Unreleased]
 
+## [5.0.2] — 2026-12-04 — GC fields at their declared widths, faster interpretation, "unknown type" where wasm-tools reports it
+
+Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)
+Tested on: Ubuntu 26.04.1 LTS under WSL (`linux-x64`)
+Other platforms: not yet tested.
+
+A patch release. The public API is unchanged and nothing a guest can observe changes, except that
+`--max-gc-bytes` now counts the bytes the fields hold. Measured against 5.0.1 built today the same
+way: no module changes verdict in the behaviour corpus or over wasmtk's corpus, the spec testsuite
+passes 64,603 / 0 / 0 over 288 files on both platforms above, and 5.0.1's integration tests pass
+against this release (90 / 0). Sizes and speed are below.
+
 ### Changed
 
 - **GC fields and elements are stored at their declared widths** (W15): an `i8` element takes 1 byte, an

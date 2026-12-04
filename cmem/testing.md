@@ -40,6 +40,12 @@ plus the size and speed numbers that decide inclusion. Detail:
   **657 / 0 / 1 ignored** on both; S3 over wasmtk's corpus 0 / 0 (30,023 pairs) against v4.1.0.
   🔁 5.0.1 (2026-12-02, `2801ab0`): **657 / 0 / 1 ignored** on both (the notes' cases are rows in existing tests);
   5.0.0's own tests 90 / 0 against it; S2, S1 / S3 floors patch vs v5.0.0; gate 23 / 23 both.
+  🔁 5.0.2 (2026-12-04, `6f3d463`): **665 / 0 / 1 ignored** on both (+ W15's `a_stored_reference_decodes_to_the_value_stored`,
+  `an_object_holds_exactly_its_declared_widths`, `every_field_width_reads_back_what_was_written`,
+  `array_copy_and_fill_move_whole_elements`, `another_module_reads_an_object_at_the_owners_layout`, H1's
+  `many_distinct_wide_host_addresses_are_stored_quickly`, W14's `the_hot_numeric_ops_compute_what_rust_computes` and
+  `a_trap_in_a_hot_op_reports_its_own_offset`; `a_huge_array_is_refused_before_it_is_allocated` a `v128` array again,
+  B2); 5.0.1's tests 90 / 0; S2, S1 / S3 floors patch vs v5.0.1; gate 24 / 24 both (+ `binary-paths.ts`).
 - 🔒 Every review starts by rebuilding the C ABI and running its gate (review-process.md §1a, owner 2026-11-30).
 - Self-tests: privacy gate 33, review gate 30, bump 14, previous-tests cleanup 9, release record 40, release page 55,
   crates.io 53, versions 23; `licence-copies.ts` checks 6 files in each of 3 crates. Counts in the dated sections
