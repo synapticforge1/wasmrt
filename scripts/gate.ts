@@ -106,12 +106,12 @@ if (pin && !local.includes(`(${pin} `)) {
   console.log(`⚠ toolchain: this host has "${local}", CI's publish job pins rustc ${pin} (release.yml)`);
 }
 
-// `.cargo/config.toml` sets this host's rustflags (64-byte function alignment, W9; `+crt-static` on gnullvm). An
+// `.cargo/config.toml` sets this host's rustflags (the std path flag, P1; `+crt-static` on gnullvm). An
 // environment RUSTFLAGS REPLACES them, silently, so what this gate builds and measures would not be what the
 // repository ships. Say so (review note, 2026-12-02).
 for (const name of ["RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"]) {
   if (process.env[name]) {
-    console.log(`⚠ ${name} is set: it replaces .cargo/config.toml's rustflags (the 64-byte function alignment), so this build is not the repository's`);
+    console.log(`⚠ ${name} is set: it replaces .cargo/config.toml's rustflags (the std path flag), so this build is not the repository's`);
   }
 }
 

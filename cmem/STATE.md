@@ -1,12 +1,12 @@
 # STATE: wasmrt
 
-Updated: 2026-12-04, 5.0.2 RELEASED (W15, W14, "unknown type", P1; read back)
+Updated: 2026-12-04, 5.0.2 RELEASED (read back); since: the 64-byte function alignment dropped (owner)
 
 ## Version
 - Released: 5.0.2 on 2026-12-04 (UTC); tag `v5.0.2` on `a7b402c`, crates.io ×3 (trusted publishing), Release page
   by CI (run `47388905330`); read back as a user (`cargo install wasmrt --version 5.0.2` → `wasmrt 5.0.2 (abi 1)`);
   released surface `ac900c1`
-- Previous: 5.0.1 on 2026-12-02. Working branch: `main`. Unreleased: nothing
+- Previous: 5.0.1 on 2026-12-02. Working branch: `main`. Unreleased: the alignment flag dropped (a patch by the floor)
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -34,7 +34,7 @@ Updated: 2026-12-04, 5.0.2 RELEASED (W15, W14, "unknown type", P1; read back)
   in all five; full suite PASSED on win-x64 and linux-x64 (gate 24 / 24, 665 / 0 / 1 both). `Review complete: 6f3d463`
 
 ## Next
-1. Owner's calls (raised 2026-12-04): drop the 64-byte function alignment (open-work.md "Align"); H1's wide-host
+1. Unreleased, for 5.0.3: the 64-byte function alignment dropped (owner: "Drop it"; open-work.md "Align"). Owner's calls: H1's wide-host
    table outside the charge (as designed); repository settings (the 5.0.2 security review). Letter C63 (wasmrt →
    wazmrt): the descriptor slot's charge (workspace edit, uncommitted there)
 2. Letter H47: wasmrt released steps 1-3 in 5.0.0; wazmrt's part is left (the workspace's sweep); C62's wasmrt bullet

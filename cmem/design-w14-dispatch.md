@@ -5,7 +5,7 @@ B, the hot arms MOVED from the big match (not copied), the numeric ones calling 
 `cmp_i64` / `bin_i64` (`#[inline]`); GC get/set in the hot list too. Measured vs 5.0.1 (CPU ms, median of 9): `sum`
 -22%, `mem` -25%, struct loop -14%, array loop -15%, `fib` level; placement spread (align 0 / 4 / 6) 1-5% against 9-13%
 before. Tests: `the_hot_numeric_ops_compute_what_rust_computes`, `a_trap_in_a_hot_op_reports_its_own_offset`. The
-64-byte function flag no longer buys speed (align 0 = align 6): dropping it is the owner's call. The original design
+64-byte function flag no longer buys speed (align 0 = align 6): dropped 2026-12-04 (owner: "Drop it"; both hosts measured). The original design
 follows. No tracked file was changed while it was a design. All experiments ran in scratch copies
 (`git archive HEAD`, own CARGO_TARGET_DIR) under this directory: `base/`, `fast/`, `fast2/`, `t_*` targets.
 Host: win-x64 (x86_64-pc-windows-gnu), nightly-2026-11-04 (pinned), opt-level "s", LTO, 1 CGU.

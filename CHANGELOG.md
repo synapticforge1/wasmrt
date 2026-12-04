@@ -19,6 +19,14 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ## [Unreleased]
 
+### Changed
+
+- **Builds from this repository no longer align every function to 64 bytes** (5.0.0's flag): since 5.0.2's faster
+  dispatch it bought no speed. Measured with and without (process CPU time, median of 9 interleaved runs): win-x64
+  level (every loop within ±3.4%), linux-x64 level or faster (a load/store loop 12%, a struct loop 7%). Size: `wasmrt`
+  1,084,928 → 1,046,528 bytes (−3.5%), `wasmrt_capi` 713,216 → 685,056 (−3.9%), win-x64; on linux-x64 the CLI
+  1,161,424 → 1,119,632 and the `.so` 772,272 → 740,592. A `cargo install` from crates.io never had the flag.
+
 ## [5.0.2] — 2026-12-04 — GC fields at their declared widths, faster interpretation, "unknown type" where wasm-tools reports it
 
 Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)
