@@ -1,6 +1,8 @@
 # W15 design: store GC objects at the width they are charged
 
-Proposal for approval; no tracked file changed. Line numbers: crates/wasmrt-core/src/interp.rs unless stated.
+Approved 2026-12-04 (owner: "approved", § 11) and BUILT the same day for 5.0.2: `HeapObject::data`, the codec
+(`encode_ref` / `decode_ref`, `Pools::wide_hosts`), five tests (§ 7); S2 64,603 / 0 / 0. The descriptor question is
+letter C63 to wazmrt. Line numbers below are from before the build: crates/wasmrt-core/src/interp.rs unless stated.
 
 ## 1. The problem, with numbers
 
@@ -165,3 +167,37 @@ measurement shows the ~40-byte per-object overhead matters. Ship as 5.0.2 with t
 3. Descriptor slot (custom descriptors): leave uncharged and document, or charge 8 more for such types? wazmrt's
    behaviour for it is unknown to me.
 4. Patch release (5.0.2) or fold into the next minor? Phase 2 arena: only if a measurement demands it?
+
+## 10. What wasmtime does (owner, 2026-12-04: "verify what wasmtime does for the W15 items")
+
+Read in wasmtime's source (`main`, 2026-12-04: `crates/environ/src/gc.rs`, `gc/drc.rs`, `gc/null.rs`,
+`runtime/vm/gc/gc_ref.rs`, `host_data.rs`, `func_ref.rs`, `config.rs`) and measured on wasmtime 51.0.0 (4 MiB GC
+heap: `-O gc-heap-reservation=4194304,gc-heap-reservation-for-growth=0`):
+
+- **Fields at their declared width**, each aligned to its own size, a struct padded to its largest alignment
+  (at least 8); an array's elements packed after a 4-byte length. Measured: the largest array in 4 MiB is i8
+  2,097,116, i64 262,139, anyref 524,279 — 1, 8 and 4 bytes an element, 36-40 bytes of header and padding.
+- **A reference is 4 bytes** (`VMGcRef`, a u32): null 0, i31 `(v << 1) | 1`, a GC object an even heap index, a
+  funcref an id into a side `FuncRefTable` (+1), an externref a small heap object whose payload is an id into a
+  side host-data slab (+1). **Host values live in side tables, not in the field.**
+- **The header is in the heap and counted:** 8 bytes (`VMGcHeader`: kind, type index) with the null collector, 24
+  with the default DRC collector (plus a reference count and links); an array adds its 4-byte length.
+- **The ceiling is real bytes:** the GC heap is a reservation (4 GiB default on 64-bit; `gc_heap_*` options,
+  `ResourceLimiter`), headers and padding included; past it, the trap "GC heap out of memory". wasmtime collects
+  (DRC); wasmrt does not, by the owner's decision on H47. The side tables are outside the heap and unbounded.
+- **Custom descriptors:** not in wasmtime 51 (no `-W` flag) nor in the files read: nothing to compare.
+
+## 11. Recommendations for 5.0.2 (each answers one of § 9's questions)
+
+1. **Wide host values: a side table** (§ 4), as wasmtime keeps every host value in one. Do not narrow externref
+   handles: the C ABI's `uint64_t` stays whole. The table is outside the charge, as wasmtime's is.
+2. **Per-object overhead: document it, do not charge it.** The contract (8 + declared widths, H47) is what wazmrt
+   charges too; wasmtime charges its real header, but a change would be a contract row for both runtimes and buys
+   no safety the object-count ceiling (2^24) does not already give. Docs: "fields stored at their declared width;
+   plus a fixed host overhead of about 24-40 bytes an object, outside the charge".
+3. **The descriptor slot: leave it uncharged** for 5.0.2 (wasmtime has no reference behaviour), and ask wazmrt in
+   a letter what it charges for it, so the two agree before either changes.
+4. **Patch 5.0.2, no arena phase.** No public API changes (§ 7); the arena is a separate efficiency item, only if
+   a measurement asks for it.
+5. **Keep 8 bytes a reference.** wasmtime's 4 needs a 32-bit heap index and side tables for every funcref; wasmrt's
+   64-bit encoding (§ 3) keeps references as they are. The charge already says 8.

@@ -134,7 +134,8 @@ Both are **new capability wazmrt does not have**, and both are enforced where th
   `table.grow` compared one object with the whole ceiling, so N memories could hold N times it; an imported
   object counts where it was defined). 🔁 Since 5.0.0 (letter H47) the memory ceiling is ONE byte budget for an
   instance's memories and tables (8 bytes a table entry, `TABLE_ENTRY_BYTES`), the table-entry ceiling staying on
-  top; the GC heap has its own byte ceiling (`max_gc_bytes`, notional: 8 per object + declared widths), checked
+  top; the GC heap has its own byte ceiling (`max_gc_bytes`: 8 per object + declared widths, stored at
+  exactly those widths since 5.0.2, W15; each object's fixed host record, about 24-40 bytes, is outside it), checked
   BEFORE a guest-sized array is allocated (a 2^30-element `array.new` asked the host for 16 GiB first). Nothing
   frees GC objects, and nothing will: 🔒 owner, 2026-12-02 (H47 step 3): no collector in the runtime (a language
   that needs one brings its own, in linear memory); so `max_gc_bytes` bounds the bytes EVER made, written so in the

@@ -21,10 +21,21 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ### Changed
 
-- **`--max-gc-bytes` is documented as the notional count it is** (`ResourceLimits::max_gc_bytes`, `wasmrt.h`,
-  the README, `--help`): it charges 8 bytes an object plus each field's declared width, while wasmrt stores
-  each field or element in 16 bytes today, so an `i8` array takes up to 16 times what it is charged. Storing
-  fields at their declared widths is planned.
+- **GC fields and elements are stored at their declared widths** (W15): an `i8` element takes 1 byte, an
+  `i16` 2, an `i32` or `f32` 4, an `i64`, `f64` or reference 8, a `v128` 16, where every one took 16 before.
+  So `--max-gc-bytes` (`ResourceLimits::max_gc_bytes`, `wasmrt_config_set_max_gc_bytes`) now bounds what the
+  fields hold: an `i8` array of a million elements takes 1 MB, not 16. Each object also takes a fixed host
+  record of about 24-40 bytes outside the charge (8 is charged for it); `max_gc_objects` bounds the count.
+  Nothing a guest can observe changes: the spec suite and every test give the same results.
+
+### Fixed
+
+- **"unknown type N" is reported where wasm-tools reports it**: at the start of the global, import, table,
+  element segment or local group that names the missing type, not at the type byte inside it; and in code,
+  a `block`, `if`, `try_table` or typed `select` whose result names a missing type now gives wasm-tools'
+  words, "unknown type N: type index out of bounds".
+- **The built CLI and C-ABI library name no path of the build machine**: the standard library's panic
+  locations read `/rustc/<commit>/library/...`, and a gate step refuses a build where they do not.
 
 ## [5.0.1] — 2026-12-02 — the 5.0.0 review's notes: type indexes and hand-built modules held to the same limits
 

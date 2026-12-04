@@ -320,3 +320,17 @@ the gitignored `review-issues.md`. On the local branch `review-2.0.2`, uncommitt
   spelling (`definitions_check.rs` `d1_label`: 0x1c is `select`, a nullable test / cast is `<op> null`), the four
   KNOWN entries removed. Gate test passes; four mutants each fail it (no select arm, no nullable guard, the null arm
   missing `ref.cast_desc_eq`, an old KNOWN entry put back: stale). C52 closed. In 5.0.0, after its review.
+
+## Closed 2026-12-04 (owner: "yes" — close R2; R3 re-measured or closed)
+
+- ✅ RESOLVED UPSTREAM 2026-12-04 — **R2 — wasmtk:** about ten generated `tests/wasi/wasm_wasi_bundle/**/*.wat` modules `throw 0` with no tag
+  declared (`dynrt_eval_bundle/main_*.wat`, `sharedheap_bundle/main_wasic.wat`): a generator defect that
+  wasm-tools and wasmrt both refuse (found by `scripts/wat-corpus.ts`, 2026-10-24).
+- ✅ RESOLVED UPSTREAM 2026-12-04 — **R3 — wazmrt (an observation, not a contract row):** `0edbc5c` built `-Doptimize=ReleaseSmall` from a
+  scratch `git archive` (2026-10-27) failed wazmrt's size gate: `wazmrt.lib` 1,075,426 vs ceiling 1,075,310
+  (+116). Cause unmeasured (a guess: a static library records object paths). Relay through the owner.
+- R2: wasmtk fixed the generator itself (its ld114, `aa211ec0`, 2026-10-24: a library's `throw 0` named the
+  program's tag); the one file still refused, `dynrt_eval_bundle/main_wasic.main.wat`, is a gitignored output dated
+  2026-10-24, untracked — stale, replaced by wasmtk's next bundle build. No letter was needed.
+- R3: wazmrt found the cause itself (its `cmem/testing.md`, 2026-12-02): the static lib's size moves with the build
+  path (+22 to +28 between clones); owner: "leave it to the CI" — the lib is graded in CI only. Not re-measured.

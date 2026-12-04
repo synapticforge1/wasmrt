@@ -1674,8 +1674,18 @@ fn default_words(e: &ValidateError, instr: &Instr) {
         _ => None,
     };
     // A heap type names its type index in wasmparser's words ("unknown type 7: …", its `check_heap_type`).
+    // So does a VALUE type naming one — a block's, `if`'s or `try_table`'s result `(ref $t)`, a typed
+    // `select`'s — which said "index outside the decoded space" until 2026-12-04 (wasm-tools 1.263 measured).
+    let value_heap = |bt: &opcode::BlockType| match *bt {
+        opcode::BlockType::ConcreteRef { type_index, .. } => Some(HeapType::Concrete(type_index)),
+        opcode::BlockType::ExactRef { type_index, .. } => Some(HeapType::Exact(type_index)),
+        _ => None,
+    };
     let heap = match &instr.imm {
         Imm::RefType(h) | Imm::RefCast(RefType { heap: h, .. }) => Some(*h),
+        Imm::BlockType(bt) => value_heap(bt),
+        Imm::TryTable(tt) => value_heap(&tt.block_type),
+        Imm::SelectTypes(tys) => tys.iter().find_map(value_heap),
         _ => None,
     };
     if let (ValidateError::UndefinedType | ValidateError::Decode(DecodeError::IndexOutOfRange), Some(HeapType::Concrete(i) | HeapType::Exact(i))) = (e, heap) {
@@ -5284,6 +5294,12 @@ mod wasmtime_shaped_diagnostic_tests {
             ("a global initializer reading a local — at the local.get", h(&[0x06, 0x09, 0x01, 0x7f, 0x00, 0x41, 0x01, 0x20, 0x02, 0x6a, 0x0b]), 15, "constant expression required: non-constant operator: visit_local_get"),
             ("a global initializer leaving two values", h(&[0x06, 0x09, 0x01, 0x7f, 0x00, 0x41, 0x01, 0x41, 0xe9, 0x6a, 0x0b]), 18, "type mismatch: values remaining on stack at end of block"),
             ("a global initializer of the wrong type", h(&[0x06, 0x09, 0x01, 0x7f, 0x00, 0x43, 0x01, 0x41, 0x02, 0x6a, 0x0b]), 18, "type mismatch: expected i32, found f32"),
+            // 🆕 2026-12-04: a block's, `if`'s, `try_table`'s or a typed `select`'s result `(ref $t)` naming no type,
+            // in wasmparser's words (it said "index outside the decoded space"); offsets as wasm-tools 1.263
+            ("a block result naming no type", h(&[0x01, 0x04, 0x01, 0x60, 0x00, 0x00, 0x03, 0x02, 0x01, 0x00, 0x0a, 0x0b, 0x01, 0x09, 0x00, 0x02, 0x63, 0x05, 0xd0, 0x70, 0x0b, 0x1a, 0x0b]), 23, "unknown type 5: type index out of bounds"),
+            ("an if result naming no type", h(&[0x01, 0x04, 0x01, 0x60, 0x00, 0x00, 0x03, 0x02, 0x01, 0x00, 0x0a, 0x10, 0x01, 0x0e, 0x00, 0x41, 0x00, 0x04, 0x63, 0x05, 0xd0, 0x70, 0x05, 0xd0, 0x70, 0x0b, 0x1a, 0x0b]), 25, "unknown type 5: type index out of bounds"),
+            ("a try_table result naming no type", h(&[0x01, 0x04, 0x01, 0x60, 0x00, 0x00, 0x03, 0x02, 0x01, 0x00, 0x0a, 0x0c, 0x01, 0x0a, 0x00, 0x1f, 0x63, 0x05, 0x00, 0xd0, 0x70, 0x0b, 0x1a, 0x0b]), 23, "unknown type 5: type index out of bounds"),
+            ("a typed select naming no type", h(&[0x01, 0x04, 0x01, 0x60, 0x00, 0x00, 0x03, 0x02, 0x01, 0x00, 0x0a, 0x0f, 0x01, 0x0d, 0x00, 0xd0, 0x70, 0xd0, 0x70, 0x41, 0x00, 0x1c, 0x01, 0x63, 0x05, 0x1a, 0x0b]), 29, "unknown type 5: type index out of bounds"),
             ("a table initializer naming no type — at the ref.null", h(&[0x04, 0x09, 0x01, 0x40, 0x00, 0x70, 0x00, 0x01, 0xd0, 0x12, 0x0b]), 16, "unknown type 18: type index out of bounds"),
             ("a page size of 2^47 — at the memory", h(&[0x05, 0x04, 0x01, 0x08, 0x01, 0x2f]), 11, "invalid custom page size"),
             ("a shared memory with no maximum — the second memory", h(&[0x05, 0x05, 0x02, 0x00, 0x01, 0x06, 0x01]), 13, "shared memory must have maximum size"),

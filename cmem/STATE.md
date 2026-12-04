@@ -6,7 +6,8 @@ Updated: 2026-12-02, 5.0.1 RELEASED (the 5.0.0 reviews' notes; read back)
 - Released: 5.0.1 on 2026-12-02 (UTC); tag `v5.0.1` on `3b95e7b`, crates.io ×3 (trusted publishing), Release page
   by CI (run `46990793690`); read back as a user (`cargo install wasmrt --version 5.0.1` → `wasmrt 5.0.1 (abi 1)`);
   released surface `a7b9a18`
-- Previous: 5.0.0 on 2026-12-02. Working branch: `main`. Unreleased: the GC docs and P1 (2026-12-04); the next review covers `v5.0.1..`
+- Previous: 5.0.0 on 2026-12-02. Working branch: `main`. Unreleased, for PATCH 5.0.2 (owner, 2026-12-04): the GC docs, P1, the re-pin, the
+  "unknown type" offsets and words, W15 (built 2026-12-04; all uncommitted); the next review covers `v5.0.1..`
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -37,8 +38,8 @@ Updated: 2026-12-02, 5.0.1 RELEASED (the 5.0.0 reviews' notes; read back)
   full suite 2 PASSED on win-x64 and linux-x64 (gate 23 / 23 both). `Review complete: 2801ab0`
 
 ## Next
-1. The W15 and W14 designs (cmem/design-w15-gc-storage.md, design-w14-dispatch.md) wait on the owner: W15's four
-   questions; W14's quiet-machine rerun. Then W15 built for the next release
+1. Release 5.0.2 (patch) on the owner's word: review, full suite on win-x64 and linux-x64, notes, bump. W14 waits on
+   a quiet-machine rerun. Letter C63 (wasmrt → wazmrt, 2026-12-04): the descriptor slot's charge
 2. Letter H47: wasmrt released steps 1-3 in 5.0.0; wazmrt's part is left (the workspace's sweep); C62's wasmrt bullet
    marked released (workspace edit, uncommitted there)
 3. `interop.md`: contract v46, mirrored 2026-12-02 (12 files byte-identical in both); wazmrt holds the pen.

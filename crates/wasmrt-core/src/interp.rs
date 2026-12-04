@@ -115,13 +115,14 @@ const DEFAULT_MAX_MEMORY_BYTES: usize = 1 << 30;
 /// read from the host — wasmrt's own slot is a 16-byte `Value`.
 pub const TABLE_ENTRY_BYTES: usize = 8;
 
-/// The notional header of one GC object against [`ResourceLimits::max_gc_bytes`] (letter H47): with each
-/// field's declared width ([`gc_storage_bytes`]) it is the size both runtimes charge, whatever each stores.
+/// The header charged for one GC object against [`ResourceLimits::max_gc_bytes`] (letter H47): with each
+/// field's declared width ([`gc_storage_bytes`]) it is the size both runtimes charge. Since 5.0.2 (W15)
+/// wasmrt stores the fields at exactly those widths; the header stands for its fixed per-object record.
 pub const GC_HEADER_BYTES: usize = 8;
 
-/// Default ceiling on the notional bytes of a store's GC objects (letter H47, 5.0.0). Notional, not
-/// stored: wasmrt keeps every field and element in a 16-byte slot, so an `i8` array of this size takes up
-/// to 16 times it; 256 MiB keeps that within 4 GiB. Proposed to wazmrt for the contract row (v43).
+/// Default ceiling on the charged bytes of a store's GC objects (letter H47, 5.0.0; the contract row,
+/// v43). Since 5.0.2 the fields are stored at their declared widths, so this is what they hold; each object
+/// also costs a fixed host record of about 24-40 bytes outside the charge (see `max_gc_bytes`).
 const DEFAULT_MAX_GC_BYTES: usize = 1 << 28;
 
 /// Default ceiling on total defined-table entries per instance. Each entry is an eagerly
@@ -350,14 +351,16 @@ pub struct ResourceLimits {
     /// Maximum GC objects ever allocated in the store before [`Trap::GcHeapExhausted`] (nothing is
     /// freed: there is no collector).
     pub max_gc_objects: usize,
-    /// 🆕 5.0.0 (letter H47): maximum NOTIONAL bytes of the store's GC objects before
+    /// 🆕 5.0.0 (letter H47): maximum charged bytes of the store's GC objects before
     /// [`Trap::GcHeapExhausted`] — [`GC_HEADER_BYTES`] per object plus each field's or element's declared
     /// width ([`gc_storage_bytes`]), the size wazmrt charges too. A separate ceiling from
     /// `max_memory_bytes`; checked BEFORE an array's elements are allocated.
     ///
-    /// ⚠️ Notional, not what wasmrt stores: today each object takes 32 bytes and each field or element
-    /// a 16-byte slot, whatever its declared width — an `i8` array takes about 16 times its count, an
-    /// `i64` or reference field twice. The default (256 MiB) keeps the worst case within 4 GiB.
+    /// 🔁 5.0.2 (W15): the fields and elements are stored at exactly their declared widths, so the
+    /// charge is what they hold. Outside it, each object costs a fixed host record of about 24-40 bytes
+    /// (its owner, type and a pointer to its bytes, and the allocator's own overhead) against the 8 the
+    /// header is charged: many small objects can take up to about five times the ceiling, a large array
+    /// barely more than it. [`ResourceLimits::max_gc_objects`] bounds the count.
     ///
     /// ⚠️ It bounds the bytes the store's GC objects EVER take, not what they hold at once: wasmrt
     /// frees no GC object (no collector in the runtime, by the owner's decision on letter H47; a
@@ -398,8 +401,13 @@ impl Default for ResourceLimits {
     }
 }
 
-/// A heap-allocated GC object: its declared type index (RTT) + its struct fields / array
-/// elements. One `Value` (128-bit) per field — enough for every field type incl. `v128`.
+/// A heap-allocated GC object: its declared type index (RTT) + its struct fields / array elements,
+/// stored at their DECLARED widths (W15, 5.0.2): `i8` 1 byte, `i16` 2, `i32`/`f32` 4, `i64`/`f64` 8,
+/// `v128` 16, a reference 8 ([`encode_ref`]), little-endian, packed with no padding — so the bytes held
+/// are exactly what [`ResourceLimits::max_gc_bytes`] charges for them. A struct's fields follow each other
+/// in declaration order; an array's elements are `len × width`; a struct with a descriptor
+/// (custom-descriptors) has it as a trailing 8-byte reference. Until 5.0.1 every field took a 16-byte
+/// `Value`, so an `i8` array held 16 times its charge.
 struct HeapObject {
     /// The instance that ALLOCATED this object. `type_index` is numbered in *that* instance's
     /// module, so without this an object crossing a link is read against the wrong type table.
@@ -409,13 +417,13 @@ struct HeapObject {
     /// so objects genuinely cross modules and a bare index decided nothing.
     owner: u32,
     type_index: u32,
-    fields: Vec<Value>,
+    data: Box<[u8]>,
 }
 
-// `owner` is FREE: it lands in the padding `Vec`'s 8-byte alignment already forced after a bare
-// `u32`. Pinned so that a future change making it cost real memory fails the build instead of
-// quietly growing every GC object — the same guard `Instr`'s `offset` carries.
-const _: () = assert!(core::mem::size_of::<HeapObject>() == core::mem::size_of::<Vec<Value>>() + 8);
+// `owner` and `type_index` share the 8 bytes before the boxed slice: 24 bytes an object (32 until 5.0.1,
+// with a `Vec`). Pinned so that a change making it cost real memory fails the build instead of quietly
+// growing every GC object — the same guard `Instr`'s `offset` carries.
+const _: () = assert!(core::mem::size_of::<HeapObject>() == core::mem::size_of::<Box<[u8]>>() + 8);
 
 /// A thrown exception in flight: the tag it carries and its value payload. Owned (a `Vec`
 /// per exception) rather than arena-allocated — it frees when the last holder drops.
@@ -587,7 +595,7 @@ struct Pools {
     /// One per instantiation that defined memories or tables: the slot runs they occupy (appended together
     /// at instantiation, so each run is contiguous).
     budgets: Vec<Budget>,
-    /// Notional bytes of every GC object allocated in this store ([`gc_object_bytes`]), against
+    /// Charged bytes of every GC object allocated in this store ([`gc_object_bytes`]), against
     /// [`ResourceLimits::max_gc_bytes`]. Only grows: nothing is freed (letter H47, step 3).
     gc_bytes: usize,
     /// `data_dropped[i]` marks a data segment consumed — active segments are dropped once
@@ -616,6 +624,10 @@ struct Pools {
     /// instance whose type table numbers its `type_index`. The two decisions are a pair — a shared
     /// heap without the owner tag is the cross-module type-confusion bug fixed 2026-08-14.
     gc_heap: Vec<HeapObject>,
+    /// Host addresses too wide to store inline in a GC object's reference field (`n >= 2^62`, which a
+    /// real handle never is): the field holds an index here ([`encode_ref`], W15). Interned; it grows
+    /// only with distinct such values the embedder hands in, never with what a guest does.
+    wide_hosts: Vec<u64>,
     /// Exceptions boxed so they can be `exnref` values (`catch_ref`/`catch_all_ref` push one,
     /// `throw_ref` consumes one) — an `exnref` value is an index here. Only the `_ref` forms
     /// box; an ordinary `throw`/`catch` round-trip never touches this, so a throwing loop
@@ -4023,7 +4035,7 @@ fn run(
                         .map(|(k, f)| pack_field(f.storage, frame.vstack[base + k]))
                         .collect();
                     frame.vstack.truncate(base);
-                    let r = alloc_object(store, ctx.module, ctx.inst, ti, obj)?;
+                    let r = alloc_values(store, ctx.module, ctx.inst, ti, &obj)?;
                     frame.push(r);
                     pc += 1;
                 }
@@ -4033,7 +4045,7 @@ fn run(
                     };
                     let sf = ctx.module.struct_fields(ti).ok_or(Trap::UndefinedType)?;
                     let obj: Vec<Value> = sf.iter().map(|f| default_field(f.storage)).collect();
-                    let r = alloc_object(store, ctx.module, ctx.inst, ti, obj)?;
+                    let r = alloc_values(store, ctx.module, ctx.inst, ti, &obj)?;
                     frame.push(r);
                     pc += 1;
                 }
@@ -4061,7 +4073,7 @@ fn run(
                         sf.iter().map(|f| default_field(f.storage)).collect()
                     };
                     obj.push(desc);
-                    let r = alloc_object(store, ctx.module, ctx.inst, ti, obj)?;
+                    let r = alloc_values(store, ctx.module, ctx.inst, ti, &obj)?;
                     frame.push(r);
                     pc += 1;
                 }
@@ -4076,17 +4088,13 @@ fn run(
                         return Err(Trap::UnsupportedInstruction);
                     };
                     let idx = gc_object_index(store, frame.pop())?;
-                    let storage = ctx
-                        .module
-                        .struct_fields(type_index)
-                        .ok_or(Trap::UndefinedType)?
-                        .get(field as usize)
-                        .ok_or(Trap::GcOutOfBounds)?
-                        .storage;
-                    let v = *store.gc_heap[idx]
-                        .fields
-                        .get(field as usize)
-                        .ok_or(Trap::GcOutOfBounds)?;
+                    // The accessing module's type: a subtype's fields begin with its supertype's, so the
+                    // offsets it gives hold for the object's own (possibly another module's) type.
+                    let fs = ctx.module.struct_fields(type_index).ok_or(Trap::UndefinedType)?;
+                    let storage = fs.get(field as usize).ok_or(Trap::GcOutOfBounds)?.storage;
+                    let at = struct_field_range(fs, field as usize).ok_or(Trap::GcOutOfBounds)?;
+                    let slot = store.gc_heap[idx].data.get(at).ok_or(Trap::GcOutOfBounds)?;
+                    let v = read_slot(slot, storage, &store.wide_hosts);
                     frame.push(unpack_field(storage, v, instr.op == Op::StructGetS));
                     pc += 1;
                 }
@@ -4096,18 +4104,12 @@ fn run(
                     };
                     let v = frame.pop();
                     let idx = gc_object_index(store, frame.pop())?;
-                    let storage = ctx
-                        .module
-                        .struct_fields(type_index)
-                        .ok_or(Trap::UndefinedType)?
-                        .get(field as usize)
-                        .ok_or(Trap::GcOutOfBounds)?
-                        .storage;
-                    let slot = store.gc_heap[idx]
-                        .fields
-                        .get_mut(field as usize)
-                        .ok_or(Trap::GcOutOfBounds)?;
-                    *slot = pack_field(storage, v);
+                    let fs = ctx.module.struct_fields(type_index).ok_or(Trap::UndefinedType)?;
+                    let storage = fs.get(field as usize).ok_or(Trap::GcOutOfBounds)?.storage;
+                    let at = struct_field_range(fs, field as usize).ok_or(Trap::GcOutOfBounds)?;
+                    let Pools { gc_heap, wide_hosts, .. } = store;
+                    let slot = gc_heap[idx].data.get_mut(at).ok_or(Trap::GcOutOfBounds)?;
+                    write_slot(slot, storage, pack_field(storage, v), wide_hosts);
                     pc += 1;
                 }
 
@@ -4119,7 +4121,9 @@ fn run(
                     let f = ctx.module.array_field(ti).ok_or(Trap::UndefinedType)?;
                     let len = frame.pop_i32() as u32 as usize;
                     let init = pack_field(f.storage, frame.pop());
-                    let r = { gc_admit(store, gc_object_bytes(ctx.module, ti, len))?; alloc_object(store, ctx.module, ctx.inst, ti, vec![init; len]) }?;
+                    gc_admit(store, gc_object_bytes(ctx.module, ti, len))?;
+                    let data = filled_array(&mut store.wide_hosts, f.storage, len, init);
+                    let r = alloc_object(store, ctx.module, ctx.inst, ti, len, data)?;
                     frame.push(r);
                     pc += 1;
                 }
@@ -4129,7 +4133,9 @@ fn run(
                     };
                     let f = ctx.module.array_field(ti).ok_or(Trap::UndefinedType)?;
                     let len = frame.pop_i32() as u32 as usize;
-                    let r = { gc_admit(store, gc_object_bytes(ctx.module, ti, len))?; alloc_object(store, ctx.module, ctx.inst, ti, vec![default_field(f.storage); len]) }?;
+                    gc_admit(store, gc_object_bytes(ctx.module, ti, len))?;
+                    let data = filled_array(&mut store.wide_hosts, f.storage, len, default_field(f.storage));
+                    let r = alloc_object(store, ctx.module, ctx.inst, ti, len, data)?;
                     frame.push(r);
                     pc += 1;
                 }
@@ -4143,7 +4149,7 @@ fn run(
                         .map(|k| pack_field(f.storage, frame.vstack[base + k]))
                         .collect();
                     frame.vstack.truncate(base);
-                    let r = alloc_object(store, ctx.module, ctx.inst, type_index, obj)?;
+                    let r = alloc_values(store, ctx.module, ctx.inst, type_index, &obj)?;
                     frame.push(r);
                     pc += 1;
                 }
@@ -4154,10 +4160,9 @@ fn run(
                     let f = ctx.module.array_field(ti).ok_or(Trap::UndefinedType)?;
                     let index = frame.pop_i32() as u32 as usize;
                     let idx = gc_object_index(store, frame.pop())?;
-                    let v = *store.gc_heap[idx]
-                        .fields
-                        .get(index)
-                        .ok_or(Trap::GcOutOfBounds)?;
+                    let data = &store.gc_heap[idx].data;
+                    let at = array_elem_range(data, gc_storage_bytes(f.storage), index).ok_or(Trap::GcOutOfBounds)?;
+                    let v = read_slot(&data[at], f.storage, &store.wide_hosts);
                     frame.push(unpack_field(f.storage, v, instr.op == Op::ArrayGetS));
                     pc += 1;
                 }
@@ -4169,16 +4174,15 @@ fn run(
                     let v = frame.pop();
                     let index = frame.pop_i32() as u32 as usize;
                     let idx = gc_object_index(store, frame.pop())?;
-                    let slot = store.gc_heap[idx]
-                        .fields
-                        .get_mut(index)
-                        .ok_or(Trap::GcOutOfBounds)?;
-                    *slot = pack_field(f.storage, v);
+                    let Pools { gc_heap, wide_hosts, .. } = store;
+                    let data = &mut gc_heap[idx].data;
+                    let at = array_elem_range(data, gc_storage_bytes(f.storage), index).ok_or(Trap::GcOutOfBounds)?;
+                    write_slot(&mut data[at], f.storage, pack_field(f.storage, v), wide_hosts);
                     pc += 1;
                 }
                 Op::ArrayLen => {
                     let idx = gc_object_index(store, frame.pop())?;
-                    frame.push_i32(store.gc_heap[idx].fields.len() as i32);
+                    frame.push_i32(array_len(ctx.code, store, idx)? as i32);
                     pc += 1;
                 }
                 // --- WasmGC array bulk ops (added 2026-08-19) ---
@@ -4195,14 +4199,17 @@ fn run(
                     let v = pack_field(f.storage, frame.pop());
                     let off = frame.pop_i32() as u32 as usize;
                     let idx = gc_object_index(store, frame.pop())?;
-                    let len = store.gc_heap[idx].fields.len();
+                    let w = gc_storage_bytes(f.storage);
+                    let len = store.gc_heap[idx].data.len() / w;
                     // Bounds are checked BEFORE any write, so a partially-applied fill can
                     // never be observed — the spec traps without side effects.
                     if off.checked_add(n).is_none_or(|end| end > len) {
                         return Err(Trap::GcOutOfBounds);
                     }
-                    for k in 0..n {
-                        store.gc_heap[idx].fields[off + k] = v;
+                    let mut one = [0u8; 16];
+                    write_slot(&mut one[..w], f.storage, v, &mut store.wide_hosts);
+                    for chunk in store.gc_heap[idx].data[off * w..(off + n) * w].chunks_exact_mut(w) {
+                        chunk.copy_from_slice(&one[..w]);
                     }
                     pc += 1;
                 }
@@ -4217,25 +4224,31 @@ fn run(
                     let sidx = gc_object_index(store, frame.pop())?;
                     let doff = frame.pop_i32() as u32 as usize;
                     let didx = gc_object_index(store, frame.pop())?;
+                    // Validation makes the source's element type a subtype of the destination's: the
+                    // same width, and for a reference the same hierarchy, so the same stored layout —
+                    // the run is copied as bytes.
+                    let w = gc_storage_bytes(df.storage);
+                    debug_assert_eq!(w, gc_storage_bytes(sf.storage));
                     let (dlen, slen) =
-                        (store.gc_heap[didx].fields.len(), store.gc_heap[sidx].fields.len());
+                        (store.gc_heap[didx].data.len() / w, store.gc_heap[sidx].data.len() / w);
                     if doff.checked_add(n).is_none_or(|e| e > dlen)
                         || soff.checked_add(n).is_none_or(|e| e > slen)
                     {
                         return Err(Trap::GcOutOfBounds);
                     }
-                    // Read the whole source run first: the two arrays may be the SAME object,
-                    // and an overlapping forward copy would otherwise read values it just wrote.
-                    let run: Vec<Value> = (0..n)
-                        .map(|k| {
-                            let raw = store.gc_heap[sidx].fields[soff + k];
-                            // Re-pack through the destination's storage: a packed source read
-                            // as i32 must be re-narrowed if the destination is narrower.
-                            pack_field(df.storage, unpack_field(sf.storage, raw, false))
-                        })
-                        .collect();
-                    for (k, v) in run.into_iter().enumerate() {
-                        store.gc_heap[didx].fields[doff + k] = v;
+                    let (d, s) = (doff * w..(doff + n) * w, soff * w..(soff + n) * w);
+                    if didx == sidx {
+                        // the SAME object: an overlapping run moves as `memmove` does
+                        store.gc_heap[didx].data.copy_within(s, d.start);
+                    } else {
+                        let (dst, src) = if didx < sidx {
+                            let (a, b) = store.gc_heap.split_at_mut(sidx);
+                            (&mut a[didx], &b[0])
+                        } else {
+                            let (a, b) = store.gc_heap.split_at_mut(didx);
+                            (&mut b[0], &a[sidx])
+                        };
+                        dst.data[d].copy_from_slice(&src.data[s]);
                     }
                     pc += 1;
                 }
@@ -4586,7 +4599,7 @@ pub fn gc_storage_bytes(s: crate::module::StorageType) -> usize {
     }
 }
 
-/// The notional bytes of a GC object of type `ti` in `module` with `n` fields or elements:
+/// The charged bytes of a GC object of type `ti` in `module` with `n` fields or elements:
 /// [`GC_HEADER_BYTES`] plus each field's declared width, or the element's width times `n` (saturating).
 fn gc_object_bytes(module: &Module, ti: u32, n: usize) -> usize {
     let body = match module.comp_types.get(ti as usize) {
@@ -4597,11 +4610,14 @@ fn gc_object_bytes(module: &Module, ti: u32, n: usize) -> usize {
     GC_HEADER_BYTES.saturating_add(body)
 }
 
-/// Would one more GC object of `bytes` notional bytes fit the store's ceilings (the object count and
+/// Would one more GC object of `bytes` charged bytes fit the store's ceilings (the object count and
 /// [`ResourceLimits::max_gc_bytes`])? Checked BEFORE an array's elements are built, so a guest-chosen
 /// length cannot make the host allocate first (letter H47, 5.0.0).
 fn gc_admit(store: &Pools, bytes: usize) -> Result<()> {
+    // A GC index is stored in a reference field as itself, its top two bits clear (W15): the 2^62nd
+    // object is refused whatever the ceiling says (unreachable in memory, stated for the codec).
     if store.gc_heap.len() >= store.limits.max_gc_objects
+        || store.gc_heap.len() as u64 >= HOST_INLINE
         || store.gc_bytes.saturating_add(bytes) > store.limits.max_gc_bytes
     {
         return Err(Trap::GcHeapExhausted);
@@ -4703,19 +4719,6 @@ fn data_elem_width(s: StorageType) -> Option<usize> {
     })
 }
 
-/// Read one array element out of a data segment's bytes, little-endian.
-fn read_data_elem(s: StorageType, b: &[u8]) -> Value {
-    let mut buf = [0u8; 16];
-    buf[..b.len()].copy_from_slice(b);
-    let raw = u128::from_le_bytes(buf);
-    // Packed fields are stored packed; wider ones keep their bits as-is.
-    match s {
-        StorageType::I8 => raw & 0xff,
-        StorageType::I16 => raw & 0xffff,
-        StorageType::Val(_) => raw,
-    }
-}
-
 /// The values of a passive/consumed element segment, as the runtime holds them.
 ///
 /// A dropped segment reads as EMPTY rather than as an error — the same convention `table.init`
@@ -4744,7 +4747,8 @@ fn exec_array_new_seg(
     let f = ctx.module.array_field(type_index).ok_or(Trap::UndefinedType)?;
     let n = frame.pop_i32() as u32 as usize;
     let off = frame.pop_i32() as u32 as usize;
-    let fields: Vec<Value> = if instr.op == Op::ArrayNewData {
+    let w = gc_storage_bytes(f.storage);
+    let data: Box<[u8]> = if instr.op == Op::ArrayNewData {
         let dropped = *store
             .data_dropped
             .get(ctx.maps.data(seg))
@@ -4761,16 +4765,24 @@ fn exec_array_new_seg(
         if end > bytes.len() {
             return Err(Trap::MemoryOutOfBounds);
         }
-        (0..n).map(|k| read_data_elem(f.storage, &bytes[off + k * w..off + (k + 1) * w])).collect()
+        // a numeric element is stored as the segment holds it: little-endian, its declared width
+        gc_admit(store, gc_object_bytes(ctx.module, type_index, n))?;
+        bytes[off..end].into()
     } else {
         let vals = elem_segment_values(ctx, store, seg)?;
         let end = off.checked_add(n).ok_or(Trap::TableOutOfBounds)?;
         if end > vals.len() {
             return Err(Trap::TableOutOfBounds);
         }
-        vals.range(off, end)
+        let vals = vals.range(off, end);
+        gc_admit(store, gc_object_bytes(ctx.module, type_index, n))?;
+        let mut data = alloc::vec![0u8; n * w];
+        for (chunk, &v) in data.chunks_exact_mut(w).zip(&vals) {
+            write_slot(chunk, f.storage, pack_field(f.storage, v), &mut store.wide_hosts);
+        }
+        data.into_boxed_slice()
     };
-    let r = alloc_object(store, ctx.module, ctx.inst, type_index, fields)?;
+    let r = alloc_object(store, ctx.module, ctx.inst, type_index, n, data)?;
     frame.push(r);
     Ok(r)
 }
@@ -4790,11 +4802,13 @@ fn exec_array_init_seg(
     let soff = frame.pop_i32() as u32 as usize;
     let doff = frame.pop_i32() as u32 as usize;
     let idx = gc_object_index(store, frame.pop())?;
-    let len = store.gc_heap[idx].fields.len();
+    let w = gc_storage_bytes(f.storage);
+    let len = store.gc_heap[idx].data.len() / w;
     if doff.checked_add(n).is_none_or(|e| e > len) {
         return Err(Trap::GcOutOfBounds);
     }
-    let run: Vec<Value> = if instr.op == Op::ArrayInitData {
+    let dst = doff * w..(doff + n) * w;
+    if instr.op == Op::ArrayInitData {
         let dropped = *store
             .data_dropped
             .get(ctx.maps.data(seg))
@@ -4811,17 +4825,19 @@ fn exec_array_init_seg(
         if end > bytes.len() {
             return Err(Trap::MemoryOutOfBounds);
         }
-        (0..n).map(|k| read_data_elem(f.storage, &bytes[soff + k * w..soff + (k + 1) * w])).collect()
+        let run = &bytes[soff..end];
+        store.gc_heap[idx].data[dst].copy_from_slice(run);
     } else {
         let vals = elem_segment_values(ctx, store, seg)?;
         let end = soff.checked_add(n).ok_or(Trap::TableOutOfBounds)?;
         if end > vals.len() {
             return Err(Trap::TableOutOfBounds);
         }
-        vals.range(soff, end)
-    };
-    for (k, v) in run.into_iter().enumerate() {
-        store.gc_heap[idx].fields[doff + k] = pack_field(f.storage, v);
+        let vals = vals.range(soff, end);
+        let Pools { gc_heap, wide_hosts, .. } = store;
+        for (chunk, &v) in gc_heap[idx].data[dst].chunks_exact_mut(w).zip(&vals) {
+            write_slot(chunk, f.storage, pack_field(f.storage, v), wide_hosts);
+        }
     }
     Ok(())
 }
@@ -4922,7 +4938,17 @@ fn object_descriptor(code: &[InstanceData], store: &Pools, idx: usize) -> Option
     let obj = store.gc_heap.get(idx)?;
     let owner = &code.get(obj.owner as usize)?.module;
     owner.type_links.get(obj.type_index as usize)?.descriptor?;
-    obj.fields.last().copied()
+    let at = obj.data.len().checked_sub(8)?;
+    Some(read_slot(&obj.data[at..], DESC_STORAGE, &store.wide_hosts))
+}
+
+/// The element count of array object `idx`: its bytes over its element width, which its OWN type gives
+/// (`array.len` names no type, and the object may be another module's).
+fn array_len(code: &[InstanceData], store: &Pools, idx: usize) -> Result<usize> {
+    let obj = &store.gc_heap[idx];
+    let owner = &code.get(obj.owner as usize).ok_or(Trap::UndefinedType)?.module;
+    let f = owner.array_field(obj.type_index).ok_or(Trap::UndefinedType)?;
+    Ok(obj.data.len() / gc_storage_bytes(f.storage))
 }
 
 /// Does `v` pass a desc-eq cast to `rt` with descriptor `desc`? A null passes iff `rt` is nullable;
@@ -4966,25 +4992,195 @@ struct TailCall {
     args: Vec<Value>,
 }
 
-/// Allocate a GC object, returning its reference value (its heap index).
+/// Allocate a GC object from its encoded bytes ([`HeapObject`]), returning its reference value (its heap
+/// index). `n` is the element count of an array (ignored for a struct).
 ///
 /// `owner` is the allocating instance: `type_index` means nothing without it once the object can be
 /// read by another module (see [`HeapObject::owner`]).
 ///
-/// `module` is the owner's: it gives the object's NOTIONAL size ([`gc_object_bytes`]), charged against
-/// [`ResourceLimits::max_gc_bytes`] (letter H47, 5.0.0). An array whose length the guest chooses is also
-/// checked with [`gc_admit`] before its elements are built.
-fn alloc_object(store: &mut Pools, module: &Module, owner: usize, type_index: u32, fields: Vec<Value>) -> Result<Value> {
-    let bytes = gc_object_bytes(module, type_index, fields.len());
+/// `module` is the owner's: it gives the object's charged size ([`gc_object_bytes`]), against
+/// [`ResourceLimits::max_gc_bytes`] (letter H47, 5.0.0) — since W15 (5.0.2) [`GC_HEADER_BYTES`] plus
+/// exactly the bytes `data` holds for its fields. An array whose length the guest chooses is checked with [`gc_admit`] BEFORE its
+/// bytes are built, by the caller.
+fn alloc_object(store: &mut Pools, module: &Module, owner: usize, type_index: u32, n: usize, data: Box<[u8]>) -> Result<Value> {
+    let bytes = gc_object_bytes(module, type_index, n);
     gc_admit(store, bytes)?;
     let idx = store.gc_heap.len();
     store.gc_bytes = store.gc_bytes.saturating_add(bytes);
-    store.gc_heap.push(HeapObject {
-        owner: owner as u32,
-        type_index,
-        fields,
-    });
+    store.gc_heap.push(HeapObject { owner: owner as u32, type_index, data });
     Ok(idx as Value)
+}
+
+/// Allocate a GC object from its field or element VALUES (as the interpreter holds them, already
+/// narrowed by [`pack_field`]): a struct's fields in order, plus its descriptor as one more value when the
+/// type has one; an array's elements. For the small objects — `struct.new`, `array.new_fixed`, an element
+/// segment's run: a guest-sized `array.new` builds its bytes directly ([`filled_array`]).
+fn alloc_values(store: &mut Pools, module: &Module, owner: usize, type_index: u32, vals: &[Value]) -> Result<Value> {
+    match module.comp_types.get(type_index as usize) {
+        Some(crate::module::CompType::Struct(fs)) => {
+            let body: usize = fs.iter().map(|f| gc_storage_bytes(f.storage)).sum();
+            let desc = vals.len() > fs.len();
+            let mut data = alloc::vec![0u8; body + if desc { 8 } else { 0 }];
+            let mut at = 0;
+            for (f, &v) in fs.iter().zip(vals) {
+                let w = gc_storage_bytes(f.storage);
+                write_slot(&mut data[at..at + w], f.storage, v, &mut store.wide_hosts);
+                at += w;
+            }
+            if desc {
+                write_slot(&mut data[at..], DESC_STORAGE, vals[fs.len()], &mut store.wide_hosts);
+            }
+            alloc_object(store, module, owner, type_index, 0, data.into_boxed_slice())
+        }
+        Some(crate::module::CompType::Array(f)) => {
+            let w = gc_storage_bytes(f.storage);
+            gc_admit(store, gc_object_bytes(module, type_index, vals.len()))?;
+            let mut data = alloc::vec![0u8; vals.len() * w];
+            for (chunk, &v) in data.chunks_exact_mut(w).zip(vals) {
+                write_slot(chunk, f.storage, v, &mut store.wide_hosts);
+            }
+            alloc_object(store, module, owner, type_index, vals.len(), data.into_boxed_slice())
+        }
+        _ => Err(Trap::UndefinedType),
+    }
+}
+
+/// The bytes of an array of `len` elements, each `v` (already narrowed by [`pack_field`]): the element is
+/// encoded once and repeated, so a guest-sized `array.new` never holds a 16-byte `Value` per element. The
+/// caller has admitted the size ([`gc_admit`]), which bounds `len × width`.
+fn filled_array(wide: &mut Vec<u64>, storage: StorageType, len: usize, v: Value) -> Box<[u8]> {
+    let w = gc_storage_bytes(storage);
+    let mut one = [0u8; 16];
+    write_slot(&mut one[..w], storage, v, wide);
+    if one[..w].iter().all(|&b| b == 0) {
+        return alloc::vec![0u8; len * w].into_boxed_slice();
+    }
+    one[..w].repeat(len).into_boxed_slice()
+}
+
+/// The storage type a descriptor slot is read and written as: a reference in the `any` hierarchy (a
+/// descriptor is a struct). Uncharged, as the contract with wazmrt has it (W15 § 11).
+const DESC_STORAGE: StorageType = StorageType::Val(crate::types::ValType::STRUCTREF);
+
+/// How a reference field's value is laid out in its 8 bytes (W15): by the field's hierarchy, which
+/// subtyping never changes, so the layout chosen from the accessing module's type is right for an object
+/// another module allocated.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RefLayout {
+    /// `func` and `exn`: the low 64 bits, verbatim (a funcref packs its owner and index there; an exnref
+    /// is an `exn_store` index).
+    Verbatim,
+    /// `any`: null, an i31, a GC index or a host address, told apart by the top two bits.
+    Any,
+    /// `extern`: as `any` after [`internalize`] — every non-null value an extern slot holds is wrapped,
+    /// so the wrapper bit is implied by the type and not stored.
+    Extern,
+}
+
+/// The layout of a field of `storage`, or `None` for a numeric or vector field.
+fn ref_layout(storage: StorageType) -> Option<RefLayout> {
+    let StorageType::Val(v) = storage else { return None };
+    if !v.is_ref() {
+        return None;
+    }
+    Some(match v.ref_heap() {
+        RefHeap::Extern | RefHeap::NoExtern => RefLayout::Extern,
+        RefHeap::Func | RefHeap::NoFunc | RefHeap::Exn | RefHeap::NoExn => RefLayout::Verbatim,
+        _ => RefLayout::Any,
+    })
+}
+
+/// The top two bits of a stored `any` / `extern` reference: `00` a GC index, `10` an i31 (its own tag,
+/// bit 63), `01` a host address below 2^62 inline, `11` an index into [`Pools::wide_hosts`].
+/// All ones is null.
+const HOST_INLINE: u64 = 1 << 62;
+const HOST_WIDE: u64 = 3 << 62;
+const LOW_62: u64 = (1 << 62) - 1;
+
+/// A reference value → its 8 stored bytes' integer (W15 design § 2).
+fn encode_ref(layout: RefLayout, v: Value, wide: &mut Vec<u64>) -> u64 {
+    if v == NULL_REF {
+        return u64::MAX;
+    }
+    let v = if layout == RefLayout::Extern { internalize(v) } else { v };
+    if layout == RefLayout::Verbatim || v & HOST_TAG == 0 {
+        // a funcref / exnref; or null-free `any`: an i31 (bit 63 set, 62 clear) or a GC index (< 2^62,
+        // `gc_admit`'s bound)
+        return v as u64;
+    }
+    let n = v as u64; // a host address: HOST_TAG set, nothing else above bit 63
+    if n <= LOW_62 {
+        return HOST_INLINE | n;
+    }
+    let k = match wide.iter().position(|&x| x == n) {
+        Some(k) => k,
+        None => {
+            wide.push(n);
+            wide.len() - 1
+        }
+    };
+    HOST_WIDE | k as u64
+}
+
+/// The stored integer → the reference value [`encode_ref`] was given.
+fn decode_ref(layout: RefLayout, w: u64, wide: &[u64]) -> Value {
+    if w == u64::MAX {
+        return NULL_REF;
+    }
+    if layout == RefLayout::Verbatim {
+        return Value::from(w);
+    }
+    let v = match w >> 62 {
+        0b01 => host_ref(w & LOW_62),
+        0b11 => match usize::try_from(w & LOW_62).ok().and_then(|k| wide.get(k)) {
+            Some(&n) => host_ref(n),
+            None => return NULL_REF, // unreachable: only `encode_ref` writes the index
+        },
+        _ => Value::from(w),
+    };
+    if layout == RefLayout::Extern { externalize(v) } else { v }
+}
+
+/// Store `v` (already narrowed by [`pack_field`]) into `slot`, which is exactly the field's width.
+fn write_slot(slot: &mut [u8], storage: StorageType, v: Value, wide: &mut Vec<u64>) {
+    match ref_layout(storage) {
+        Some(layout) => slot.copy_from_slice(&encode_ref(layout, v, wide).to_le_bytes()),
+        None => {
+            let w = slot.len();
+            slot.copy_from_slice(&v.to_le_bytes()[..w]);
+        }
+    }
+}
+
+/// Read a field's value back out of `slot` (its width), as [`pack_field`] would have left it: a packed
+/// field zero-extended (then [`unpack_field`] widens it for `_s`/`_u`), a reference decoded.
+fn read_slot(slot: &[u8], storage: StorageType, wide: &[u64]) -> Value {
+    match ref_layout(storage) {
+        Some(layout) => {
+            let mut b = [0u8; 8];
+            b.copy_from_slice(&slot[..8]);
+            decode_ref(layout, u64::from_le_bytes(b), wide)
+        }
+        None => {
+            let mut b = [0u8; 16];
+            b[..slot.len()].copy_from_slice(slot);
+            u128::from_le_bytes(b)
+        }
+    }
+}
+
+/// The byte range of struct field `field` in an object of type `fs`, or `None` past the fields.
+fn struct_field_range(fs: &[crate::module::FieldType], field: usize) -> Option<core::ops::Range<usize>> {
+    let f = fs.get(field)?;
+    let at: usize = fs[..field].iter().map(|f| gc_storage_bytes(f.storage)).sum();
+    Some(at..at + gc_storage_bytes(f.storage))
+}
+
+/// The byte range of array element `index` (width `w`) in `data`, or `None` out of bounds.
+fn array_elem_range(data: &[u8], w: usize, index: usize) -> Option<core::ops::Range<usize>> {
+    let at = index.checked_mul(w)?;
+    let end = at.checked_add(w)?;
+    (end <= data.len()).then_some(at..end)
 }
 
 /// The type index of a *defined* function (for a funcref `ref.cast` to a concrete func type);
@@ -6951,7 +7147,7 @@ fn eval_const_expr(
                             .map(|(k, f)| pack_field(f.storage, stack[base + k]))
                             .collect();
                         stack.truncate(base);
-                        let v = alloc_object(pools, module, inst, ti, obj)?;
+                        let v = alloc_values(pools, module, inst, ti, &obj)?;
                         stack.push(v);
                     }
                     // struct.new_desc t / struct.new_default_desc t — the descriptor on top.
@@ -6975,7 +7171,7 @@ fn eval_const_expr(
                             sf.iter().map(|f| default_field(f.storage)).collect()
                         };
                         obj.push(desc);
-                        let v = alloc_object(pools, module, inst, ti, obj)?;
+                        let v = alloc_values(pools, module, inst, ti, &obj)?;
                         stack.push(v);
                     }
                     // struct.new_default t
@@ -6983,7 +7179,7 @@ fn eval_const_expr(
                         let ti = r.read_var_u32()?;
                         let sf = module.struct_fields(ti).ok_or(Trap::UndefinedType)?;
                         let obj: Vec<Value> = sf.iter().map(|f| default_field(f.storage)).collect();
-                        let v = alloc_object(pools, module, inst, ti, obj)?;
+                        let v = alloc_values(pools, module, inst, ti, &obj)?;
                         stack.push(v);
                     }
                     // array.new t — (init, len)
@@ -6992,7 +7188,9 @@ fn eval_const_expr(
                         let f = module.array_field(ti).ok_or(Trap::UndefinedType)?;
                         let n = as_i32(stack.pop().ok_or(Trap::ConstantExpr)?) as u32 as usize;
                         let init = pack_field(f.storage, stack.pop().ok_or(Trap::ConstantExpr)?);
-                        let v = { gc_admit(pools, gc_object_bytes(module, ti, n))?; alloc_object(pools, module, inst, ti, vec![init; n]) }?;
+                        gc_admit(pools, gc_object_bytes(module, ti, n))?;
+                        let data = filled_array(&mut pools.wide_hosts, f.storage, n, init);
+                        let v = alloc_object(pools, module, inst, ti, n, data)?;
                         stack.push(v);
                     }
                     // array.new_default t — (len)
@@ -7000,7 +7198,9 @@ fn eval_const_expr(
                         let ti = r.read_var_u32()?;
                         let f = module.array_field(ti).ok_or(Trap::UndefinedType)?;
                         let n = as_i32(stack.pop().ok_or(Trap::ConstantExpr)?) as u32 as usize;
-                        let v = { gc_admit(pools, gc_object_bytes(module, ti, n))?; alloc_object(pools, module, inst, ti, vec![default_field(f.storage); n]) }?;
+                        gc_admit(pools, gc_object_bytes(module, ti, n))?;
+                        let data = filled_array(&mut pools.wide_hosts, f.storage, n, default_field(f.storage));
+                        let v = alloc_object(pools, module, inst, ti, n, data)?;
                         stack.push(v);
                     }
                     // array.new_fixed t n — n elements already on the stack.
@@ -7014,7 +7214,7 @@ fn eval_const_expr(
                             .map(|&v| pack_field(f.storage, v))
                             .collect();
                         stack.truncate(base);
-                        let v = alloc_object(pools, module, inst, ti, elems)?;
+                        let v = alloc_values(pools, module, inst, ti, &elems)?;
                         stack.push(v);
                     }
                     // The externref bridge — constant per §3.3.11, and `extern.wast` opens with
@@ -9254,6 +9454,209 @@ mod tests {
         assert_eq!(inst.invoke("arr", &[i32_value(100)]), Ok(vec![]), "8 + 100 = 108 of 132");
         assert_eq!(inst.invoke("st", &[]), Ok(vec![]), "+ 24 = 132 of 132: exactly the ceiling");
         assert_eq!(inst.invoke("arr", &[i32_value(0)]), Err(Trap::GcHeapExhausted), "even an empty array's 8-byte header");
+    }
+
+    /// W15 (5.0.2): every reference form a field can hold comes back out of its 8 stored bytes as it went
+    /// in — null, i31s, GC indices up to the 2^62 bound, host addresses on both sides of 2^62 (the wide
+    /// ones through the interned side table), each again wrapped as an extern, and funcref/exnref bits
+    /// verbatim. Inverted (a host address stored as its low 64 bits alone), host 2 decodes as GC object 2.
+    #[test]
+    fn a_stored_reference_decodes_to_the_value_stored() {
+        let any = [
+            NULL_REF,
+            I31_TAG,
+            I31_TAG | 0x7fff_ffff,
+            0,
+            2,
+            Value::from(LOW_62),
+            host_ref(0),
+            host_ref(2),
+            host_ref(LOW_62),
+            host_ref(1 << 62),
+            host_ref(u64::MAX - 1),
+            host_ref(u64::MAX),
+        ];
+        let mut wide = Vec::new();
+        for &v in &any {
+            let w = encode_ref(RefLayout::Any, v, &mut wide);
+            assert_eq!(decode_ref(RefLayout::Any, w, &wide), v, "any {v:#x}");
+            let x = externalize(v);
+            let w = encode_ref(RefLayout::Extern, x, &mut wide);
+            assert_eq!(decode_ref(RefLayout::Extern, w, &wide), x, "extern {x:#x}");
+        }
+        // the three wide addresses, each interned once however often it is stored
+        assert_eq!(wide, [1 << 62, u64::MAX - 1, u64::MAX]);
+        // the two spaces stay apart: host 2 and GC object 2 store differently
+        assert_ne!(encode_ref(RefLayout::Any, host_ref(2), &mut wide), encode_ref(RefLayout::Any, 2, &mut wide));
+        for v in [NULL_REF, 0, 0x8000_0001_0000_0005, Value::from(u64::MAX - 1)] {
+            let w = encode_ref(RefLayout::Verbatim, v, &mut wide);
+            assert_eq!(decode_ref(RefLayout::Verbatim, w, &wide), v, "func/exn {v:#x}");
+        }
+    }
+
+    /// W15 (5.0.2): an object holds exactly the bytes it is charged for its fields — the declared widths
+    /// — and no 16-byte slot per field. Inverted (a `Vec<Value>`), the struct holds 8 × 16 and the array
+    /// 100 × 16.
+    #[test]
+    fn an_object_holds_exactly_its_declared_widths() {
+        let md = wat_module(
+            r#"(module
+                 (type $s (struct (field i8) (field i16) (field i32) (field i64) (field f32) (field f64)
+                                  (field v128) (field anyref)))
+                 (type $a (array (mut i8)))
+                 (func (export "st") (drop (struct.new_default $s)))
+                 (func (export "arr") (drop (array.new $a (i32.const 7) (i32.const 100)))))"#,
+        );
+        let mut inst = Instance::new(md).unwrap();
+        assert_eq!(inst.invoke("st", &[]), Ok(vec![]));
+        assert_eq!(inst.invoke("arr", &[]), Ok(vec![]));
+        let heap = &inst.store.pools.gc_heap;
+        assert_eq!(heap[0].data.len(), 1 + 2 + 4 + 8 + 4 + 8 + 16 + 8);
+        assert_eq!(heap[1].data.len(), 100);
+        assert!(heap[1].data.iter().all(|&b| b == 7));
+        let charged: usize = heap.iter().map(|o| GC_HEADER_BYTES + o.data.len()).sum();
+        assert_eq!(inst.store.pools.gc_bytes, charged, "the charge is the header plus exactly the stored bytes");
+    }
+
+    /// W15: each width is stored and read back at its own size and sign — a packed field's `_s` / `_u`,
+    /// the numerics' full range, a v128, and a host externref whose address needs the wide table (2^62
+    /// and u64::MAX - 1, the values a C-ABI `uint64_t` handle can carry).
+    #[test]
+    fn every_field_width_reads_back_what_was_written() {
+        let md = wat_module(
+            r#"(module
+                 (type $s (struct (field (mut i8)) (field (mut i16)) (field (mut i32)) (field (mut i64))
+                                  (field (mut f32)) (field (mut f64)) (field (mut v128)) (field (mut externref))))
+                 (type $a8 (array (mut i8)))
+                 (global $g (mut (ref null $s)) (ref.null $s))
+                 (func (export "mk") (param externref)
+                   (global.set $g (struct.new $s (i32.const -1) (i32.const -2) (i32.const -3) (i64.const -4)
+                     (f32.const 1.5) (f64.const -2.25) (v128.const i64x2 5 -6) (local.get 0))))
+                 (func (export "s8") (result i32) (struct.get_s $s 0 (global.get $g)))
+                 (func (export "u8") (result i32) (struct.get_u $s 0 (global.get $g)))
+                 (func (export "s16") (result i32) (struct.get_s $s 1 (global.get $g)))
+                 (func (export "u16") (result i32) (struct.get_u $s 1 (global.get $g)))
+                 (func (export "i32") (result i32) (struct.get $s 2 (global.get $g)))
+                 (func (export "i64") (result i64) (struct.get $s 3 (global.get $g)))
+                 (func (export "f32") (result f32) (struct.get $s 4 (global.get $g)))
+                 (func (export "f64") (result f64) (struct.get $s 5 (global.get $g)))
+                 (func (export "lo") (result i64) (i64x2.extract_lane 0 (struct.get $s 6 (global.get $g))))
+                 (func (export "hi") (result i64) (i64x2.extract_lane 1 (struct.get $s 6 (global.get $g))))
+                 (func (export "ext") (result externref) (struct.get $s 7 (global.get $g)))
+                 (func (export "set8") (struct.set $s 0 (global.get $g) (i32.const 0x1ff)))
+                 (func (export "a8") (param i32) (result i32 i32)
+                   (local $a (ref $a8))
+                   (local.set $a (array.new_fixed $a8 2 (i32.const 0x80) (i32.const 0x7f)))
+                   (array.get_s $a8 (local.get $a) (local.get 0))
+                   (array.get_u $a8 (local.get $a) (local.get 0))))"#,
+        );
+        let mut inst = Instance::new(md).unwrap();
+        for host in [1u64 << 62, u64::MAX - 1, 3] {
+            let ext = externalize(host_ref(host));
+            assert_eq!(inst.invoke("mk", &[ext]), Ok(vec![]));
+            let one = |inst: &mut Instance, f: &str| inst.invoke(f, &[]).unwrap()[0];
+            assert_eq!(as_i32(one(&mut inst, "s8")), -1);
+            assert_eq!(as_i32(one(&mut inst, "u8")), 0xff);
+            assert_eq!(as_i32(one(&mut inst, "s16")), -2);
+            assert_eq!(as_i32(one(&mut inst, "u16")), 0xfffe);
+            assert_eq!(as_i32(one(&mut inst, "i32")), -3);
+            assert_eq!(as_i64(one(&mut inst, "i64")), -4);
+            assert_eq!(one(&mut inst, "f32") as u32, 1.5f32.to_bits());
+            assert_eq!(one(&mut inst, "f64") as u64, (-2.25f64).to_bits());
+            assert_eq!(as_i64(one(&mut inst, "lo")), 5);
+            assert_eq!(as_i64(one(&mut inst, "hi")), -6);
+            assert_eq!(one(&mut inst, "ext"), ext, "host {host:#x}");
+            assert_eq!(inst.invoke("set8", &[]), Ok(vec![]));
+            assert_eq!(as_i32(one(&mut inst, "s8")), -1, "0x1ff stored in an i8 keeps 0xff");
+            assert_eq!(as_i32(one(&mut inst, "s16")), -2, "the i8 write did not reach its neighbour");
+        }
+        assert_eq!(inst.store.pools.wide_hosts, [1 << 62, u64::MAX - 1]);
+        let a8 = |inst: &mut Instance, i| inst.invoke("a8", &[i32_value(i)]).unwrap().iter().map(|&v| as_i32(v)).collect::<Vec<_>>();
+        assert_eq!(a8(&mut inst, 0), [-128, 0x80]);
+        assert_eq!(a8(&mut inst, 1), [0x7f, 0x7f]);
+    }
+
+    /// W15: `array.copy` within one array moves an overlapping run as `memmove` does, in both directions,
+    /// and between two arrays copies the run's bytes; `array.fill` and `array.len` read the width. Inverted
+    /// (an element-by-element forward copy), the forward overlap smears the first element.
+    #[test]
+    fn array_copy_and_fill_move_whole_elements() {
+        let md = wat_module(
+            r#"(module
+                 (type $a (array (mut i16)))
+                 (func $mk (result (ref $a))
+                   (array.new_fixed $a 6 (i32.const 1) (i32.const 2) (i32.const 3) (i32.const 4) (i32.const 5) (i32.const 6)))
+                 (func $sum (param (ref $a)) (result i64)
+                   (local $i i32) (local $acc i64)
+                   (loop $l
+                     (local.set $acc (i64.add (i64.mul (local.get $acc) (i64.const 10))
+                       (i64.extend_i32_u (array.get_u $a (local.get 0) (local.get $i)))))
+                     (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                     (br_if $l (i32.lt_u (local.get $i) (array.len (local.get 0)))))
+                   (local.get $acc))
+                 (func (export "fwd") (result i64) (local $x (ref $a))
+                   (local.set $x (call $mk))
+                   (array.copy $a $a (local.get $x) (i32.const 1) (local.get $x) (i32.const 0) (i32.const 4))
+                   (call $sum (local.get $x)))
+                 (func (export "back") (result i64) (local $x (ref $a))
+                   (local.set $x (call $mk))
+                   (array.copy $a $a (local.get $x) (i32.const 0) (local.get $x) (i32.const 2) (i32.const 4))
+                   (call $sum (local.get $x)))
+                 (func (export "two") (result i64) (local $x (ref $a))
+                   (local.set $x (call $mk))
+                   (array.copy $a $a (local.get $x) (i32.const 3) (call $mk) (i32.const 0) (i32.const 3))
+                   (call $sum (local.get $x)))
+                 (func (export "fill") (result i64) (local $x (ref $a))
+                   (local.set $x (call $mk))
+                   (array.fill $a (local.get $x) (i32.const 2) (i32.const 0x10009) (i32.const 3))
+                   (call $sum (local.get $x)))
+                 (func (export "oob") (array.copy $a $a (call $mk) (i32.const 4) (call $mk) (i32.const 0) (i32.const 3))))"#,
+        );
+        let mut inst = Instance::new(md).unwrap();
+        let run = |inst: &mut Instance, f: &str| as_i64(inst.invoke(f, &[]).unwrap()[0]);
+        assert_eq!(run(&mut inst, "fwd"), 112_346);
+        assert_eq!(run(&mut inst, "back"), 345_656);
+        assert_eq!(run(&mut inst, "two"), 123_123);
+        assert_eq!(run(&mut inst, "fill"), 129_996, "0x10009 narrowed to an i16 is 9");
+        assert_eq!(inst.invoke("oob", &[]), Err(Trap::GcOutOfBounds));
+    }
+
+    /// W15: an object one module allocates is read by another through its OWN declaration of the type — a
+    /// supertype prefix, so the field offsets agree — and `array.len` takes the element width from the
+    /// object's owner, not the reader (which declares no array type of that width at all).
+    #[test]
+    fn another_module_reads_an_object_at_the_owners_layout() {
+        let mut store = Store::new();
+        let mk = |src: &[u8]| decode(&crate::wat::assemble(src).unwrap()).unwrap();
+        let a = store
+            .instantiate(
+                mk(br#"(module
+                        (type $s (sub (struct (field i8) (field i32))))
+                        (type $t (sub $s (struct (field i8) (field i32) (field i64))))
+                        (type $w (array i64))
+                        (func (export "mk") (result (ref $s))
+                          (struct.new $t (i32.const -1) (i32.const 0x1234_5678) (i64.const -1)))
+                        (func (export "arr") (result arrayref)
+                          (array.new_default $w (i32.const 5))))"#),
+                Imports::new(),
+            )
+            .unwrap();
+        let b = store
+            .instantiate(
+                mk(br#"(module
+                        (type $s (sub (struct (field i8) (field i32))))
+                        (type $mk (func (result (ref $s))))
+                        (import "a" "mk" (func $mk (type $mk)))
+                        (import "a" "arr" (func $arr (result arrayref)))
+                        (func (export "f1") (result i32) (struct.get $s 1 (call $mk)))
+                        (func (export "f0") (result i32) (struct.get_u $s 0 (call $mk)))
+                        (func (export "len") (result i32) (array.len (call $arr))))"#),
+                Imports::new().with_instance_func(a, 0).with_instance_func(a, 1),
+            )
+            .unwrap();
+        assert_eq!(as_i32(store.invoke(b, "f1", &[]).unwrap()[0]), 0x1234_5678);
+        assert_eq!(as_i32(store.invoke(b, "f0", &[]).unwrap()[0]), 0xff);
+        assert_eq!(as_i32(store.invoke(b, "len", &[]).unwrap()[0]), 5);
     }
 
     /// H47 step 2's other half: an array whose length the GUEST chooses is checked BEFORE its elements are

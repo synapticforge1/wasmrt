@@ -135,9 +135,12 @@ sections below are moved verbatim.
   type index past 2^20 − 1: wasm-tools says "type index too large" at a value type (at the `0x63` / `0x64` byte),
   "implementation limit: type index too large" in `ref.test`, "unknown type N" in `ref.null`; wasmrt keeps its own
   words (one heap-type reader cannot tell the places apart). Every other type index past 2^20 − 1 is refused in
-  wasm-tools' words and offset (`limits::TYPE_INDEX`). (2) "unknown type N" outside the type section names a
-  different offset (measured on index 1,048,575): a local's type, wasmrt 19, wasm-tools 23 (0x17); a global's type,
-  wasmrt 12, wasm-tools 11. Not yet traced. (3) `wasmrt wat` assembles a module decode then refuses (past a limit), as `wasm-tools parse` does:
+  wasm-tools' words and offset (`limits::TYPE_INDEX`). (2) 🔁 FIXED 2026-12-04 (owner: "track down the
+  'unknown type' issue and fix it"): "unknown type N" outside the type section was reported at the index; wasm-tools
+  reports it at the START of the declaring entry — a global, an import, a table, an element segment, a local group
+  (`unknown_type_at`, module.rs) — and a block's, `if`'s, `try_table`'s or typed `select`'s result `(ref $t)` said
+  "index outside the decoded space" (validate.rs `default_words`). 20 places compared with wasm-tools 1.263: all
+  agree in words and offset; 12 test rows, each failing with the fix removed. (3) `wasmrt wat` assembles a module decode then refuses (past a limit), as `wasm-tools parse` does:
   the assembler writes what the text says, and running or validating it refuses it.
 
 ## Inherited from wazmrt — relevant to the port

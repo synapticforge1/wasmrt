@@ -1948,8 +1948,8 @@ fn print_help() {
            8 bytes a table entry (e.g. 512M, 2G)\n    \
            --max-table-elems <count>   table-entry ceiling\n    \
            --max-gc-bytes <size>       bytes of GC objects EVER made (8 per object + their\n                                \
-           fields' declared widths, notional: an i8 element is\n                                \
-           stored in 16; none is freed: there is no collector)\n    \
+           fields' declared widths, as stored; none is freed:\n                                \
+           there is no collector)\n    \
            --max-iterations <count>    stop a guest that never returns (default 1G, 0 = off;\n                                \
            one iteration = one loop back-edge or one tail call)\n\n\
          With no --dir, every path call returns BADF — there is no implicit cwd.\n\n\

@@ -1200,6 +1200,18 @@ fn find_func_name_subsection(sub: &mut Reader) -> Option<Vec<u8>> {
 
 // --- Low-level readers -------------------------------------------------------
 
+/// wasmparser reports a type index naming no type ("unknown type N: type index out of bounds") at the START
+/// of the entry that declares the type — a global, an import, a table, an element segment, a local group —
+/// not at the index (measured against wasm-tools 1.263, 2026-12-04; `divergences.md` had it "not yet
+/// traced"). Note `at` for that error only: every other error keeps its own place.
+fn unknown_type_at(at: usize) -> impl FnOnce(&DecodeError) {
+    move |e| {
+        if matches!(e, DecodeError::UnknownType(_)) {
+            crate::reader::note_decode_at(at);
+        }
+    }
+}
+
 /// Read one value type. Numeric types are themselves; abstract reference shorthands map to
 /// their family head, and `(ref null? ht)` (0x63/0x64) resolves a concrete `$t` to its
 /// family via the pre-scanned `kinds`.
@@ -2160,7 +2172,7 @@ fn decode_import_section(d: &mut Decoder, r: &mut Reader) -> DecodeResult<Vec<Im
             ExternKind::Table => {
                 // An imported table never carries an initializer — the exporter owns the
                 // contents — so this is always the plain form.
-                let tt = read_table_type(r, &d.type_kinds)?;
+                let tt = read_table_type(r, &d.type_kinds).inspect_err(unknown_type_at(entry_at))?;
                 d.table_space.push(tt.clone());
                 d.pos.tables.push((entry_at, None));
                 Extern::Table(tt)
@@ -2172,7 +2184,7 @@ fn decode_import_section(d: &mut Decoder, r: &mut Reader) -> DecodeResult<Vec<Im
                 Extern::Memory(mt)
             }
             ExternKind::Global => {
-                let gt = read_global_type(r, &d.type_kinds)?;
+                let gt = read_global_type(r, &d.type_kinds).inspect_err(unknown_type_at(entry_at))?;
                 d.global_space.push(gt);
                 Extern::Global(gt)
             }
@@ -2265,12 +2277,12 @@ fn decode_table_section(d: &mut Decoder, r: &mut Reader) -> DecodeResult<()> {
             if r.read_byte()? != 0x00 {
                 return Err(DecodeError::MalformedFlag("invalid table encoding"));
             }
-            let mut tt = read_table_type(r, &d.type_kinds)?;
+            let mut tt = read_table_type(r, &d.type_kinds).inspect_err(unknown_type_at(entry_at))?;
             init_at = Some(r.abs_pos());
             tt.init = Some(read_const_expr_bytes(r)?);
             tt
         } else {
-            read_table_type(r, &d.type_kinds)?
+            read_table_type(r, &d.type_kinds).inspect_err(unknown_type_at(entry_at))?
         };
         // A non-nullable element type is uninhabited without an initializer, so the plain
         // form cannot express it. Rejected here rather than producing a table of nulls
@@ -2306,7 +2318,8 @@ fn decode_global_section(d: &mut Decoder, r: &mut Reader) -> DecodeResult<()> {
     over(d.global_space.len(), count, limits::GLOBALS, "globals", at)?;
     while count > 0 {
         count -= 1;
-        let gt = read_global_type(r, &d.type_kinds)?;
+        let entry_at = r.abs_pos();
+        let gt = read_global_type(r, &d.type_kinds).inspect_err(unknown_type_at(entry_at))?;
         d.global_space.push(gt);
         d.pos.global_inits.push(r.abs_pos());
         let init = read_const_expr_bytes(r)?;
@@ -2364,7 +2377,7 @@ fn decode_locals(r: &mut Reader, kinds: &[CompKind], params: usize) -> DecodeRes
             crate::reader::note_decode_at(at);
             return Err(DecodeError::TooManyLocals);
         }
-        let ty = read_val_type(r, kinds)?;
+        let ty = read_val_type(r, kinds).inspect_err(unknown_type_at(at))?;
         locals.push(Local { count, ty });
     }
     Ok(locals)
@@ -2485,7 +2498,7 @@ fn decode_element_section(d: &mut Decoder, r: &mut Reader) -> DecodeResult<Vec<E
         } else {
             // Const-expr form. Non-flag-4 variants carry a leading reftype byte.
             if flags != 4 {
-                elem_type = read_ref_type(r, &d.type_kinds)?;
+                elem_type = read_ref_type(r, &d.type_kinds).inspect_err(unknown_type_at(seg_at))?;
                 explicit_type = true;
                 // ⚠️ §5.5.12 spells this field **reftype**, not valtype — so `\7f` (i32) here is
                 // MALFORMED, and the suite says so ("malformed reference type"). Reading it as a
@@ -2959,7 +2972,7 @@ mod tests {
     #[test]
     fn type_refusals_in_wasmtimes_words() {
         let ty_struct = [0x01, 0x03, 0x01, 0x5f, 0x00];
-        let cases: [(&str, Vec<u8>, DecodeError, u32); 15] = [
+        let cases: [(&str, Vec<u8>, DecodeError, u32); 23] = [
             ("a bad leading byte", m(&[0x01, 0x04, 0x01, 0x99, 0x00, 0x00]), DecodeError::InvalidLeadingByte { byte: 0x99, what: "type" }, 11),
             ("a one-digit leading byte", m(&[0x01, 0x04, 0x01, 0x07, 0x00, 0x00]), DecodeError::InvalidLeadingByte { byte: 0x07, what: "type" }, 11),
             ("a bad byte after sub", m(&[0x01, 0x06, 0x01, 0x50, 0x00, 0x61, 0x00, 0x00]), DecodeError::InvalidLeadingByte { byte: 0x61, what: "type" }, 13),
@@ -2975,6 +2988,16 @@ mod tests {
             ("an import of a struct type, at the import", m(&[&ty_struct[..], &[0x02, 0x07, 0x01, 0x01, 0x6d, 0x01, 0x66, 0x00, 0x00]].concat()), DecodeError::NotAFuncType(0), 16),
             ("a tag import of a struct type, at the import", m(&[&ty_struct[..], &[0x02, 0x08, 0x01, 0x01, 0x6d, 0x01, 0x66, 0x04, 0x00, 0x00]].concat()), DecodeError::NotAFuncType(0), 16),
             ("an import naming no type, at the import", m(&[0x01, 0x04, 0x01, 0x60, 0x00, 0x00, 0x02, 0x07, 0x01, 0x01, 0x6d, 0x01, 0x66, 0x00, 0x05]), DecodeError::UnknownType(5), 17),
+            // 🆕 2026-12-04: a value type naming no type is refused at the START of the entry declaring it, as
+            // wasm-tools 1.263 reports it — not at the index (each offset measured with `wasm-tools validate`)
+            ("a global's type naming no type, at the global", m(&[0x06, 0x07, 0x01, 0x63, 0x05, 0x00, 0xd0, 0x05, 0x0b]), DecodeError::UnknownType(5), 11),
+            ("an imported global's, at the import", m(&[0x02, 0x09, 0x01, 0x01, 0x6d, 0x01, 0x67, 0x03, 0x63, 0x05, 0x00]), DecodeError::UnknownType(5), 11),
+            ("an imported table's, at the import", m(&[0x02, 0x0a, 0x01, 0x01, 0x6d, 0x01, 0x74, 0x01, 0x63, 0x05, 0x00, 0x00]), DecodeError::UnknownType(5), 11),
+            ("a table's, at the table", m(&[0x04, 0x05, 0x01, 0x63, 0x05, 0x00, 0x00]), DecodeError::UnknownType(5), 11),
+            ("a table's with an initializer, at the table", m(&[0x04, 0x0a, 0x01, 0x40, 0x00, 0x63, 0x05, 0x00, 0x00, 0xd0, 0x05, 0x0b]), DecodeError::UnknownType(5), 11),
+            ("an element segment's, at the segment", m(&[0x09, 0x05, 0x01, 0x05, 0x63, 0x05, 0x00]), DecodeError::UnknownType(5), 11),
+            ("a local's, at its group", m(&[0x01, 0x04, 0x01, 0x60, 0x00, 0x00, 0x03, 0x02, 0x01, 0x00, 0x0a, 0x07, 0x01, 0x05, 0x01, 0x01, 0x63, 0x05, 0x0b]), DecodeError::UnknownType(5), 23),
+            ("a second local group's, at that group", m(&[0x01, 0x04, 0x01, 0x60, 0x00, 0x00, 0x03, 0x02, 0x01, 0x00, 0x0a, 0x09, 0x01, 0x07, 0x02, 0x01, 0x7f, 0x01, 0x63, 0x05, 0x0b]), DecodeError::UnknownType(5), 25),
         ];
         for (name, bytes, err, at) in cases {
             assert_eq!(decode(&bytes).err(), Some(err), "{name}");
