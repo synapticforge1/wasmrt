@@ -37,7 +37,8 @@ Updated: 2026-12-02, 5.0.1 RELEASED (the 5.0.0 reviews' notes; read back)
   full suite 2 PASSED on win-x64 and linux-x64 (gate 23 / 23 both). `Review complete: 2801ab0`
 
 ## Next
-1. The W15 and W14 designs to the owner; then W15 built for the next release
+1. The W15 and W14 designs (cmem/design-w15-gc-storage.md, design-w14-dispatch.md) wait on the owner: W15's four
+   questions; W14's quiet-machine rerun. Then W15 built for the next release
 2. Letter H47: wasmrt released steps 1-3 in 5.0.0; wazmrt's part is left (the workspace's sweep); C62's wasmrt bullet
    marked released (workspace edit, uncommitted there)
 3. `interop.md`: contract v46, mirrored 2026-12-02 (12 files byte-identical in both); wazmrt holds the pen.
@@ -46,7 +47,7 @@ Updated: 2026-12-02, 5.0.1 RELEASED (the 5.0.0 reviews' notes; read back)
 ## Waiting on owner
 - Decided 2026-12-04: note 1 becomes W15 — documented as is now (`ResourceLimits::max_gc_bytes`,
   `wasmrt.h`, README, `--help`, CHANGELOG Unreleased), fixed by storing fields at their declared widths, docs finalized
-  in that release; W14: "Design it". Both designs in progress (open-work.md W14, W15); each goes to the owner
+  in that release; W14: "Design it". Both designs written (open-work.md W14, W15)
 - Decided 2026-12-04: the CPU-model note is not a privacy item (closed); P1 FIXED: std's paths kept as `/rustc/<commit>`
   (`.cargo/config.toml`), gate step `binary-paths.ts`; gate 24 / 24 on win-x64 and linux-x64 (scratch clones)
 

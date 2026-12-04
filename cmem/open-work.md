@@ -22,6 +22,8 @@ W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02) and moved to the archive;
 - **W14 — W9's follow-up (optional, not for any release yet):** with EVERY branch target aligned to 64 B, not only
   functions, the bench ran up to 12% faster (W9's measurement, archived); by compiler flag that costs +42% size. A
   dispatch whose hot targets do not depend on placement would take the gain without the size: a design question.
+  Design (owner, 2026-12-04: "Design it"): [design-w14-dispatch.md](design-w14-dispatch.md) — recommends a small hot
+  pre-match ahead of the big one (+11-18% on `sum` for +0.3% size, measured on a loaded machine: a quiet rerun first).
 
 ## To relay — wasmrt cannot write there
 
