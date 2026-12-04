@@ -50,6 +50,8 @@ Updated: 2026-12-02, 5.0.1 RELEASED (the 5.0.0 reviews' notes; read back)
   in that release; W14: "Design it". Both designs written (open-work.md W14, W15)
 - Decided 2026-12-04: the CPU-model note is not a privacy item (closed); P1 FIXED: std's paths kept as `/rustc/<commit>`
   (`.cargo/config.toml`), gate step `binary-paths.ts`; gate 24 / 24 on win-x64 and linux-x64 (scratch clones)
+- 2026-12-04: H6 answered (late; workspace edit, uncommitted there); definitions re-pinned to binaryang `v4.2.0` (data
+  byte-identical to `v2.2.0`; labels in PIN.json, definitions.rs, tables.rs, the ledger)
 
 ## Read next
 - open-work.md: the open list

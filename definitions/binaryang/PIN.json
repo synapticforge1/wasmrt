@@ -1,7 +1,7 @@
 {
   "source": "https://github.com/synapticforge1/binaryang",
-  "tag": "v2.2.0",
-  "commit": "6e1923397defc9def133ca0d450fcc22652a7cb9",
+  "tag": "v4.2.0",
+  "commit": "3d7046355db6136743cf25af32455d865a2423cd",
   "files": {
     "opcodes": {
       "blob": "e251cae123b249fa83abbf13b6711d67ab17629b",

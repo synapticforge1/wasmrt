@@ -29,7 +29,9 @@ one table" fixture each failed it. *(From 2026-10-24 morning until the re-pin th
 AHEAD of the pin, held only by a wasm-tools probe and a unit test.)* The re-pin's first matrix found
 one wasmrt defect: an `exact` reference skipped the reference-types check (`known-issues.md`, top).
 
-**Pinned 2026-10-24: binaryang `v2.2.0`, commit `6e1923397def`** (D1 1.0.1, D2 2.2.0 with
+**Pinned 2026-12-04: binaryang `v4.2.0`, commit `3d7046355db6`** — the label only: the three files are
+byte-identical to `v2.2.0`'s (same sha256; wazmrt found its own label behind under H10, 2026-12-04).
+**Before: 2026-10-24, `v2.2.0`, commit `6e1923397def`** (D1 1.0.1, D2 2.2.0 with
 `typeRules` and `encodingRules`, D3 1.0.0) — 582 instructions, 22 features, 20 verdicts; only
 `features.json` changed from 2.1.0. *(Was `v2.1.0` / `b7fdb9de5785` earlier the same day.)*
 *(Before that: binaryang `v2.1.0`, commit `b7fdb9de5785`* (D1 1.0.1, D2 2.1.0 with `requires`
