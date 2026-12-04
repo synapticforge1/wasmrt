@@ -34,16 +34,19 @@ Updated: 2026-12-04, 5.0.2 RELEASED (read back); since: the 64-byte function ali
   in all five; full suite PASSED on win-x64 and linux-x64 (gate 24 / 24, 665 / 0 / 1 both). `Review complete: 6f3d463`
 
 ## Next
-1. Unreleased, for 5.0.3: the 64-byte function alignment dropped (owner: "Drop it"; open-work.md "Align"). Owner's calls: H1's wide-host
-   table outside the charge (as designed); repository settings (the 5.0.2 security review). Letter C63 (wasmrt →
-   wazmrt): the descriptor slot's charge (workspace edit, uncommitted there)
+1. Release 5.0.3 (owner, 2026-12-04: "release"): the 64-byte function alignment dropped (open-work.md "Align"); review
+   of `v5.0.2..`, full suite, notes, bump. Then the below-floor review notes I2-I10 (owner: "we will need to fix" them).
+   Letter C63 (wasmrt → wazmrt): the descriptor slot's charge (workspace edit, uncommitted there)
 2. Letter H47: wasmrt released steps 1-3 in 5.0.0; wazmrt's part is left (the workspace's sweep); C62's wasmrt bullet
    marked released (workspace edit, uncommitted there)
 3. `interop.md`: contract v46, mirrored 2026-12-02 (12 files byte-identical in both); wazmrt holds the pen.
    check-cmem: line 114 of best-practices-shared.md; 2 in wazmrt's mirrored interop
 
 ## Waiting on owner
-- Decided 2026-12-04 and done: W15 and W14 built (owner); the CPU model not a privacy item; P1 fixed (`binary-paths.ts`)
+- Decided 2026-12-04 and done: W15 and W14 built (owner); the CPU model not a privacy item; P1 fixed (`binary-paths.ts`);
+  H1's wide-host table outside the GC charge acknowledged (owner: "I acknowledge item 3")
+- R4 (owner: "Fix item 5"): the GitHub Support request is written (`local/r4-github-support-request.md`); the owner
+  files it. Also open: the repository settings the 5.0.2 security review listed
 - 2026-12-04: H6 answered (late; workspace edit, uncommitted there); definitions re-pinned to binaryang `v4.2.0` (data
   byte-identical to `v2.2.0`; labels in PIN.json, definitions.rs, tables.rs, the ledger)
 
