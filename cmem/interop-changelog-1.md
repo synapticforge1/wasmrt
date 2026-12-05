@@ -4,6 +4,13 @@
 
 ## 6. Change log
 
+- **50**
+  - date: 2026-12-04
+  - change: 🔒 **§3.7: a new ceiling — the bytes held by guest frames waiting on calls are bounded by the
+    `--max-memory` budget; past it, the call-depth trap** (letter C66, H2, from rsxtk; owner: "yes"). Only the depth
+    bounded them, so a guest held depth × (locals + operand stack): 6.5 GB and 7.7 GB in rsxtk's runs, and the process
+    aborted where the host could not give it. wasmtime refuses the same programs with its fixed Wasm stack. Measured
+    cost on wasmrt: none (a call-heavy `fib(27)` level). Written by wasmrt (the pen); wazmrt to mirror and build.
 - **49**
   - date: 2026-12-04
   - change: 🔒 **§2.3 row 1: a `proc_exit(n)` status outside 0..=125 is an ERROR — exit 1, "invalid exit status" on

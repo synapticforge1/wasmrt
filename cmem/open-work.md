@@ -1,6 +1,6 @@
 # open-work.md — the open items, and nothing else
 
-Every item still to do, one per entry. Last verified: 2026-12-04. Done items leave this file for
+Every item still to do, one per entry. Last verified: 2026-12-04 (after `cf59754`). Done items leave this file for
 `archive/` (the file up to 2026-11-23, and items closed since: [archive/open-work-to-2026-11-23.md](archive/open-work-to-2026-11-23.md));
 where the project stands: [STATE.md](STATE.md); each release's record: [release.md](release.md).
 
@@ -25,7 +25,9 @@ W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02), W14 and W15 in 5.0.2, Al
   Items 1-5 built and measured (§5), `8d5eb38`, unreleased: `sum` −26%, load/store −35%, sort + map −31% vs 5.0.3; CLI +16.7%.
   Next: item 6, the register machine, as a design for the owner. C65 answered.
 - **C66 — rsxtk's S1 and H1** (owner, 2026-12-04: "review and fix the found items"): both fixed with tests that
-  fail on 5.0.3 (`8d5eb38`); `security-model.md` corrected. Answered; rsxtk closes the letter once it verifies the release.
+  fail on 5.0.3 (`8d5eb38`); `security-model.md` corrected. H2, added later (frames' memory unbounded): fixed, frames
+  waiting on calls charged against `max_memory_bytes` (contract v50), and the grow regression H1 had made fixed with
+  it. All answered; rsxtk closes the letter once it verifies the release.
 
 ## To relay — wasmrt cannot write there
 

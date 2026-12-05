@@ -582,6 +582,10 @@ struct Pools {
     /// Is a guest already running? Set at the outermost entry only, so a host callback that calls
     /// back in **inherits** the remaining budget instead of refilling it.
     in_guest: bool,
+    /// Bytes held by the guest frames that are waiting on a call: each one's locals, operand stack and labels, and
+    /// the arguments it passed (letter C66, H2; contract v50). Charged by [`Pools::charge_frame`] at a wasm call
+    /// and released when it returns, so it is 0 between invocations.
+    stack_bytes: usize,
     /// The ceilings this store enforces. Lives here rather than on [`Store`] because the
     /// runtime threads `&mut Pools` down every execution path, so every site that has to
     /// consult a limit already holds it.
@@ -741,6 +745,22 @@ impl Pools {
             v.clear();
             self.spare_labels.push(v);
         }
+    }
+
+    /// Charge `bytes` held by a calling frame for the length of its call, or refuse the call with
+    /// [`Trap::CallStackExhausted`] when the frames waiting on calls would hold more than
+    /// [`ResourceLimits::max_memory_bytes`] (letter C66, H2; contract v50). Before, a guest could hold
+    /// depth × (locals + operand stack) with no bound but `max_call_depth`: 49,990 locals recursing 16,383 deep
+    /// held ~6.5 GB, and on a host that could not give it, the process aborted. The running frame is not
+    /// charged: what it holds is bounded by its own code (validation fixes the operand stack's height).
+    #[inline]
+    fn charge_frame(&mut self, bytes: usize) -> Result<()> {
+        let total = self.stack_bytes.saturating_add(bytes);
+        if total > self.limits.max_memory_bytes {
+            return Err(Trap::CallStackExhausted);
+        }
+        self.stack_bytes = total;
+        Ok(())
     }
 
     /// Give a finished frame's three vectors back.
@@ -2815,6 +2835,12 @@ struct Frame<'a> {
 }
 
 impl Frame<'_> {
+    /// What this frame holds on the heap, as charged while it waits on a call ([`Pools::charge_frame`]): its
+    /// vectors' capacity, which is what the allocator gave, not their length.
+    fn held_bytes(&self) -> usize {
+        (self.locals.capacity() + self.vstack.capacity()) * core::mem::size_of::<Value>()
+            + self.labels.capacity() * core::mem::size_of::<Label>()
+    }
     fn push(&mut self, v: Value) {
         self.vstack.push(v);
     }
@@ -3801,7 +3827,11 @@ fn run(
                     let base = frame.stack_base(np as usize)?;
                     let mut args = store.take_values();
                     args.extend_from_slice(&frame.vstack[base..]);
-                    let results = match call_function(ctx.code, ctx.host_funcs, store, ctx.inst, f, &args, depth + 1) {
+                    let held = frame.held_bytes() + args.capacity() * core::mem::size_of::<Value>();
+                    store.charge_frame(held)?;
+                    let r = call_function(ctx.code, ctx.host_funcs, store, ctx.inst, f, &args, depth + 1);
+                    store.stack_bytes -= held;
+                    let results = match r {
                         Ok(r) => r,
                         Err(e) => {
                             // An exception unwinding out of the callee may be caught here.
@@ -3957,7 +3987,11 @@ fn run(
                     }
                     let mut args = store.take_values();
                     args.extend_from_slice(&frame.vstack[base..]);
-                    let results = match call_function(ctx.code, ctx.host_funcs, store, owner, f, &args, depth + 1) {
+                    let held = frame.held_bytes() + args.capacity() * core::mem::size_of::<Value>();
+                    store.charge_frame(held)?;
+                    let r = call_function(ctx.code, ctx.host_funcs, store, owner, f, &args, depth + 1);
+                    store.stack_bytes -= held;
+                    let results = match r {
                         Ok(r) => r,
                         Err(e) => {
                             pc = frame.on_call_error(store, &ctx.maps.tags, e)?;
@@ -4059,9 +4093,13 @@ fn run(
                     }
                     let mut args = store.take_values();
                     args.extend_from_slice(&frame.vstack[base..]);
+                    let held = frame.held_bytes() + args.capacity() * core::mem::size_of::<Value>();
+                    store.charge_frame(held)?;
                     // Into the funcref's OWN instance, so the callee runs against its own memory,
                     // globals and tables. `ctx.inst` here was the silent-wrong-call.
-                    let results = match call_function(ctx.code, ctx.host_funcs, store, owner, f, &args, depth + 1) {
+                    let r = call_function(ctx.code, ctx.host_funcs, store, owner, f, &args, depth + 1);
+                    store.stack_bytes -= held;
+                    let results = match r {
                         Ok(r) => r,
                         Err(e) => {
                             pc = frame.on_call_error(store, &ctx.maps.tags, e)?;
@@ -4850,8 +4888,10 @@ fn memory_grow(frame: &mut Frame, store: &mut Pools, maps: &IndexMaps, instr: &I
         .filter(|&n| n <= byte_ceiling);
     match target {
         // A grow the HOST cannot satisfy is refused like one past the budget (letter C66, H1): `resize`
-        // alone aborted the process when the allocator failed.
-        Some(nbytes) if mem.bytes.try_reserve_exact(nbytes - mem.bytes.len()).is_ok() => {
+        // alone aborted the process when the allocator failed. `try_reserve`, not `_exact`: the exact form
+        // gave up `Vec`'s doubling, so every grow copied the whole memory (a Rust sort + hash map, which grows
+        // often, ran 13% slower); this reserves what `resize` did.
+        Some(nbytes) if mem.bytes.try_reserve(nbytes - mem.bytes.len()).is_ok() => {
             mem.bytes.resize(nbytes, 0);
             store.budget_grew(b, false, old_bytes, nbytes);
             if is64 {
@@ -10424,6 +10464,49 @@ mod backtrace_tests {
         assert_eq!(store.invoke_index(id, null, &[]), Err(Trap::NullReference));
         // struct.get $s 0: 0xfb 0x02, type 0, field 0
         assert_eq!(store.backtrace()[0].offset, at(&bytes, &[0xfb, 0x02, 0x00, 0x00]));
+    }
+
+    /// Letter C66, H2 (rsxtk; contract v50): the frames waiting on calls are charged against
+    /// `max_memory_bytes`, and past it a call is refused with `CallStackExhausted`. Two shapes, as rsxtk
+    /// reported them: a frame with many locals, and one with many values on its operand stack at the call.
+    /// Unbounded before: 2,000 frames here held 128 MB and 192 MB, and rsxtk's own reached 6.5 and 7.7 GB.
+    #[test]
+    fn the_frames_waiting_on_calls_are_bounded_by_the_memory_budget() {
+        let limits = |budget| ResourceLimits {
+            max_memory_bytes: budget,
+            max_call_depth: 4000,
+            ..ResourceLimits::default()
+        };
+        let locals = alloc::format!(
+            r#"(module (func $f (export "f") (param $n i32) {}
+                 (if (local.get $n) (then (call $f (i32.sub (local.get $n) (i32.const 1)))))))"#,
+            "(local i64) ".repeat(4000)
+        );
+        let pushes = alloc::format!(
+            r#"(module (func $f (export "f") (param $n i32)
+                 {} (if (local.get $n) (then (call $f (i32.sub (local.get $n) (i32.const 1)))))
+                 {}))"#,
+            "(i64.const 1) ".repeat(6000),
+            "(drop) ".repeat(6000)
+        );
+        // 2,000 nested calls: a debug build needs more native stack than the test thread's 2 MiB.
+        let run = move || {
+        for src in [&locals, &pushes] {
+            let bytes = crate::wat::assemble(src.as_bytes()).unwrap();
+            let mut store = Store::with_limits(limits(8 << 20));
+            let id = store.instantiate(decode(&bytes).unwrap(), Imports::default()).unwrap();
+            let f = func_index(&store, id, "f");
+            assert_eq!(store.invoke_index(id, f, &[i32_value(1999)]), Err(Trap::CallStackExhausted));
+            // Charged only while waiting: after the trap the budget is whole again, so a shallow call runs.
+            assert_eq!(store.invoke_index(id, f, &[i32_value(3)]), Ok(vec![]));
+            // And within a budget that holds them, the same 2,000 frames run.
+            let mut store = Store::with_limits(limits(1 << 30));
+            let id = store.instantiate(decode(&bytes).unwrap(), Imports::default()).unwrap();
+            let f = func_index(&store, id, "f");
+            assert_eq!(store.invoke_index(id, f, &[i32_value(1999)]), Ok(vec![]));
+        }
+        };
+        std::thread::Builder::new().stack_size(256 << 20).spawn(run).unwrap().join().unwrap();
     }
 
     /// Letter C66, H1 (rsxtk): with a budget above what the host can allocate, a memory the host cannot give

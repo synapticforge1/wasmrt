@@ -37,6 +37,12 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ### Fixed
 
+- **The memory held by guest call frames is bounded** (letter C66, H2; contract v50). The frames waiting on calls
+  (each one's locals and operand stack, and the arguments it passes) are charged against `max_memory_bytes`, and a
+  call past it traps with `CallStackExhausted`, as wasmtime's fixed stack does. Before, only `max_call_depth` bounded
+  them: a 200-byte module with 49,990 locals held 6.5 GB at depth 16,383, and one pushing a million values before
+  each call held 7.7 GB at the default depth of 512, aborting a host that could not give it. Calls cost no measurable
+  time more.
 - **Output that could not be written fails the run** (contract v47, §2.3). A closed stdout (`>&-`) or a pipe whose
   reader is gone (`| head -1`) exited 0 and said nothing, whether the output was the CLI's own or a WASI guest's.
   The run now exits 1 and names the reason on stderr ("stdout is closed or not open for writing", "stdout lost its

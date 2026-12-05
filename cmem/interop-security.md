@@ -233,6 +233,7 @@ come from root.
 | max table elements | **`1 << 27`** (128 M) | ✅ **AGREED** — verified in both, 2026-08-19; v42: summed at growth too |
 | max GC bytes (notional) | **`1 << 28`** (256 MiB) | 🆕 v43 — agreed 2026-12-01; both built, unreleased (§2.2 `--max-gc-bytes`) |
 | max call depth | **512** | ✅ **AGREED** — verified in both, 2026-08-19 |
+| bytes held by frames waiting on calls | **the `--max-memory` budget** | 🆕 v50 — wasmrt built, unreleased; wazmrt to build |
 | an execution bound (non-termination) | **`1 << 30` iterations** per top-level call | ⚠️⚠️ **DIVERGENT AND LIVE — wazmrt shipped it 2026-08-19, wasmrt has nothing. See §3.7a.** |
 
 🔒 **v42 (2026-12-01, letter C58):** both memory and table ceilings are a TOTAL per instance, at growth as at
@@ -240,6 +241,14 @@ instantiation: a grow sums the memories (tables) of the instance that DEFINED th
 counts where it was defined. A memory or table the HOST made has no defining instance and is checked alone against
 the instance growing it (wazmrt; wasmrt to confirm its own). wasmrt 4.1.0; wazmrt on `main`, unreleased (it ships with
 letter H47's step 1). *(v44: this paragraph had been written INSIDE the table above, splitting it; moved below.)*
+
+🔒 **v50 (2026-12-04, letter C66 H2, owner: "yes"):** the guest frames waiting on calls — each one's locals, operand
+stack and labels, and the arguments it passes — may hold at most the `--max-memory` budget, together; a call past it
+is refused with the call-depth trap ("call stack exhausted"), as wasmtime's fixed Wasm stack refuses one. Before, only
+the depth bounded them: rsxtk held 6.5 GB with 49,990 locals 16,383 deep, and 7.7 GB at the default depth of 512 with
+a million values pushed before each call; a host that could not give it aborted. The budget bounds memories and
+tables, and separately the frames, so an instance can hold up to about twice it. The running frame is not counted:
+its code bounds it. wasmrt built it (test `the_frames_waiting_on_calls_are_bounded_by_the_memory_budget`).
 
 ### 3.7b Implementation limits — refused at DECODE 🆕 v44 (2026-12-01, letter C50 item 2)
 
