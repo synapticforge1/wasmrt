@@ -46,10 +46,12 @@ Updated: 2026-12-04, after 5.0.3: W16 items 1-5 and C66 S1/H1 committed (`8d5eb3
    check-cmem: line 114 of best-practices-shared.md; 2 in the mirrored interop files (fixed when wasmrt writes v48)
 
 ## Waiting on owner
-- Decided 2026-12-04 and done: W15 and W14 built (owner); the CPU model not a privacy item; P1 fixed (`binary-paths.ts`);
-  H1's wide-host table outside the GC charge acknowledged (owner: "I acknowledge item 3")
 - R4 (owner: "Fix item 5"): the GitHub Support request is written (`local/r4-github-support-request.md`); the owner
-  files it. Also open: the repository settings the 5.0.2 security review listed
+  files it.
+- Repository settings, owner-checked 2026-12-04: protection, access, keys, hooks, Actions (synapticforge1 only;
+  "actions created by GitHub" left off: release.yml has no `uses:`), read-only workflow token, no Actions pull
+  requests, Dependabot on, secret scanning with push protection on, crates.io as listed. The tag rule covers `v*`;
+  ⚠️ whether it lets Actions CREATE one shows at 5.1.0's `tag` job (fails cleanly; fix the rule, re-run)
 
 ## Read next
 - open-work.md: the open list
