@@ -31,7 +31,10 @@ Updated: 2026-12-04, 5.0.3 RELEASED and read back; paused by the owner ("we will
 
 ## Next
 1. The below-floor batch DONE (open-work.md "Notes"; unreleased): I3 closed by measuring, N1 and N2 fixed, the rest
-   already fixed in `b560f42`; I4 open by design. Next: C65 (rsxtk, speed): owner approved installing a profiler; find the slow-down, recommend
+   already fixed in `b560f42`; I4 open by design.
+   W16 (C65, speed) items 1-5 BUILT, uncommitted: −14 to −35% vs 5.0.3, +17% size (design-w16 §5); item 6, a
+   register machine, goes to the owner as a design. C66 (rsxtk) S1 (dir-fd escape by rename) and H1 (allocation
+   aborts) FIXED with tests, uncommitted. C65 and C66 answered (one bullet each). All of it ships in the next release
 2. C64 — the contract's pen is wasmrt's (owner, 2026-12-04; wazmrt agreed): mirror v47, write v48, measure wazmrt's
    findings (a)-(d) (open-work.md). wasmrt mirrors v46 today
 3. Letter H47: wasmrt released steps 1-3 in 5.0.0; wazmrt's part is left (the workspace's sweep).

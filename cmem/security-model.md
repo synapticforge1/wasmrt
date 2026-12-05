@@ -197,12 +197,23 @@ That leaves three project constraints that **cannot all hold at once**:
   the filesystem, so a refusal never depends on filesystem state or leaks whether a prefix exists);
   `SYMLINK_MAX` bounds cycles.
 - **Lost — inode pinning only.** A *concurrent writer inside the preopen* could swap a component
-  between the walk and the syscall. The guest cannot be that writer (preview 1 here is single-threaded),
-  so this needs a second process holding write access to the sandbox — which is the embedder's choice of
-  what to preopen.
+  between the walk and the syscall. The guest cannot be that writer DURING a walk (preview 1 here is
+  single-threaded), so this needs a second process holding write access to the sandbox — which is the
+  embedder's choice of what to preopen. (Between two of its own calls it can: see the correction below.)
 - **Compensating control:** `verify_beneath` canonicalizes the resolved directory after the walk and
   re-checks it against the canonical preopen root, so a swap that *did* land still cannot yield a path
   outside the sandbox. **It closes the escape, not the race.**
+- 🔴→✅ **Corrected 2026-12-04 (letter C66, S1, from rsxtk's review): the guest COULD re-point a path, and
+  the control above was not what the code did.** A directory fd the guest opened holds a host path, and
+  `verify_beneath` was given THAT path as the root, not the preopen's. With a writable preopen holding a link
+  to the outside (a checked-in symlink, or a junction, which needs no right to create), a guest opened `d`,
+  renamed `d` away and the link onto `d`, and then opened, read and wrote outside the preopen through the fd.
+  No second process and no race: the guest's own `path_rename`. Fixed: every directory fd is contained against
+  the canonical PREOPEN root it was opened beneath (`FdTable::roots`), at every walk and in `fd_readdir` /
+  `fd_filestat_get`. The re-pointed fd now resolves outside and is refused (`NOTCAPABLE`). Test:
+  `a_renamed_link_cannot_repoint_an_open_directory_fd_out_of_the_preopen` (errno 0 on 5.0.3). What is left is the
+  residual as stated: within the preopen a re-pointed fd names a different in-sandbox directory, never an
+  outside one.
 
 ### ✅ DECIDED 2026-08-05 (owner): **accept the residual and document it.** Do not re-litigate.
 

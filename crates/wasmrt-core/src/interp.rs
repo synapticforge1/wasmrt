@@ -1005,6 +1005,11 @@ struct Decoded {
     /// and optional `delegate` label. SPARSE — a dense per-instruction `Option` cost 32 B for every
     /// instruction to describe the rare `try` (efficiency review); looked up only when a throw unwinds.
     try_info: Box<[(u32, LegacyTry)]>,
+    /// W16 item 5, the SUPERINSTRUCTIONS: for each instruction, 0, or — on a `local.get` that starts a fusable
+    /// pattern — the pattern ([`FUSED_BIN`], [`FUSED_BIN_SET`], [`FUSED_BIN_BR_IF`]); see [`fuse`]. A side table,
+    /// one byte an instruction, because `Op` is the shared definitions' (H10: every variant is a D1 instruction)
+    /// and `Instr` is public.
+    fused: Box<[u8]>,
 }
 
 impl Decoded {
@@ -1024,11 +1029,13 @@ impl Decoded {
     fn of(code: &crate::module::Code) -> Result<Decoded> {
         let ir = code.decode_ir().map_err(|_| Trap::UnbalancedControl)?;
         let cf = precompute_control_flow(&ir)?;
+        let fused = fuse(&ir);
         Ok(Decoded {
             ir: ir.into_boxed_slice(),
             end_of: cf.end_of.into_boxed_slice(),
             else_of: cf.else_of.into_boxed_slice(),
             try_info: cf.try_info.into_boxed_slice(),
+            fused,
         })
     }
 }
@@ -2197,7 +2204,7 @@ impl Store {
                 .filter(|&t| t <= self.pools.limits.max_memory_bytes)
                 .ok_or(Trap::MemoryLimitExceeded)?;
             memories.push(Memory {
-                bytes: vec![0u8; nbytes],
+                bytes: zeroed_or_refuse(nbytes)?,
                 max: mt.limits.max,
                 is64: mt.limits.is64,
                 shared: mt.limits.shared,
@@ -2875,6 +2882,7 @@ impl Frame<'_> {
         self.vstack.len().checked_sub(n).ok_or(Trap::StackUnderflow)
     }
 
+    #[inline]
     fn branch(&mut self, n: u32, store: &mut Pools) -> Result<usize> {
         if n as usize >= self.labels.len() {
             return Err(Trap::UndefinedLabel);
@@ -2884,12 +2892,21 @@ impl Frame<'_> {
             let l = &self.labels[self.labels.len() - 1 - n as usize];
             (l.is_loop, l.arity as usize, l.target, l.stack_base)
         };
-        let from = self.stack_base(arity)?;
-        if from < label_base {
-            return Err(Trap::StackUnderflow);
+        // W16 item 4: a branch that carries no values (most loop back-edges, most exits) only cuts the stack —
+        // the same checks, without the empty `copy_within`.
+        if arity == 0 {
+            if self.vstack.len() < label_base {
+                return Err(Trap::StackUnderflow);
+            }
+            self.vstack.truncate(label_base);
+        } else {
+            let from = self.stack_base(arity)?;
+            if from < label_base {
+                return Err(Trap::StackUnderflow);
+            }
+            self.vstack.copy_within(from..from + arity, label_base);
+            self.vstack.truncate(label_base + arity);
         }
-        self.vstack.copy_within(from..from + arity, label_base);
-        self.vstack.truncate(label_base + arity);
         // 🔒 THE BACK-EDGE TICK. A loop-continue is one iteration of the execution budget
         // (`interop.md` §3.7a) — the unit is the back-edge, not the instruction, because that is
         // what the two runtimes must agree on to stay swappable.
@@ -3323,6 +3340,30 @@ fn run(
                     continue;
                 }};
             }
+            // `load!(N, |bytes| push)`: read N bytes at (popped address + offset), then push them as the op says.
+            macro_rules! load {
+                ($n:literal, $push:expr) => {{
+                    let Imm::Mem(ma) = instr.imm else {
+                        return Err(Trap::UnsupportedInstruction);
+                    };
+                    let b = mem_load::<$n>(frame, store, ctx.maps, ma)?;
+                    ($push)(b);
+                    pc += 1;
+                    continue;
+                }};
+            }
+            // `store!(bytes)`: the value is popped first (it is on top), then `mem_store` pops the address.
+            macro_rules! store {
+                ($bytes:expr) => {{
+                    let Imm::Mem(ma) = instr.imm else {
+                        return Err(Trap::UnsupportedInstruction);
+                    };
+                    let b = $bytes;
+                    mem_store(frame, store, ctx.maps, ma, b)?;
+                    pc += 1;
+                    continue;
+                }};
+            }
             match instr.op {
                 Op::Drop => {
                     frame.pop();
@@ -3346,6 +3387,20 @@ fn run(
                     continue;
                 }
                 Op::LocalGet => {
+                    // W16 item 5: a superinstruction ([`fuse`]) does what its ops would do one by one and skips
+                    // them. If an operand cannot be read (a local out of range: an unvalidated body only), it runs
+                    // as the plain `local.get`, and the ops after it run unfused, so a trap happens at the same op
+                    // with the same offset as without fusion.
+                    let kind = body.fused.get(pc).copied().unwrap_or(0);
+                    if kind != 0
+                        && let Some(next) = fused_step(frame, ir, pc, kind)?
+                    {
+                        pc = next;
+                        if kind == FUSED_BIN_BR_IF && ir[pc].op == Op::BrIf {
+                            pc = frame.branch(label_imm(&ir[pc])?, store)?;
+                        }
+                        continue;
+                    }
                     let i = local_index(instr)?;
                     let v = *frame.locals.get(i).ok_or(Trap::StackUnderflow)?;
                     frame.push(v);
@@ -3404,31 +3459,34 @@ fn run(
                     pc = frame.branch(label_imm(instr)?, store)?;
                     continue;
                 }
-                Op::I32Load
-                | Op::I64Load
-                | Op::F32Load
-                | Op::F64Load
-                | Op::I32Load8S
-                | Op::I32Load8U
-                | Op::I32Load16S
-                | Op::I32Load16U
-                | Op::I64Load8S
-                | Op::I64Load8U
-                | Op::I64Load16S
-                | Op::I64Load16U
-                | Op::I64Load32S
-                | Op::I64Load32U
-                | Op::I32Store
-                | Op::I64Store
-                | Op::F32Store
-                | Op::F64Store
-                | Op::I32Store8
-                | Op::I32Store16
-                | Op::I64Store8
-                | Op::I64Store16
-                | Op::I64Store32
-                | Op::MemorySize
-                | Op::MemoryGrow => {
+                // W16 item 2: each load and store does its whole job here — no second `match` in `exec_memory`, and a
+                // fixed-width read or write (`mem_load` / `mem_store`) instead of a byte loop. The checks and their
+                // order are `exec_memory`'s as they were: the memory exists, the address is popped, then the
+                // offset and the end are checked for overflow and against the memory's length.
+                Op::I32Load => load!(4, |b| frame.push_i32(i32::from_le_bytes(b))),
+                Op::I64Load => load!(8, |b| frame.push_i64(i64::from_le_bytes(b))),
+                Op::F32Load => load!(4, |b| frame.push(Value::from(u32::from_le_bytes(b)))),
+                Op::F64Load => load!(8, |b| frame.push(Value::from(u64::from_le_bytes(b)))),
+                Op::I32Load8S => load!(1, |b: [u8; 1]| frame.push_i32(i32::from(b[0] as i8))),
+                Op::I32Load8U => load!(1, |b: [u8; 1]| frame.push_i32(i32::from(b[0]))),
+                Op::I32Load16S => load!(2, |b| frame.push_i32(i32::from(i16::from_le_bytes(b)))),
+                Op::I32Load16U => load!(2, |b| frame.push_i32(i32::from(u16::from_le_bytes(b)))),
+                Op::I64Load8S => load!(1, |b: [u8; 1]| frame.push_i64(i64::from(b[0] as i8))),
+                Op::I64Load8U => load!(1, |b: [u8; 1]| frame.push_i64(i64::from(b[0]))),
+                Op::I64Load16S => load!(2, |b| frame.push_i64(i64::from(i16::from_le_bytes(b)))),
+                Op::I64Load16U => load!(2, |b| frame.push_i64(i64::from(u16::from_le_bytes(b)))),
+                Op::I64Load32S => load!(4, |b| frame.push_i64(i64::from(i32::from_le_bytes(b)))),
+                Op::I64Load32U => load!(4, |b| frame.push_i64(i64::from(u32::from_le_bytes(b)))),
+                Op::I32Store => store!(frame.pop_i32().to_le_bytes()),
+                Op::I64Store => store!(frame.pop_i64().to_le_bytes()),
+                Op::F32Store => store!((frame.pop() as u32).to_le_bytes()),
+                Op::F64Store => store!((frame.pop() as u64).to_le_bytes()),
+                Op::I32Store8 => store!([frame.pop_i32() as u8]),
+                Op::I32Store16 => store!((frame.pop_i32() as u16).to_le_bytes()),
+                Op::I64Store8 => store!([frame.pop_i64() as u8]),
+                Op::I64Store16 => store!((frame.pop_i64() as u16).to_le_bytes()),
+                Op::I64Store32 => store!((frame.pop_i64() as u32).to_le_bytes()),
+                Op::MemorySize | Op::MemoryGrow => {
                     exec_memory(frame, store, ctx.maps, instr)?;
                     pc += 1;
                     continue;
@@ -4492,6 +4550,111 @@ fn run(
     r
 }
 
+/// The non-trapping i32 / i64 arithmetic and compare ops a superinstruction may end in (W16 item 5): the
+/// hot match's own `cmp32` / `cmp64` / `bin32` / `bin64` set. Division and remainder trap, so they are out.
+fn fusable_bin(op: Op) -> bool {
+    matches!(
+        op as u16,
+        0x46..=0x4f | 0x51..=0x5a | 0x6a..=0x6c | 0x71..=0x76 | 0x7c..=0x7e | 0x83..=0x88
+    )
+}
+
+/// `a op b` for a [`fusable_bin`] op, as the hot match computes it: the same `cmp_i32` / `cmp_i64` /
+/// `bin_i32` / `bin_i64`, on the same `as_i32` / `as_i64` views of the slots.
+#[inline]
+fn fused_bin(op: Op, a: Value, b: Value) -> Result<Value> {
+    let code = op as u16;
+    let c = code as u8;
+    Ok(match code {
+        0x46..=0x4f => i32_value(i32::from(cmp_i32(c, as_i32(a), as_i32(b)))),
+        0x51..=0x5a => i32_value(i32::from(cmp_i64(c, as_i64(a), as_i64(b)))),
+        0x6a..=0x78 => i32_value(bin_i32(c, as_i32(a), as_i32(b))?),
+        _ => i64_value(bin_i64(c, as_i64(a), as_i64(b))?),
+    })
+}
+
+/// Run the superinstruction `kind` that starts at `ir[pc]` ([`fuse`]): `Some(next pc)`, or `None` when an
+/// operand cannot be read, and the caller runs `ir[pc]` as the plain `local.get`.
+#[inline]
+fn fused_step(frame: &mut Frame<'_>, ir: &[Instr], pc: usize, kind: u8) -> Result<Option<usize>> {
+    let local = |imm: &Imm| match *imm {
+        Imm::Local(i) => frame.locals.get(i as usize).copied(),
+        _ => None,
+    };
+    let (Some(a), Some(nb), Some(bin)) = (local(&ir[pc].imm), ir.get(pc + 1), ir.get(pc + 2)) else {
+        return Ok(None);
+    };
+    let b = match nb.imm {
+        Imm::I32(x) => Some(i32_value(x)),
+        Imm::I64(x) => Some(i64_value(x)),
+        ref imm => local(imm),
+    };
+    let Some(b) = b else { return Ok(None) };
+    let r = fused_bin(bin.op, a, b)?;
+    match kind {
+        FUSED_BIN_SET => {
+            // `local.set z`, or — z out of range — leave `r` pushed and let the plain op trap.
+            let slot = match ir.get(pc + 3).map(|n| &n.imm) {
+                Some(&Imm::Local(z)) => frame.locals.get_mut(z as usize),
+                _ => None,
+            };
+            Ok(Some(match slot {
+                Some(slot) => {
+                    *slot = r;
+                    pc + 4
+                }
+                None => {
+                    frame.push(r);
+                    pc + 3
+                }
+            }))
+        }
+        FUSED_BIN_BR_IF => {
+            // Taken: the `br_if`'s index, and the caller branches from there, so a trap in the branch (the
+            // back-edge's fuel or interrupt check) reports the `br_if`'s offset, as unfused.
+            Ok(Some(if as_i32(r) == 0 { pc + 4 } else { pc + 3 }))
+        }
+        _ => {
+            frame.push(r);
+            Ok(Some(pc + 3))
+        }
+    }
+}
+
+/// [`Decoded::fused`]: `local.get x; local.get y | i32.const c | i64.const c; BIN` ([`fusable_bin`]) …
+const FUSED_BIN: u8 = 1;
+/// … then `local.set z` …
+const FUSED_BIN_SET: u8 = 2;
+/// … or then `br_if l`.
+const FUSED_BIN_BR_IF: u8 = 3;
+
+/// W16 item 5: mark each straight-line pattern's first op, a `local.get`, with its superinstruction. The ops
+/// themselves are not touched: the fused arm reads the absorbed ops' immediates where they are, so every
+/// index, branch target and trap offset is unchanged. Safe for branches because a branch lands only on an op
+/// right after a control op (`end`, `loop`, `else`, a handler) or at a body's start, and no pattern contains a
+/// control op, so nothing can enter a pattern in its middle.
+fn fuse(ir: &[Instr]) -> Box<[u8]> {
+    let mut fused = vec![0u8; ir.len()];
+    let mut pc = 0;
+    while pc + 2 < ir.len() {
+        let starts = ir[pc].op == Op::LocalGet
+            && matches!(ir[pc + 1].op, Op::LocalGet | Op::I32Const | Op::I64Const)
+            && fusable_bin(ir[pc + 2].op);
+        if !starts {
+            pc += 1;
+            continue;
+        }
+        let (kind, len) = match ir.get(pc + 3).map(|i| i.op) {
+            Some(Op::LocalSet) => (FUSED_BIN_SET, 4),
+            Some(Op::BrIf) => (FUSED_BIN_BR_IF, 4),
+            _ => (FUSED_BIN, 3),
+        };
+        fused[pc] = kind;
+        pc += len;
+    }
+    fused.into_boxed_slice()
+}
+
 fn local_index(instr: &Instr) -> Result<usize> {
     if let Imm::Local(i) = instr.imm {
         Ok(i as usize)
@@ -4545,49 +4708,47 @@ fn mem_range(base: u64, n: u64, len: usize) -> Option<usize> {
     usize::try_from(base).ok()
 }
 
-/// Read `n` (1..=8) bytes little-endian from memory `ma.memory` at (popped address + offset),
-/// zero-extended into a `u64`. The caller sign/zero-extends into the target slot.
-fn load_bytes(frame: &mut Frame, store: &Pools, maps: &IndexMaps, ma: crate::opcode::MemArg, n: usize) -> Result<u64> {
-    let mem = store.memories.get(maps.mem(ma.memory)).ok_or(Trap::NoMemory)?;
-    let addr = frame.pop_mem(mem.is64);
-    let ea = addr.checked_add(ma.offset).ok_or(Trap::MemoryOutOfBounds)?;
+/// The byte offset of an `n`-byte access at `addr` + `offset` in a memory of `len` bytes, or the trap: either
+/// sum overflowing, or the access running past the end, is out of bounds.
+#[inline]
+fn mem_at(addr: u64, offset: u64, n: usize, len: usize) -> Result<usize> {
+    let ea = addr.checked_add(offset).ok_or(Trap::MemoryOutOfBounds)?;
     let end = ea.checked_add(n as u64).ok_or(Trap::MemoryOutOfBounds)?;
-    if end > mem.bytes.len() as u64 {
+    if end > len as u64 {
         return Err(Trap::MemoryOutOfBounds);
     }
-    let start = ea as usize;
-    let mut v = 0u64;
-    for (i, &b) in mem.bytes[start..start + n].iter().enumerate() {
-        v |= u64::from(b) << (8 * i);
-    }
-    Ok(v)
+    Ok(ea as usize)
 }
 
-/// Write the low `n` bytes of `val` little-endian to memory `ma.memory`. The value was already
-/// popped by the caller; this pops the address.
-fn store_bytes(
+/// Read `N` bytes (little-endian, as stored) from memory `ma.memory` at the popped address + `ma.offset`.
+#[inline]
+fn mem_load<const N: usize>(frame: &mut Frame, store: &Pools, maps: &IndexMaps, ma: crate::opcode::MemArg) -> Result<[u8; N]> {
+    let mem = store.memories.get(maps.mem(ma.memory)).ok_or(Trap::NoMemory)?;
+    let addr = frame.pop_mem(mem.is64);
+    let at = mem_at(addr, ma.offset, N, mem.bytes.len())?;
+    let mut b = [0u8; N];
+    b.copy_from_slice(&mem.bytes[at..at + N]);
+    Ok(b)
+}
+
+/// Write `bytes` to memory `ma.memory` at the popped address + `ma.offset`. The value was already popped by
+/// the caller; this pops the address.
+#[inline]
+fn mem_store<const N: usize>(
     frame: &mut Frame,
     store: &mut Pools,
     maps: &IndexMaps,
     ma: crate::opcode::MemArg,
-    n: usize,
-    val: u64,
+    bytes: [u8; N],
 ) -> Result<()> {
     let mem = store.memories.get_mut(maps.mem(ma.memory)).ok_or(Trap::NoMemory)?;
     let addr = frame.pop_mem(mem.is64);
-    let ea = addr.checked_add(ma.offset).ok_or(Trap::MemoryOutOfBounds)?;
-    let end = ea.checked_add(n as u64).ok_or(Trap::MemoryOutOfBounds)?;
-    if end > mem.bytes.len() as u64 {
-        return Err(Trap::MemoryOutOfBounds);
-    }
-    let start = ea as usize;
-    for (i, b) in mem.bytes[start..start + n].iter_mut().enumerate() {
-        *b = (val >> (8 * i)) as u8;
-    }
+    let at = mem_at(addr, ma.offset, N, mem.bytes.len())?;
+    mem.bytes[at..at + N].copy_from_slice(&bytes);
     Ok(())
 }
 
-/// Loads/stores + `memory.size`/`grow`.
+/// `memory.size` / `memory.grow` (the loads and stores are `run`'s own arms, through [`mem_load`] / [`mem_store`]).
 fn exec_memory(frame: &mut Frame, store: &mut Pools, maps: &IndexMaps, instr: &Instr) -> Result<()> {
     match instr.op {
         Op::MemorySize => {
@@ -4604,110 +4765,11 @@ fn exec_memory(frame: &mut Frame, store: &mut Pools, maps: &IndexMaps, instr: &I
             } else {
                 frame.push_i32(pages as i32);
             }
-            return Ok(());
+            Ok(())
         }
-        Op::MemoryGrow => return memory_grow(frame, store, maps, instr),
-        _ => {}
+        Op::MemoryGrow => memory_grow(frame, store, maps, instr),
+        _ => Err(Trap::UnsupportedInstruction),
     }
-    let Imm::Mem(ma) = instr.imm else {
-        return Err(Trap::UnsupportedInstruction);
-    };
-    match instr.op {
-        Op::I32Load => {
-            let v = load_bytes(frame, store, maps, ma, 4)?;
-            frame.push_i32(v as u32 as i32);
-        }
-        Op::I64Load => {
-            let v = load_bytes(frame, store, maps, ma, 8)?;
-            frame.push_i64(v as i64);
-        }
-        Op::F32Load => {
-            let v = load_bytes(frame, store, maps, ma, 4)?;
-            frame.push(Value::from(v));
-        }
-        Op::F64Load => {
-            let v = load_bytes(frame, store, maps, ma, 8)?;
-            frame.push(Value::from(v));
-        }
-        Op::I32Load8S => {
-            let v = load_bytes(frame, store, maps, ma, 1)?;
-            frame.push_i32(i32::from(v as u8 as i8));
-        }
-        Op::I32Load8U => {
-            let v = load_bytes(frame, store, maps, ma, 1)?;
-            frame.push_i32(i32::from(v as u8));
-        }
-        Op::I32Load16S => {
-            let v = load_bytes(frame, store, maps, ma, 2)?;
-            frame.push_i32(i32::from(v as u16 as i16));
-        }
-        Op::I32Load16U => {
-            let v = load_bytes(frame, store, maps, ma, 2)?;
-            frame.push_i32(i32::from(v as u16));
-        }
-        Op::I64Load8S => {
-            let v = load_bytes(frame, store, maps, ma, 1)?;
-            frame.push_i64(i64::from(v as u8 as i8));
-        }
-        Op::I64Load8U => {
-            let v = load_bytes(frame, store, maps, ma, 1)?;
-            frame.push_i64(i64::from(v as u8));
-        }
-        Op::I64Load16S => {
-            let v = load_bytes(frame, store, maps, ma, 2)?;
-            frame.push_i64(i64::from(v as u16 as i16));
-        }
-        Op::I64Load16U => {
-            let v = load_bytes(frame, store, maps, ma, 2)?;
-            frame.push_i64(i64::from(v as u16));
-        }
-        Op::I64Load32S => {
-            let v = load_bytes(frame, store, maps, ma, 4)?;
-            frame.push_i64(i64::from(v as u32 as i32));
-        }
-        Op::I64Load32U => {
-            let v = load_bytes(frame, store, maps, ma, 4)?;
-            frame.push_i64(i64::from(v as u32));
-        }
-        Op::I32Store => {
-            let val = u64::from(frame.pop_i32() as u32);
-            store_bytes(frame, store, maps, ma, 4, val)?;
-        }
-        Op::I64Store => {
-            let val = frame.pop_i64() as u64;
-            store_bytes(frame, store, maps, ma, 8, val)?;
-        }
-        Op::F32Store => {
-            let val = frame.pop() as u64 & 0xffff_ffff;
-            store_bytes(frame, store, maps, ma, 4, val)?;
-        }
-        Op::F64Store => {
-            let val = frame.pop() as u64;
-            store_bytes(frame, store, maps, ma, 8, val)?;
-        }
-        Op::I32Store8 => {
-            let val = u64::from(frame.pop_i32() as u32);
-            store_bytes(frame, store, maps, ma, 1, val)?;
-        }
-        Op::I32Store16 => {
-            let val = u64::from(frame.pop_i32() as u32);
-            store_bytes(frame, store, maps, ma, 2, val)?;
-        }
-        Op::I64Store8 => {
-            let val = frame.pop_i64() as u64;
-            store_bytes(frame, store, maps, ma, 1, val)?;
-        }
-        Op::I64Store16 => {
-            let val = frame.pop_i64() as u64;
-            store_bytes(frame, store, maps, ma, 2, val)?;
-        }
-        Op::I64Store32 => {
-            let val = frame.pop_i64() as u64;
-            store_bytes(frame, store, maps, ma, 4, val)?;
-        }
-        _ => return Err(Trap::UnsupportedInstruction),
-    }
-    Ok(())
 }
 
 /// The declared width of a GC field or element, in bytes, as the contract with wazmrt counts it (letter
@@ -4751,6 +4813,17 @@ fn gc_admit(store: &Pools, bytes: usize) -> Result<()> {
     Ok(())
 }
 
+/// `n` zero bytes for a new linear memory, or [`Trap::MemoryLimitExceeded`] when the host cannot allocate them
+/// (letter C66, H1: `vec![0; n]` aborted the process instead). The probe is a fallible reservation, freed at
+/// once, because safe Rust has no fallible ZEROED allocation; `vec![0; n]` then keeps the allocator's
+/// demand-zero pages, so a large memory is not written to. It runs on one thread, between nothing else.
+fn zeroed_or_refuse(n: usize) -> Result<Vec<u8>> {
+    let mut probe: Vec<u8> = Vec::new();
+    probe.try_reserve_exact(n).map_err(|_| Trap::MemoryLimitExceeded)?;
+    drop(probe);
+    Ok(vec![0u8; n])
+}
+
 fn memory_grow(frame: &mut Frame, store: &mut Pools, maps: &IndexMaps, instr: &Instr) -> Result<()> {
     let Imm::MemIndex(mi) = instr.imm else {
         return Err(Trap::UnsupportedInstruction);
@@ -4776,7 +4849,9 @@ fn memory_grow(frame: &mut Frame, store: &mut Pools, maps: &IndexMaps, instr: &I
         .and_then(|p| mem.page_bytes(p))
         .filter(|&n| n <= byte_ceiling);
     match target {
-        Some(nbytes) => {
+        // A grow the HOST cannot satisfy is refused like one past the budget (letter C66, H1): `resize`
+        // alone aborted the process when the allocator failed.
+        Some(nbytes) if mem.bytes.try_reserve_exact(nbytes - mem.bytes.len()).is_ok() => {
             mem.bytes.resize(nbytes, 0);
             store.budget_grew(b, false, old_bytes, nbytes);
             if is64 {
@@ -4785,8 +4860,9 @@ fn memory_grow(frame: &mut Frame, store: &mut Pools, maps: &IndexMaps, instr: &I
                 frame.push_i32(old_pages as i32);
             }
         }
-        None if is64 => frame.push_i64(-1), // growth refused
-        None => frame.push_i32(-1),
+        // growth refused: past the limit or the budget, or the host has no memory for it
+        _ if is64 => frame.push_i64(-1),
+        _ => frame.push_i32(-1),
     }
     Ok(())
 }
@@ -10348,6 +10424,87 @@ mod backtrace_tests {
         assert_eq!(store.invoke_index(id, null, &[]), Err(Trap::NullReference));
         // struct.get $s 0: 0xfb 0x02, type 0, field 0
         assert_eq!(store.backtrace()[0].offset, at(&bytes, &[0xfb, 0x02, 0x00, 0x00]));
+    }
+
+    /// Letter C66, H1 (rsxtk): with a budget above what the host can allocate, a memory the host cannot give
+    /// aborted the process (`memory allocation of … failed`, exit 127), at instantiation and at `memory.grow`.
+    /// A grow is now refused with -1, and an instantiation fails with `MemoryLimitExceeded`. ~1 TB: no test host
+    /// can commit it. (A host that always overcommits may hand an instantiation its untouched zero pages, so
+    /// that case also accepts success: what it tests is that the process survives.)
+    #[test]
+    fn a_memory_the_host_cannot_allocate_is_refused_not_an_abort() {
+        let unlimited = || ResourceLimits { max_memory_bytes: usize::MAX, ..ResourceLimits::default() };
+        let bytes = crate::wat::assemble(
+            br#"(module (memory i64 1)
+                  (func (export "grow") (result i64) (memory.grow (i64.const 16000000))))"#,
+        )
+        .unwrap();
+        let mut store = Store::with_limits(unlimited());
+        let id = store.instantiate(decode(&bytes).unwrap(), Imports::default()).unwrap();
+        let grow = func_index(&store, id, "grow");
+        let r = store.invoke_index(id, grow, &[]).unwrap();
+        assert_eq!(as_i64(r[0]), -1, "a grow the host cannot satisfy is refused");
+
+        let bytes = crate::wat::assemble(br#"(module (memory i64 16000000))"#).unwrap();
+        let mut store = Store::with_limits(unlimited());
+        let r = store.instantiate(decode(&bytes).unwrap(), Imports::default());
+        assert!(matches!(r, Ok(_) | Err(Trap::MemoryLimitExceeded)), "{r:?}");
+    }
+
+    /// W16 item 5: each superinstruction pattern gives what its ops give one by one, and is in fact fused
+    /// (the side table marks it, so the test runs the fused arm and not the plain one).
+    #[test]
+    fn superinstructions_compute_what_their_ops_do() {
+        let src = br#"(module
+            (func (export "f") (param $a i32) (param $b i32) (param $x i64) (result i64) (local $t i32) (local $u i64)
+              (local.set $t (i32.sub (local.get $a) (local.get $b)))         ;; L L bin set
+              (local.set $u (i64.mul (local.get $x) (i64.const -3)))        ;; L C bin set
+              (block $out
+                (br_if $out (i32.gt_s (local.get $t) (i32.const 100))))     ;; L C cmp br_if, not taken
+              (i64.add (local.get $u)
+                (i64.extend_i32_s (i32.shl (local.get $t) (i32.const 4))))) ;; L C bin (left on the stack)
+            (func (export "loop") (param $n i32) (result i32) (local $i i32)
+              (loop $l
+                (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                (br_if $l (i32.lt_u (local.get $i) (local.get $n))))      ;; L L cmp br_if, taken
+              (local.get $i)))"#;
+        let (mut store, id) = store_with(src);
+        let f = func_index(&store, id, "f");
+        let r = store.invoke_index(id, f, &[i32_value(5), i32_value(9), i64_value(7)]).unwrap();
+        // t = -4; u = -21; t << 4 = -64; -21 + -64
+        assert_eq!(as_i64(r[0]), -85);
+        let lp = func_index(&store, id, "loop");
+        assert_eq!(store.invoke_index(id, lp, &[i32_value(1000)]).map(|r| as_i32(r[0])), Ok(1000));
+        let slot = store.slot(id).unwrap();
+        for (body, want) in [(0, 4), (1, 2)] {
+            let dec = store.code[slot].func_bodies[body].decoded.get().unwrap();
+            let marked = dec.fused.iter().filter(|&&k| k != 0).count();
+            assert_eq!(marked, want, "body {body}: patterns fused");
+        }
+    }
+
+    /// W16 item 5: a fused compare + `br_if` loop that runs out of iterations traps at the `br_if`'s own
+    /// offset, as the unfused loop did (the back-edge tick is in the branch, taken from the `br_if`'s pc).
+    #[test]
+    fn a_fused_br_if_traps_at_its_own_offset() {
+        let src = br#"(module
+            (func (export "spin") (param $n i32) (local $i i32)
+              (loop $l
+                (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                (br_if $l (i32.lt_u (local.get $i) (local.get $n))))))"#;
+        let bytes = crate::wat::assemble(src).unwrap();
+        let mut store = Store::with_limits(ResourceLimits { max_iterations: 3, ..ResourceLimits::default() });
+        let id = store.instantiate(decode(&bytes).unwrap(), Imports::default()).unwrap();
+        let spin = func_index(&store, id, "spin");
+        assert_eq!(
+            store.invoke_index(id, spin, &[i32_value(100)]),
+            Err(Trap::IterationLimitExceeded { limit: 3 })
+        );
+        // local.get 1, local.get 0, i32.lt_u, then br_if 0 — four bytes in
+        let hits: Vec<usize> =
+            (0..bytes.len()).filter(|&i| bytes[i..].starts_with(&[0x20, 0x01, 0x20, 0x00, 0x49, 0x0d, 0x00])).collect();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(store.backtrace()[0].offset, hits[0] as u32 + 5);
     }
 
     /// Names come from the name section when there is one.

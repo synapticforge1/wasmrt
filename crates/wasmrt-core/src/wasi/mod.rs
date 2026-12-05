@@ -833,6 +833,51 @@ mod tests {
         );
     }
 
+    /// Letter C66, S1 (rsxtk): a directory fd held a host PATH and was contained against that same path, so a
+    /// guest re-pointed it by renaming. With a writable preopen holding a real `d/` and a link `l` to a folder
+    /// outside: open `d` as a directory fd, rename `d` → `d2`, rename `l` → `d`, then open `secret.txt` through
+    /// the fd. 5.0.3 opened the file OUTSIDE the preopen (errno 0); the fd must now be refused.
+    #[test]
+    fn a_renamed_link_cannot_repoint_an_open_directory_fd_out_of_the_preopen() {
+        let outer = fs::Scratch::new("c66-s1");
+        let (root, victim) = (outer.join("sandbox"), outer.join("victim"));
+        std::fs::create_dir_all(root.join("d")).unwrap();
+        std::fs::create_dir(&victim).unwrap();
+        std::fs::write(victim.join("secret.txt"), b"SECRETDATA").unwrap();
+        // A link the guest did not make (a checked-in symlink, or a junction on Windows, which needs no
+        // privilege — rsxtk's reproduction).
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&victim, root.join("l")).is_ok();
+        #[cfg(windows)]
+        let linked = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(root.join("l"))
+            .arg(&victim)
+            .output()
+            .is_ok_and(|o| o.status.success());
+        assert!(linked, "could not make the link the test needs");
+        let src = r#"(module
+          (import "wasi_snapshot_preview1" "path_open" (func $open (param i32 i32 i32 i32 i32 i64 i64 i32 i32) (result i32)))
+          (import "wasi_snapshot_preview1" "path_rename" (func $ren (param i32 i32 i32 i32 i32 i32) (result i32)))
+          (memory (export "memory") 1)
+          (data (i32.const 64) "d") (data (i32.const 72) "d2") (data (i32.const 80) "l") (data (i32.const 96) "secret.txt")
+          (func (export "_start") (result i32) (local $e i32)
+            (local.set $e (call $open (i32.const 3) (i32.const 1) (i32.const 64) (i32.const 1) (i32.const 2)
+              (i64.const 0x1FFFFFFF) (i64.const 0x1FFFFFFF) (i32.const 0) (i32.const 500)))
+            (if (local.get $e) (then (return (i32.sub (i32.const -100) (local.get $e)))))
+            (local.set $e (call $ren (i32.const 3) (i32.const 64) (i32.const 1) (i32.const 3) (i32.const 72) (i32.const 2)))
+            (if (local.get $e) (then (return (i32.sub (i32.const -200) (local.get $e)))))
+            (local.set $e (call $ren (i32.const 3) (i32.const 80) (i32.const 1) (i32.const 3) (i32.const 64) (i32.const 1)))
+            (if (local.get $e) (then (return (i32.sub (i32.const -300) (local.get $e)))))
+            (call $open (i32.load (i32.const 500)) (i32.const 1) (i32.const 96) (i32.const 10) (i32.const 0)
+              (i64.const 0x1FFFFFFF) (i64.const 0x1FFFFFFF) (i32.const 0) (i32.const 504))))"#;
+        let ctx = WasiCtx::deterministic([7; 32])
+            .with_preopen(&root, "/sandbox", fs::rights::READ_WRITE)
+            .expect("preopen");
+        let (_, r) = run_wasi(src, ctx);
+        assert_eq!(i32_of(&r), ERRNO_NOTCAPABLE, "the re-pointed directory fd opened a file outside the preopen");
+    }
+
     #[test]
     fn a_read_only_preopen_refuses_the_write_and_the_restriction_propagates() {
         let s = fs::Scratch::new("e2e-ro");
@@ -965,6 +1010,38 @@ mod tests {
               (call $w (i32.const 1) (i32.const 0xfff0) (i32.const 1000) (i32.const 8))))"#;
         let (_c, r) = run_wasi(src, WasiCtx::deterministic([0; 32]));
         assert_eq!(i32_of(&r), ERRNO_FAULT);
+    }
+
+    /// Letter C66, H1 (rsxtk): `fd_read` on a file allocated each iovec's LENGTH before checking the guest had
+    /// that buffer, so a 4 GiB iovec from a one-page guest allocated 4 GiB (and aborted a host that could not).
+    /// It is FAULT now, before any allocation, and the file is not read (5.0.3 read it, then reported FAULT).
+    #[test]
+    fn a_file_read_into_a_buffer_the_guest_lacks_faults_before_allocating() {
+        let s = fs::Scratch::new("c66-h1");
+        std::fs::write(s.join("f.txt"), b"data").unwrap();
+        let src = r#"(module
+          (import "wasi_snapshot_preview1" "path_open" (func $open (param i32 i32 i32 i32 i32 i64 i64 i32 i32) (result i32)))
+          (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
+          (memory (export "memory") 1)
+          (data (i32.const 64) "f.txt")
+          (func (export "_start") (result i32) (local $e i32)
+            (local.set $e (call $open (i32.const 3) (i32.const 0) (i32.const 64) (i32.const 5) (i32.const 0)
+              (i64.const 0x1FFFFFFF) (i64.const 0x1FFFFFFF) (i32.const 0) (i32.const 500)))
+            (if (local.get $e) (then (return (i32.sub (i32.const 0) (local.get $e)))))
+            (i32.store (i32.const 16) (i32.const 0))
+            (i32.store (i32.const 20) (i32.const 0xFFFFFFFF))
+            (local.set $e (call $read (i32.load (i32.const 500)) (i32.const 16) (i32.const 1) (i32.const 8)))
+            (if (i32.ne (local.get $e) (i32.const 21)) (then (return (i32.add (i32.const 1000) (local.get $e)))))
+            ;; then a real 16-byte buffer: the refused read must not have consumed the file
+            (i32.store (i32.const 16) (i32.const 128))
+            (i32.store (i32.const 20) (i32.const 16))
+            (local.set $e (call $read (i32.load (i32.const 500)) (i32.const 16) (i32.const 1) (i32.const 8)))
+            (if (local.get $e) (then (return (i32.add (i32.const 2000) (local.get $e)))))
+            (i32.load (i32.const 8))))"#;
+        let ctx = WasiCtx::deterministic([7; 32]).with_preopen(&s.0, "/sandbox", fs::rights::READ_ONLY).expect("preopen");
+        let (_, r) = run_wasi(src, ctx);
+        // FAULT (21) for the wild iovec, then all 4 bytes from the file's start.
+        assert_eq!(i32_of(&r), 4, "1000 + errno: the wild read; 2000 + errno: the real one; else the bytes read");
     }
 
     #[test]

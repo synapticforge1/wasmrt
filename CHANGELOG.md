@@ -19,6 +19,39 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ## [Unreleased]
 
+### Security
+
+- **A WASI directory fd can no longer be re-pointed out of its preopen by a rename** (letter C66, S1, found by
+  rsxtk's review). A directory fd holds a host path, and its containment was checked against that same path. With a
+  writable preopen that already held a link to the outside (a checked-in symlink, or a junction on Windows), a guest
+  could open `d`, rename `d` away, rename the link onto `d`, and then open, read and write outside the preopen
+  through the fd. No link creation and no second process were needed. Every directory fd is now contained against the
+  canonical root of the preopen it was opened beneath, at every path call and in `fd_readdir` / `fd_filestat_get`;
+  the re-pointed fd is refused with `NOTCAPABLE`. The public API is unchanged.
+
+### Fixed
+
+- **A memory the host cannot allocate no longer aborts the process** (letter C66, H1). With a byte budget above
+  what the host has free, `memory.grow` now returns -1 and instantiation fails with `MemoryLimitExceeded`; both
+  aborted with "memory allocation of … failed" before.
+- **`fd_read` on a file checks each iovec against guest memory before allocating for it** (C66, H1). A 4 GiB
+  iovec from a one-page guest allocated 4 GiB (aborting a host that could not), read the file, and reported
+  success. It is now `FAULT`, and nothing is read.
+
+### Changed
+
+- **The interpreter is faster** (letter C65 from rsxtk; design `cmem/design-w16-interpreter-speed.md`). Measured
+  on the `wasmrt` CLI, win-x64, process CPU time, median of 9 interleaved runs, against 5.0.3: a `sum` loop −26%, a
+  load/store loop −35%, a Rust sort + hash map −31%, a GC struct loop −14%, Rust `fib(27)` level. From four
+  changes: `wasmrt-core` is built at opt-level 3 in this repository's release profile (an embedder already built it
+  with its own profile); memory loads and stores run in the hot dispatch; a branch that carries no values only cuts
+  the stack; and `local.get` followed by `local.get` or a constant and a non-trapping i32/i64 arithmetic or compare
+  op (and optionally `local.set` or `br_if`) runs as one superinstruction. Trap offsets and the iteration budget's
+  back-edge count are unchanged, and pinned by tests.
+- **Builds from this repository are larger** for that speed: `wasmrt` 1,046,528 → 1,221,120 bytes (+16.7%),
+  `wasmrt_capi` 685,056 → 801,280 (+17.0%), win-x64 (owner, 2026-12-04: "opt-level 3 does that for sure for a minor
+  cost in size").
+
 ## [5.0.3] — 2026-12-04 — smaller builds: the 64-byte function alignment dropped
 
 Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)

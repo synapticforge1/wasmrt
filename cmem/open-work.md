@@ -20,9 +20,12 @@ W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02), W14 and W15 in 5.0.2, Al
   open, by design (binaryang D1). Ships in the next release.
 - **Printer — Wasm to WAT** (owner asked 2026-12-04): wasmrt has none (`loaders.md`: wasmprinter has no counterpart).
   Not requested yet; a MINOR if built.
-- **C65 — rsxtk's speed letter** (owner, 2026-12-04: "figure out where the extra slow down occurs, then recommend"):
-  measured so far on the CLI (win-x64, CPU ms): `sum(1e7)` 266 at "s" / 234 at opt-level 3, Rust sort+map 484 / 375,
-  `fib(27)` 31 / 31; CLI +22.8% at 3. rsxtk's settings cost nothing. Next: profile (owner: "yes install the software").
+- **C65 / W16 — interpreter speed** (owner, 2026-12-04: "figure out where the extra slow down occurs, then
+  recommend"; then "I want all items that increase the speed"): [design-w16-interpreter-speed.md](design-w16-interpreter-speed.md).
+  Items 1-5 built and measured (§5), unreleased: `sum` −26%, load/store −35%, sort + map −31% vs 5.0.3; CLI +16.7%.
+  Next: item 6, the register machine, as a design for the owner. C65 answered.
+- **C66 — rsxtk's S1 and H1** (owner, 2026-12-04: "review and fix the found items"): both fixed with tests that
+  fail on 5.0.3; `security-model.md` corrected. Answered; rsxtk closes the letter once it verifies the release.
 
 ## To relay — wasmrt cannot write there
 

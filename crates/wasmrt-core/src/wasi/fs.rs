@@ -41,7 +41,9 @@
 //! `verify_beneath` is the compensating control: after the walk, the resolved path is
 //! canonicalized and re-checked against the canonical preopen root, so a swap that *did*
 //! land still cannot produce a path outside the sandbox. It closes the escape; it does not
-//! close the race. `cmem/security-model.md` records this as an open decision — it is the
+//! close the race. The root it checks against is always the PREOPEN's, kept per fd in the
+//! table, never an opened directory fd's own path: the guest can re-point that path itself,
+//! by renaming between two of its calls (letter C66, S1, fixed 2026-12-04). `cmem/security-model.md` records this as an open decision — it is the
 //! owner's call whether to spend a dependency or an `unsafe` block to close it fully.
 
 use alloc::string::String;
@@ -252,6 +254,16 @@ fn component_is_forbidden(c: &[u8]) -> bool {
 /// `NOTCAPABLE` if the path would leave the sandbox, `LOOP` past `SYMLINK_MAX`,
 /// `NOTDIR` if an intermediate component is not a directory, or the OS's own errno.
 pub fn walk(root: &Path, guest_path: &[u8], follow_final: bool) -> Result<Walk, i32> {
+    walk_beneath(root, root, guest_path, follow_final)
+}
+
+/// [`walk`] from the directory `root`, with containment checked against `sandbox`, the canonical PREOPEN
+/// root `root` was reached from. They differ for a directory fd the guest opened: its `root` is a host
+/// PATH, and the guest can re-point that path by renaming (letter C66, S1: rename the opened `d` away and
+/// a pre-existing link onto `d`). Checked against `root` itself, the check moved with the path, and the
+/// guest read and wrote outside its preopen. Checked against `sandbox`, which no rename can move, the
+/// re-pointed fd resolves outside and is refused.
+fn walk_beneath(root: &Path, sandbox: &Path, guest_path: &[u8], follow_final: bool) -> Result<Walk, i32> {
     if guest_path.contains(&0) {
         return Err(errno::INVAL);
     }
@@ -297,7 +309,7 @@ pub fn walk(root: &Path, guest_path: &[u8], follow_final: bool) -> Result<Walk, 
             // A missing FINAL component is fine — `path_open` with `O_CREAT` needs exactly
             // this. Anything else is a real error.
             Err(e) if is_final && e.kind() == std::io::ErrorKind::NotFound => {
-                verify_beneath(root, &dir)?;
+                verify_beneath(sandbox, &dir)?;
                 return Ok(Walk {
                     dir,
                     name,
@@ -331,7 +343,7 @@ pub fn walk(root: &Path, guest_path: &[u8], follow_final: bool) -> Result<Walk, 
         }
 
         if is_final {
-            verify_beneath(root, &dir)?;
+            verify_beneath(sandbox, &dir)?;
             return Ok(Walk {
                 dir,
                 name,
@@ -347,7 +359,7 @@ pub fn walk(root: &Path, guest_path: &[u8], follow_final: bool) -> Result<Walk, 
 
     // Everything was `.`/`..`, or the path was empty: the walk names the directory itself.
     let dir = join_all(root, &stack);
-    verify_beneath(root, &dir)?;
+    verify_beneath(sandbox, &dir)?;
     Ok(Walk {
         dir,
         name: OsString::from("."),
@@ -484,6 +496,11 @@ const MAX_FD: usize = 1 << 16;
 #[derive(Default)]
 pub struct FdTable {
     slots: Vec<Option<FdEntry>>,
+    /// For each directory slot, the canonical PREOPEN root it was opened beneath: its own path for a
+    /// preopen, its parent's root for a directory `path_open` handed out. Every use of a directory fd is
+    /// contained against this, never against the fd's own path, which a rename can re-point (C66, S1).
+    /// Parallel to `slots`, and kept here rather than in [`DirFd`] so that public struct is unchanged.
+    roots: Vec<Option<PathBuf>>,
 }
 
 impl FdTable {
@@ -496,6 +513,7 @@ impl FdTable {
                 Some(FdEntry::Stdout),
                 Some(FdEntry::Stderr)
             ],
+            roots: alloc::vec![None, None, None],
         }
     }
 
@@ -511,19 +529,36 @@ impl FdTable {
             .as_mut()
     }
 
-    /// Install an entry at the lowest free fd.
+    /// Install an entry at the lowest free fd. A directory is its own sandbox root, as a preopen is.
     pub fn insert(&mut self, e: FdEntry) -> i32 {
+        let root = match &e {
+            FdEntry::Dir(d) => Some(d.host.clone()),
+            _ => None,
+        };
+        self.insert_beneath(e, root)
+    }
+
+    /// Install an entry whose containment is `root` (see [`FdTable::roots`]).
+    fn insert_beneath(&mut self, e: FdEntry, root: Option<PathBuf>) -> i32 {
         let slot = self.slots.iter().position(Option::is_none);
-        match slot {
+        let i = match slot {
             Some(i) => {
                 self.slots[i] = Some(e);
-                i as i32
+                i
             }
             None => {
                 self.slots.push(Some(e));
-                (self.slots.len() - 1) as i32
+                self.slots.len() - 1
             }
-        }
+        };
+        self.roots.resize(self.slots.len(), None);
+        self.roots[i] = root;
+        i as i32
+    }
+
+    /// The sandbox root a directory fd is contained against (see [`FdTable::roots`]).
+    fn root(&self, fd: i32) -> Option<&Path> {
+        usize::try_from(fd).ok().and_then(|i| self.roots.get(i))?.as_deref()
     }
 
     /// Close an fd. Returns whether it was open.
@@ -531,6 +566,9 @@ impl FdTable {
         match usize::try_from(fd).ok().and_then(|i| self.slots.get_mut(i)) {
             Some(s @ Some(_)) => {
                 *s = None;
+                if let Some(r) = usize::try_from(fd).ok().and_then(|i| self.roots.get_mut(i)) {
+                    *r = None;
+                }
                 true
             }
             _ => false,
@@ -576,7 +614,9 @@ impl FdTable {
         if t >= self.slots.len() {
             self.slots.resize_with(t + 1, || None);
         }
+        self.roots.resize(self.slots.len(), None);
         self.slots[t] = self.slots[f].take();
+        self.roots[t] = self.roots[f].take();
         true
     }
 
@@ -672,7 +712,16 @@ fn resolve(
     let Some(path) = read_path(c, ptr, len) else {
         return Err(err::FAULT);
     };
-    walk(&d.host, &path, follow_final)
+    let sandbox = table.root(fd).ok_or(err::NOTCAPABLE)?;
+    walk_beneath(&d.host, sandbox, &path, follow_final)
+}
+
+/// A directory fd's own path, checked to be still beneath its sandbox root — for the calls that use the
+/// path itself rather than walking from it (`fd_readdir`, `fd_filestat_get`; C66, S1).
+fn contained_dir<'t>(table: &'t FdTable, fd: i32, d: &'t DirFd) -> Result<&'t Path, i32> {
+    let sandbox = table.root(fd).ok_or(err::NOTCAPABLE)?;
+    verify_beneath(sandbox, &d.host)?;
+    Ok(&d.host)
 }
 
 fn nanos_of(t: std::io::Result<std::time::SystemTime>) -> u64 {
@@ -817,7 +866,10 @@ pub fn fd_filestat_get(
             if d.rights_base & rights::FD_FILESTAT_GET == 0 {
                 return ret(results, err::NOTCAPABLE);
             }
-            std::fs::metadata(&d.host)
+            match contained_dir(table, fd, d) {
+                Ok(host) => std::fs::metadata(host),
+                Err(e) => return ret(results, e),
+            }
         }
         Some(_) => return write_char_filestat(c, buf, results),
         None => return ret(results, err::BADF),
@@ -949,6 +1001,13 @@ pub fn fd_read_file(
         // readable file whenever the guest's first iovec happened to be empty. Skip it instead.
         if len == 0 {
             continue;
+        }
+        // The guest's buffer is checked BEFORE anything is allocated for it (letter C66, H1): a 4 GiB iovec
+        // from a one-page guest allocated 4 GiB here, and aborted the host when that failed. A buffer the
+        // guest does not have is FAULT, and nothing is read from the file.
+        if c.write(MEM, u64::from(ptr), len as usize).is_none() {
+            failed = Some(err::FAULT);
+            break;
         }
         let mut buf = alloc::vec![0u8; len as usize];
         match f.file.read(&mut buf) {
@@ -1089,7 +1148,11 @@ pub fn fd_readdir(
         (String::from("."), filetype::DIRECTORY),
         (String::from(".."), filetype::DIRECTORY),
     ];
-    match std::fs::read_dir(&d.host) {
+    let host = match contained_dir(table, fd, d) {
+        Ok(h) => h,
+        Err(e) => return ret(results, e),
+    };
+    match std::fs::read_dir(host) {
         Ok(rd) => {
             for e in rd.flatten() {
                 let ft = e.file_type().map_or(filetype::UNKNOWN, |t| {
@@ -1188,6 +1251,7 @@ pub fn path_open(
         return ret(results, err::BADF);
     };
     let base = want_base & d.rights_inheriting;
+    let sandbox = table.root(dirfd).map(Path::to_path_buf);
     let inheriting = want_inh & d.rights_inheriting;
     let (creat, excl, trunc, want_dir) = (
         oflag & oflags::CREAT != 0,
@@ -1212,7 +1276,7 @@ pub fn path_open(
                     rights_base: base,
                     rights_inheriting: inheriting,
                 });
-                let fd = table.insert(e);
+                let fd = table.insert_beneath(e, sandbox);
                 if write_u32(c, out, fd as u32).is_none() {
                     return ret(results, err::FAULT);
                 }
@@ -1231,7 +1295,7 @@ pub fn path_open(
             rights_base: base,
             rights_inheriting: inheriting,
         });
-        let fd = table.insert(e);
+        let fd = table.insert_beneath(e, sandbox);
         if write_u32(c, out, fd as u32).is_none() {
             return ret(results, err::FAULT);
         }

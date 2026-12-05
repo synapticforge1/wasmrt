@@ -31,3 +31,10 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# The interpreter is built for speed (W16 item 1; owner, 2026-12-04: "opt-level 3 does that for sure for a minor
+# cost in size"). Measured on the CLI, win-x64, process CPU time, median of 9: `sum(1e7)` −11%, a Rust sort + hash
+# map −26.5%, CLI +16% (1,046,528 → 1,217,536 B). opt-level 3 for every crate was no faster and +23%: the time is in
+# `wasmrt-core`'s run loop, where "s" stops inlining the per-instruction helpers (cmem/design-w16-interpreter-speed.md).
+[profile.release.package.wasmrt-core]
+opt-level = 3
