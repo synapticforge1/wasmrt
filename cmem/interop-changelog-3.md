@@ -1,7 +1,84 @@
 <!-- Part of the wasmrt ⇄ wazmrt swappability contract (interop.md is its entry point and holds the CONTRACT VERSION).
      Split from the one file on 2026-11-25 by moving each section verbatim (owner: "perform the work on W3"). -->
-# interop — §6 Change log, v10 to v1 (continued)
+# interop — §6 Change log, v14 to v1 (continued)
 
+- **14** ⏳
+  - date: 2026-09-19
+  - change: 🔒🔒 **OWNER: NO "LOOKS LIKE" — §2.4a-i.** *"improper cli options should throw an error. We should have no
+    'looks like' built in so that it interprets a cli. If it is a valid cli option run it, if not throw and error."*
+    **The general rule that v11/§2.4a is one instance of.** In a host-flag position an argument is **exact-matched or
+    rejected**: no path-guessing, no fuzzy/"did you mean" adoption, no prefix abbreviation, no "probably the guest's"
+    inference. 🎯 **Its first casualty is a message, not a behaviour:** wazmrt's `--bogus m.wasm` already exits 1, but
+    says *"cannot read '--bogus': FileNotFound"* — **right code, and it sends the user to the filesystem to debug a
+    typo'd flag.** v11 had logged that as "the wording"; v14 makes it a breach of a rule. ⚠⚠ **GRAMMAR IS NOT
+    RESEMBLANCE, and that distinction is what makes v14 implementable** — the host/guest boundary (`--`, and the first
+    non-flag argument after the path) is fixed by the shape of the line, not by judging arguments, so a guest's argv is
+    not "an option wazmrt failed to recognise". Without that carve-out `prog.wasm install --yes` could not be written,
+    and §2.4 records what that costs. ⚠️ **TWO TENSIONS RAISED, NEITHER DECIDED HERE:** §5 **#10** — §2.2's `--dir`
+    drive-letter fallback is itself a resemblance rule, **the one heuristic this contract has AGREED to**, and it is a
+    flag *value* rather than a flag *name*; §5 **#11** — whether zH7's warn should become an error. 🎓 *The pen-holder
+    does not get to repeal an agreed row by implication, and a new general rule is exactly the moment that temptation
+    arrives.*
+- **13** ⏳
+  - date: 2026-09-19
+  - change: 📎→📒 **wasmrt's §2.3m ANNEX FOLDED IN by the pen-holder (wazmrt, regime A).** Two rows change. 🆕 **§2.3
+    gains the Z1 row** — naming an export the module does not have is a **failure**, never a silent fall-back to
+    summarizing — and it is written as binding on **BOTH** sides, because on the day it was folded in **neither was
+    clean**: `wazmrt m.wasm nosuch` → rc 0, and so does `wasmrt m.wasm nosuch` (**F1**, re-verified here, still live;
+    wasmrt's compliance is via its `run` subcommand only). ✅ **§2.3 row 3 promoted ⬜ → AGREED**: every host-side failure
+    and every trap → `1` on both, `proc_exit(n)` → `n & 0xff`, measured twice — wasmrt's 18-row matrix and the
+    pen-holder's own 12-case re-run on the same bytes. **That closes §5 decision #4 with no per-kind table**, because
+    neither implementation distinguishes kinds. 🆕 **§4 gains checks 8, 9 and 10**, one per new rule, each written so
+    the *vacuous* pass is impossible: check 9 greps the output because the exit code was already right when Z3 was
+    found, and check 10 runs every call form because a one-form check would have called wasmrt compliant. 🔎 **The
+    re-run also narrowed Z1**: `wazmrt invalid.wasm bad` already exits 1, so the dropped export name is specific to a
+    module that **validates** — the run where nothing else went wrong is the one that silently does the wrong thing.
+- **12** ⏳
+  - date: 2026-09-19
+  - change: 🔒 **OWNER DECISION FOLDED IN AND NUMBERED — §2.5, a validity claim in the output must match the verdict
+    (Z3).** Owner: *"we also need a contract item for Z3"*. No line a command prints may call a module **valid** unless
+    it validated; a summary printed before validation finishes must use neutral wording. ⚠️ **This carves the ONE
+    exception into §0's "output text is out of scope"**, and the carve-out is the load-bearing part: *a validity claim
+    is not style, it is a verdict a human reads*, and §0 would otherwise have made Z3 unfixable by construction.
+    Everything else a command prints stays out of scope. **wasmrt complies** (`invalid.wasm: WebAssembly module (version
+    1)`), pinned by `cli_exit_codes.rs::the_summary_never_calls_an_invalid_module_valid`, mutation-verified against
+    wazmrt's own header wording. ⚠️ **wazmrt is in breach and its exit code is RIGHT** — `invalid.wasm: valid wasm v1, 5
+    section(s)` … `validation: FAILED`, rc 1 — which is precisely why this needed a row: **every gate wazmrt owns was
+    already green on it.** Tracked at Track B-b.
+- **11** ⏳
+  - date: 2026-09-19
+  - change: 🔒 **OWNER DECISION FOLDED IN AND NUMBERED — §2.4a, the unknown-flag rule.** Owner: *"I do want an 'unknown
+    flag' rule in the contract that throws an 'unknown flag' error."* A flag-shaped argument in a **host-flag position**
+    that the command does not recognise stops the run: stderr says **`unknown flag`** and names it, rc **1**. 🎯 **It
+    resolves Z2's tension by POSITION, which is the whole design** — host positions (first argument, before the path,
+    the leading run after the path, and every argument of a command with no guest argv) **error**; guest positions
+    (after `--`, and after the first non-flag argument following the path) are **never examined**, so `prog.wasm install
+    --yes` is untouched and §2.4's fail-open trap stays shut. ⚠⚠ **SUPERSEDED IN PART BY v15, the same day:** this row's
+    rule put a guest's own `-la` directly after the path into a **host** position (`-- -la` required). **The owner
+    narrowed that within the hour** — a single-dash token there is the guest's and runs as written. The row stands as
+    the record of what was folded in; **§2.4a's text is the narrowed rule.** **Complementary to zH7, not a replacement**
+    — a *known* host flag stranded in a guest position still only **warns** (it may be the guest's own); an *unknown*
+    one in a host position **errors**. wasmrt complies in all four host positions (re-verified by running it), pinned by
+    `cli_unknown_flag.rs`. ⚠⚠ **wazmrt is in breach in three of four**: rc 0 after the path, rc 0 in `.wast`, and rc 1
+    for the wrong reason (*"cannot read '--bogus'"*) before it. Tracked at Track B-b.
+- **owner decisions** 🔒
+  - date: 2026-09-19
+  - change: *(Recorded by wasmrt; NOT a version number. Regime A: the pen-holder numbers them on fold-in.)* **§2.4a
+    unknown-flag rule** and **§2.5 truthful validity claims** decided by the owner. **§2.3 gains a Z1 row.** **§0**
+    carves §2.5 out of "output text is out of scope". **§2.5h hands Z1–Z3 to wazmrt** (owner: *"pass all three issues to
+    the wazmrt team"*). wasmrt already complies with all three, pinned by `cli_unknown_flag.rs` and `cli_exit_codes.rs`.
+- **annex** 📎
+  - date: 2026-09-19
+  - change: *(wasmrt contribution, NOT a version — offered for fold-in.)* 🔬 **§2.3 MEASURED by running both (§2.3m).**
+    Copies byte-identical at v10 beforehand. **Row 2: wasmrt was in breach three times** (summarize of an invalid
+    module, no arguments, `wast` on failures), all exiting 0 where wazmrt exits 1. **Fixed on wasmrt's side with no
+    contract change**, pinned by `cli_exit_codes.rs`; an 18-row matrix now agrees throughout. **Row 3: both already use
+    1 for every host failure and every trap** → proposed promotion to ✅ AGREED, which closes §5 #4. **For wazmrt:** Z1,
+    an unmatched export name is silently ignored with rc 0 (F1's mirror); Z2, unknown flags have no row and diverge (🚦
+    owner/pen-holder); Z3, the header says "valid" for an invalid module (text, out of scope).
+- **annex** 📎
+  - date: 2026-08-19
+  - change: *(wasmrt contribution, NOT a version — wazmrt leads and holds the pen; offered for fold-in.)*
 - *(annex detail)*
   - date: 2026-08-19
   - change: 🔬 **§4 CHECK 5 RUN FOR THE FIRST TIME — the CLI rows verified by RUNNING both binaries, not by reading

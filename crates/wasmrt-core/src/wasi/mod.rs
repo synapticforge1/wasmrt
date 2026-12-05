@@ -53,6 +53,8 @@ pub mod errno {
     /// The sandbox said no: the path would leave the preopen, or the fd lacks the right.
     pub const NOTCAPABLE: i32 = 76;
     pub const PERM: i32 = 63;
+    /// A write to a pipe whose reader is gone, or (from the CLI's writer) to a closed stream.
+    pub const PIPE: i32 = 64;
     pub const SPIPE: i32 = 70;
 }
 
@@ -76,6 +78,10 @@ enum Sink {
     Inherit,
     /// Buffered, so tests (and embedders) can read what the guest wrote.
     Capture(Vec<u8>),
+    /// The embedder's own writer ([`WasiCtx::with_stdout_writer`]). The `wasmrt` CLI passes one that
+    /// knows when the process's stream is CLOSED — Rust's std reports a write to a closed stdout as a
+    /// success on every platform — and records the first failure, so the run can exit 1 (contract v47, §2.3).
+    Writer(Box<dyn std::io::Write>),
 }
 
 impl Sink {
@@ -96,6 +102,7 @@ impl Sink {
                     std::io::stdout().write_all(bytes)
                 }
             }
+            Sink::Writer(w) => w.write_all(bytes),
         }
     }
 }
@@ -216,12 +223,29 @@ impl WasiCtx {
         self
     }
 
+    /// Send what the guest writes to fd 1 to `w`, instead of the process's stdout. 🆕 (contract v47,
+    /// §2.3): an embedder that must notice output that could not be written — a closed stream, a pipe
+    /// whose reader is gone, a full disk — gets every write, and its error goes back to the guest as the
+    /// errno. Replaces [`WasiCtx::capture_output`] for this stream; the last call wins.
+    #[must_use]
+    pub fn with_stdout_writer(mut self, w: Box<dyn std::io::Write>) -> WasiCtx {
+        self.stdout = Sink::Writer(w);
+        self
+    }
+
+    /// [`WasiCtx::with_stdout_writer`] for fd 2.
+    #[must_use]
+    pub fn with_stderr_writer(mut self, w: Box<dyn std::io::Write>) -> WasiCtx {
+        self.stderr = Sink::Writer(w);
+        self
+    }
+
     /// What the guest wrote to stdout, if captured.
     #[must_use]
     pub fn stdout(&self) -> Option<&[u8]> {
         match &self.stdout {
             Sink::Capture(b) => Some(b),
-            Sink::Inherit => None,
+            Sink::Inherit | Sink::Writer(_) => None,
         }
     }
 
@@ -230,7 +254,7 @@ impl WasiCtx {
     pub fn stderr(&self) -> Option<&[u8]> {
         match &self.stderr {
             Sink::Capture(b) => Some(b),
-            Sink::Inherit => None,
+            Sink::Inherit | Sink::Writer(_) => None,
         }
     }
 

@@ -8,11 +8,11 @@ where the project stands: [STATE.md](STATE.md); each release's record: [release.
 
 W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02), W14 and W15 in 5.0.2, Align in 5.0.3 (2026-12-04); all moved to the archive.
 
-- **C64 — the contract's pen** (owner, 2026-12-04): wazmrt agreed (steps 1-4; v47 final, nothing in progress).
-  Next: mirror v47 byte-for-byte and measure it; write v48 (record-only: "wasmrt LEADS", the cadence table swapped).
-  wazmrt's four findings to measure on wasmrt's CLI: (a) a WASI command's start function runs before `_start` and a
-  `proc_exit` there ends the run; (b) `proc_exit(256)` exits 0; (c) output to an inherited handle is written at the
-  file's position; (d) stderr writes succeed when stdout is dead.
+- **C64 — the contract's pen** (owner, 2026-12-04; owner: "proceed with Item 3"): v47 mirrored, measured and built;
+  wazmrt's findings measured ((a) built, (b)-(d) met); v48 written (record-only). Against wasmtime 51, two rows
+  differ: v47's exit 1 on failed output (wasmtime exits 0; kept, by design), and row 1's `n & 0xff`, which v49 aligned
+  with wasmtime (owner: 0..=125 is the status, else exit 1). Left: wazmrt mirrors v48 and v49 and builds v49 (with the new part `interop-cli-position.md`); wasmrt closes C64.
+  The unix-only closed-stdout test (`cli_output_failures.rs`) has not run yet: the release's linux-x64 suite runs it.
 
 - **Notes — the below-floor review notes: DONE 2026-12-04, unreleased** (owner: "lets do the below floor items"):
   I2, I5-I8, I10 were fixed in `b560f42` (2026-11-23) and are now closed; I3 re-measured and closed; N1 fixed; N2 (new:
@@ -22,10 +22,10 @@ W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02), W14 and W15 in 5.0.2, Al
   Not requested yet; a MINOR if built.
 - **C65 / W16 — interpreter speed** (owner, 2026-12-04: "figure out where the extra slow down occurs, then
   recommend"; then "I want all items that increase the speed"): [design-w16-interpreter-speed.md](design-w16-interpreter-speed.md).
-  Items 1-5 built and measured (§5), unreleased: `sum` −26%, load/store −35%, sort + map −31% vs 5.0.3; CLI +16.7%.
+  Items 1-5 built and measured (§5), `8d5eb38`, unreleased: `sum` −26%, load/store −35%, sort + map −31% vs 5.0.3; CLI +16.7%.
   Next: item 6, the register machine, as a design for the owner. C65 answered.
 - **C66 — rsxtk's S1 and H1** (owner, 2026-12-04: "review and fix the found items"): both fixed with tests that
-  fail on 5.0.3; `security-model.md` corrected. Answered; rsxtk closes the letter once it verifies the release.
+  fail on 5.0.3 (`8d5eb38`); `security-model.md` corrected. Answered; rsxtk closes the letter once it verifies the release.
 
 ## To relay — wasmrt cannot write there
 

@@ -8,6 +8,131 @@
 
 use std::process::ExitCode;
 
+// 🔒 Contract v47, §2.3: OUTPUT THAT COULD NOT BE WRITTEN IS A FAILURE. Every `print!` / `println!` in this file
+// is these two, not std's: std's PANIC on a write error (exit 101 with `panic = "abort"`), and a closed stdout is a
+// silent success to std on every platform. They go through [`out`], which records the first failure, and `main`
+// turns it into exit 1 with the reason on stderr.
+macro_rules! print {
+    ($($t:tt)*) => { $crate::out::print(format_args!($($t)*)) };
+}
+macro_rules! println {
+    () => { $crate::out::print(format_args!("\n")) };
+    ($($t:tt)*) => { $crate::out::print(format_args!("{}\n", format_args!($($t)*))) };
+}
+
+/// The CLI's stdout and stderr, and the one record of a write to them that failed (contract v47, §2.3).
+///
+/// Three failures, each a run that "succeeded" before: the stream was CLOSED when the process started (`>&-`;
+/// std writes into nothing and says it worked), the reader of a pipe is GONE (`| head -1`), or the write itself
+/// failed (a full disk). The CLI's own output and a WASI guest's fd 1 / fd 2 ([`Stream`], handed to the guest's
+/// context) all pass through here, so either side's failure fails the run.
+mod out {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+
+    static CLOSED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+    /// 0: none. Else `fd << 4 | why`, why = 1 closed, 2 pipe reader gone, 3 another error. The FIRST is kept.
+    static FAILED: AtomicU8 = AtomicU8::new(0);
+
+    fn record(fd: u8, why: u8) {
+        let _ = FAILED.compare_exchange(0, fd << 4 | why, Ordering::Relaxed, Ordering::Relaxed);
+    }
+
+    fn record_err(fd: u8, e: &std::io::Error) {
+        record(fd, if e.kind() == std::io::ErrorKind::BrokenPipe { 2 } else { 3 });
+    }
+
+    /// Note which of stdout and stderr the process was started without. Called first in `main`, before the
+    /// CLI opens any file: on unix a closed fd 1 is the next `open`'s, so it is taken here by `/dev/null`, and
+    /// the module the CLI reads next cannot land on it.
+    pub fn init() {
+        for (i, fd) in [1u8, 2].into_iter().enumerate() {
+            let closed = is_closed(fd);
+            CLOSED[i].store(closed, Ordering::Relaxed);
+        }
+        #[cfg(unix)]
+        for _ in 0..3 {
+            if !(is_closed(1) || is_closed(2)) {
+                break;
+            }
+            match std::fs::OpenOptions::new().write(true).open("/dev/null") {
+                Ok(f) => std::mem::forget(f), // held for the process's life, as the stream it stands in for
+                Err(_) => break,
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    fn is_closed(fd: u8) -> bool {
+        use std::os::windows::io::AsRawHandle;
+        let h = if fd == 1 { std::io::stdout().as_raw_handle() } else { std::io::stderr().as_raw_handle() };
+        // A process started without the stream has no handle: null, or INVALID_HANDLE_VALUE.
+        h.is_null() || h as isize == -1
+    }
+
+    #[cfg(unix)]
+    fn is_closed(fd: u8) -> bool {
+        std::fs::metadata(if fd == 1 { "/dev/fd/1" } else { "/dev/fd/2" }).is_err()
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    fn is_closed(_: u8) -> bool {
+        false
+    }
+
+    /// fd 1 or fd 2 of the process, failing where std would pretend.
+    pub struct Stream(pub u8);
+
+    impl Write for Stream {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            let fd = self.0;
+            if CLOSED[usize::from(fd == 2)].load(Ordering::Relaxed) {
+                record(fd, 1);
+                return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "the stream is closed"));
+            }
+            let r = if fd == 2 { std::io::stderr().write(buf) } else { std::io::stdout().write(buf) };
+            if let Err(e) = &r {
+                record_err(fd, e);
+            }
+            r
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            let fd = self.0;
+            if CLOSED[usize::from(fd == 2)].load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            let r = if fd == 2 { std::io::stderr().flush() } else { std::io::stdout().flush() };
+            if let Err(e) = &r {
+                record_err(fd, e);
+            }
+            r
+        }
+    }
+
+    /// `print!`'s body: a failed write is recorded, never a panic.
+    pub fn print(args: std::fmt::Arguments<'_>) {
+        let _ = Stream(1).write_fmt(args);
+    }
+
+    /// The run's status, once its output is flushed: a recorded failure makes a success exit 1, and is named
+    /// on stderr. A run that already failed keeps its own status (a trap's 1, a guest's `proc_exit(n)`).
+    pub fn finish(code: std::process::ExitCode) -> std::process::ExitCode {
+        let _ = Stream(1).flush();
+        let f = FAILED.load(Ordering::Relaxed);
+        if f == 0 {
+            return code;
+        }
+        let stream = if f >> 4 == 2 { "stderr" } else { "stdout" };
+        let why = match f & 0xf {
+            1 => "is closed or not open for writing",
+            2 => "lost its reader (the reader closed the pipe)",
+            _ => "could not be written",
+        };
+        let _ = writeln!(std::io::stderr(), "wasmrt: error: {stream} {why}");
+        if code == std::process::ExitCode::SUCCESS { std::process::ExitCode::FAILURE } else { code }
+    }
+}
+
 use wasmrt_core::interp::{self, Instance, Value};
 use wasmrt_core::module::{self, Extern, Module};
 use wasmrt_core::types::ValType;
@@ -20,6 +145,12 @@ use wasmrt_core::pin::{self, Action, Mode};
 use wasmrt_core::validate::ValidateError;
 
 fn main() -> ExitCode {
+    out::init();
+    let code = run_main();
+    out::finish(code)
+}
+
+fn run_main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         // No arguments is a usage error, not a request for the version: `interop.md` §2.3 makes
@@ -1081,6 +1212,21 @@ fn run_wasi_argv(rest: &[String]) -> ExitCode {
 /// Run a loaded WASI command module under `flags`. `decoded` is the module when the caller has already
 /// decoded it (the bare path, to choose a mode): decoding it again cost ~1 ms and a second copy of its
 /// instructions (efficiency review F4, 2026-11-24).
+/// A guest's `proc_exit(n)` as the process status, as wasmtime gives it (owner, 2026-12-04: "I want the
+/// proc_exit(256) to align with wasmtime"; contract v49, §2.3 row 1): `n` when it is 0..=125, else an error on stderr
+/// and exit 1. WASI preview 1 reserves the statuses from 126 up (126 and 127 are the shell's "cannot execute" and
+/// "not found", 128 and above a signal). Until v49 it was `n & 0xff`, so `proc_exit(256)` exited 0: success.
+fn exit_status(path: &str, n: i32) -> ExitCode {
+    match u8::try_from(n) {
+        Ok(s) if s < 126 => ExitCode::from(s),
+        _ => {
+            // `n` as the guest passed it, an unsigned 32-bit status.
+            eprintln!("wasmrt: {path}: exit with invalid exit status outside of [0..126): {}", n as u32);
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn run_wasi_loaded(loaded: &Loaded, flags: &HostFlags, guest_argv: &[String], parsed: Option<module::Parsed<'_>>) -> ExitCode {
     let path = loaded.path.as_str();
     // 🔒 Authorization BEFORE validation, and before anything is decoded here (`interop.md` §3.2).
@@ -1107,7 +1253,10 @@ fn run_wasi_loaded(loaded: &Loaded, flags: &HostFlags, guest_argv: &[String], pa
         .with_env(guest_env(&flags.env))
         // A command's stdin is its stdin, as its stdout and stderr already are (letter C56, 4.1.0: it read
         // nothing). wazmrt's CLI and wasmtime give a command its stdin too.
-        .inherit_stdin();
+        .inherit_stdin()
+        // The guest's fd 1 and fd 2 pass through the CLI's own record of failed output (contract v47, §2.3).
+        .with_stdout_writer(Box::new(out::Stream(1)))
+        .with_stderr_writer(Box::new(out::Stream(2)));
     // **The guest reaches nothing it was not explicitly granted.** With no `--dir`, every
     // path call returns BADF; there is no implicit cwd preopen.
     for p in &flags.preopens {
@@ -1137,6 +1286,12 @@ fn run_wasi_loaded(loaded: &Loaded, flags: &HostFlags, guest_argv: &[String], pa
     };
     let mut inst = match Instance::new_with(md, imports, flags.limits()) {
         Ok(i) => i,
+        // The module's START function runs at instantiation, before `_start`, and a `proc_exit` there ends the
+        // run with its status, as one in `_start` does (wazmrt's finding (a), letter C64; wasmtime agrees). It
+        // unwinds as a host trap, so the recorded code is consulted first, as below.
+        Err(_) if shared.borrow().exit_code().is_some() => {
+            return exit_status(path, shared.borrow().exit_code().unwrap_or(1));
+        }
         Err(e) => {
             eprintln!("wasmrt: {path}: instantiation failed: {e}");
             return ExitCode::FAILURE;
@@ -1147,7 +1302,7 @@ fn run_wasi_loaded(loaded: &Loaded, flags: &HostFlags, guest_argv: &[String], pa
     // error as a failure — an exit is a normal way for a WASI program to finish.
     let exit = shared.borrow().exit_code();
     let code = if let Some(code) = exit {
-        ExitCode::from(u8::try_from(code & 0xff).unwrap_or(1))
+        exit_status(path, code)
     } else {
         match r {
             Ok(_) => ExitCode::SUCCESS,

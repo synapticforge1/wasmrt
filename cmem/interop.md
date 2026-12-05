@@ -1,19 +1,25 @@
 # interop.md — the **wasmrt ⇄ wazmrt swappability contract**
 
-**CONTRACT VERSION: 46 — wazmrt LEADS (owner, 2026-08-19).** 🔒 **v46 (2026-12-02): §3.7b — 100 memories (imports included) and subtype depth 63 are refused at decode on BOTH (letter C62, agreed by wasmrt)** ⏳ PENDING MIRROR. 🔒 **v45 (2026-12-01): §2.2 `--features` — `atomic.fence` with a
-nonzero reserved byte is refused on BOTH (wazmrt accepted it)** ⏳ PENDING MIRROR. 🔒 **v44 (2026-12-01): letter C50 items 1–2 — three `--features`
-verdicts follow wasmrt 3.0.0 (multi-memory's two encodings; `return_call_indirect`'s overlong index), and §3.7b, the
-implementation limits refused at decode, on both** ⏳ PENDING MIRROR. 🔒 **v43 (2026-12-01): letter H47 steps 1–2 — `--max-memory` is ONE
-byte budget for memories AND tables (8 bytes per entry); `--max-gc-bytes` bounds GC objects by notional bytes, default
-256 MiB; §2.4a gains a twelfth name (letters H47, C61; wasmrt built, wazmrt not yet; both unreleased)** ⏳ PENDING
-MIRROR. 🔒 **v42 (2026-12-01): §2.2 `--max-memory` / `--max-table-elems`
-and §3.7 — each is a TOTAL per instance AT GROWTH as at instantiation, summed over the memories (tables) of the
-instance that DEFINED them (letter C58; wasmrt 4.1.0, wazmrt `main`, unreleased)** ⏳ PENDING MIRROR. **v41 (2026-10-26):
-record-only — §3.1 `.wat` pins: a
-`(@custom "name" …)` is the only `name` section on BOTH runtimes now (wazmrt `852ff84`, I8 on wasm-tools 1.262); and
-every version through v40 is MIRRORED (the two copies' SHA-256 equal, wasmrt `2ee6628`) — the ⏳ marks on v18–v40 record
-each row's state when written** ⏳ PENDING MIRROR. **v40 (2026-10-24): a correction to v39 — wazmrt did NOT meet D2's
-table-initializer encoding rule (found by wasmrt); fixed, 2,401 / 0 differ on both** ⏳ PENDING MIRROR. 🔒 **v39
+**CONTRACT VERSION: 49 — wasmrt LEADS (owner, 2026-12-04; letter C64; wazmrt led from 2026-08-19 to v47).** 🔒 **v49
+(2026-12-04): §2.3 row 1 — a `proc_exit` status outside 0..=125 is an error, exit 1, as in wasmtime (owner: "align with
+wasmtime"); wasmrt built, wazmrt to build** ⏳ PENDING MIRROR. 🔒 **v48 (2026-12-04): record-only — the pen passes to
+wasmrt (§1d); wasmrt built v47's §2.3 rows** ⏳ PENDING MIRROR. 🔒 **v47 (2026-12-02): §2.3 — output that could not be
+written is a FAILURE (exit 1, named on stderr), and stdout carries results while stderr carries every diagnostic, on
+BOTH (owner: "add the contract entry"); wazmrt built; wasmrt to measure and build** ⏳ PENDING MIRROR. 🔒 **v46
+(2026-12-02): §3.7b — 100 memories (imports included) and subtype depth 63 are refused at decode on BOTH (letter C62,
+agreed by wasmrt)** ⏳ PENDING MIRROR. 🔒 **v45 (2026-12-01): §2.2 `--features` — `atomic.fence` with a nonzero reserved
+byte is refused on BOTH (wazmrt accepted it)** ⏳ PENDING MIRROR. 🔒 **v44 (2026-12-01): letter C50 items 1–2 — three
+`--features` verdicts follow wasmrt 3.0.0 (multi-memory's two encodings; `return_call_indirect`'s overlong index), and
+§3.7b, the implementation limits refused at decode, on both** ⏳ PENDING MIRROR. 🔒 **v43 (2026-12-01): letter H47 steps
+1–2 — `--max-memory` is ONE byte budget for memories AND tables (8 bytes per entry); `--max-gc-bytes` bounds GC objects
+by notional bytes, default 256 MiB; §2.4a gains a twelfth name (letters H47, C61; wasmrt built, wazmrt not yet; both
+unreleased)** ⏳ PENDING MIRROR. 🔒 **v42 (2026-12-01): §2.2 `--max-memory` / `--max-table-elems` and §3.7 — each is a
+TOTAL per instance AT GROWTH as at instantiation, summed over the memories (tables) of the instance that DEFINED them
+(letter C58; wasmrt 4.1.0, wazmrt `main`, unreleased)** ⏳ PENDING MIRROR. **v41 (2026-10-26): record-only — §3.1 `.wat`
+pins: a `(@custom "name" …)` is the only `name` section on BOTH runtimes now (wazmrt `852ff84`, I8 on wasm-tools 1.262);
+and every version through v40 is MIRRORED (the two copies' SHA-256 equal, wasmrt `2ee6628`) — the ⏳ marks on v18–v40
+record each row's state when written** ⏳ PENDING MIRROR. **v40 (2026-10-24): a correction to v39 — wazmrt did NOT meet
+D2's table-initializer encoding rule (found by wasmrt); fixed, 2,401 / 0 differ on both** ⏳ PENDING MIRROR. 🔒 **v39
 (2026-10-24): value types follow binaryang D2 2.2.0's `typeRules` (wasm-tools' rule) — AGREED on both (wazmrt 4.0.0,
 wasmrt 1.0.0: 2,352 / 0 differ)** ⏳ PENDING MIRROR. **v38 (2026-10-24): record-only — `--features` AGREED on both
 (re-run: 2,352 / 0 differ); the ladder line corrected (wasmrt's T13 is met in its source)** ⏳ PENDING MIRROR. 🔒 **v37
@@ -29,9 +35,9 @@ differences"), §1e; the contract rows and the mirror stay. (2) v32 covers MEANI
 with binaryang means its meanings also"). (3) wasmrt's two annexes §2.2f / §2.2m are FOLDED, and the copies were
 byte-identical at the fold** ⏳ PENDING MIRROR. 🔒 **v32 (2026-10-23): the owner REVERSES v30's direction: `--features`
 aligns with binaryang's D2 vocabulary, not wasm-tools'** (§2.2's row; record-only until binaryang's FL1 settles the
-spellings) ⏳ PENDING MIRROR. 🆕 **v31 (2026-10-23): wasmrt's commit ids are its post-rewrite ids** (workspace letter
-H21; no row's meaning changes) ⏳ PENDING MIRROR. 🆕 **v30 (2026-09-21): `--features` takes wasm-tools' whole vocabulary
-with wasm-tools' meanings, proven identical by one shared measurement matrix** (§2.2). 🚨 **v29 (2026-09-21): `.wat` pin
+spellings) ⏳ PENDING MIRROR. 🆕 **v31 (2026-10-23): wasmrt's commit ids are its post-rewrite ids** (workspace letter H21;
+no row's meaning changes) ⏳ PENDING MIRROR. 🆕 **v30 (2026-09-21): `--features` takes wasm-tools' whole vocabulary with
+wasm-tools' meanings, proven identical by one shared measurement matrix** (§2.2). 🚨 **v29 (2026-09-21): `.wat` pin
 portability is BROKEN on purpose** — wazmrt `1.0.2` fixed letter H13's three encoder divergences from wasm-tools, and
 pins now agree with wasmrt on 64/528 until wasmrt makes the same fixes (§3.1). 🆕 **v28 (2026-09-21): §5 #12 CLOSED by
 amending §2.4a to match the code** (exact wazmrt flag names after the first guest word are an error; only `--` hands off
@@ -53,23 +59,23 @@ digests are not portable and the cause is the `name` section · **v18** the pin 
 green and wazmrt's halves are what remain. ⚠️⚠️ **v20 also carries a NEW wazmrt defect this pass found by running:
 `--dir .:/` — the example wazmrt's own `--help` prints — DOES NOT WORK**, and the cause is the drive-letter heuristic
 already flagged at §5 #10. 🚨 **v15 exists because §1c happened again while this very pass was running** — both sessions
-edited their own copies within the same hour; see the v15 change-log row. 📎 **The annexes themselves (§2.1m, §2.3m)
-stay where they are** — they are the measured *evidence*, and folding never means deleting the measurement that bought
-the row. 🆕 **v22 (2026-09-20) CLOSES Z4: `.wat` pin digests are PORTABLE** — 954 of 954 comparable files agree, up from
-2. ⚠️ **The v17 annex named ONE cause and there were THREE**; the other two (an over-eager data-count section, and
-implicit import types interned after every tag's) were reachable only by the gate, because the file the byte-for-byte
-diagnosis ran on could not contain either. 🚨 **v22 also carries a NEW wazmrt defect the run found — B-d: `(type N)`
-naming an undeclared type binds an import to a signature the text never wrote, rc 0**, where wasmrt refuses. 🆕 **v23
-(same day) FIXES B-d, and cross-runtime parity is now TOTAL: the two pin listings are 1,467 lines each, `.wat` 954 of
-954 and `.wasm` 513 of 513, with nothing in one and not the other.** 🆕 **v24 lands §2.1's four SUBCOMMAND SPELLINGS —
+edited their own copies within the same hour; see the v15 change-log row. 📎 **The annexes themselves (§2.1m, §2.3m) stay
+where they are** — they are the measured *evidence*, and folding never means deleting the measurement that bought the
+row. 🆕 **v22 (2026-09-20) CLOSES Z4: `.wat` pin digests are PORTABLE** — 954 of 954 comparable files agree, up from 2.
+⚠️ **The v17 annex named ONE cause and there were THREE**; the other two (an over-eager data-count section, and implicit
+import types interned after every tag's) were reachable only by the gate, because the file the byte-for-byte diagnosis
+ran on could not contain either. 🚨 **v22 also carries a NEW wazmrt defect the run found — B-d: `(type N)` naming an
+undeclared type binds an import to a signature the text never wrote, rc 0**, where wasmrt refuses. 🆕 **v23 (same day)
+FIXES B-d, and cross-runtime parity is now TOTAL: the two pin listings are 1,467 lines each, `.wat` 954 of 954 and
+`.wasm` 513 of 513, with nothing in one and not the other.** 🆕 **v24 lands §2.1's four SUBCOMMAND SPELLINGS —
 `run`/`wasi`/`wat`/`wast`, additively — which EMPTIES the 2026-09-19 outstanding list; `pin` on wasmrt's side is what is
 left in §2.1.** ⏳ **wasmrt's copy is therefore at 10 and BEHIND — PENDING MIRROR**, which §1a says the owner directs and
 wasmrt makes in its own tree · opened 2026-08-19 (owner) · 🆕 **v25 records two wazmrt defects that broke BINARY interop
 in both directions** — a block type emitted as an internal enum tag, and the `any`/`extern` conversion opcodes swapped
 at four agreeing sites — found by assembling the SPEC corpus with both toolchains; the real-world `.wat` parity claim is
 unchanged at 954/954, which is exactly why that corpus could not find them. · last change 2026-09-20 (v25) · **this file
-must be kept IDENTICAL
-in both repos**, each side editing ONLY its own copy (§1a) (`wasmrt/cmem/interop.md` and `wazmrt/cmem/interop.md`).
+must be kept IDENTICAL in both repos**, each side editing ONLY its own copy (§1a) (`wasmrt/cmem/interop.md` and
+`wazmrt/cmem/interop.md`).
 
 > *"I think this may require a common memory md file in both projects to confer with each other on from
 > this point further so that both projects are on the same end track."* — owner, 2026-08-19
@@ -98,14 +104,15 @@ column name (`version`, `#`, `flag`, `rule`, …) is not repeated, since each bu
 | §1c to §1e: two sessions, the cadence, the release lockstep | [interop-protocol-cadence.md](interop-protocol-cadence.md) |
 | §2 The CLI contract — §2.1 Run modes | [interop-cli-modes.md](interop-cli-modes.md) |
 | §2.2 Flags, with the §2.2f annex | [interop-cli-flags.md](interop-cli-flags.md) |
-| §2.3 Exit codes and §2.4 flag-parsing rules | [interop-cli-errors.md](interop-cli-errors.md) |
+| §2.3 Exit codes and §2.4 to §2.4a-i flag-parsing rules | [interop-cli-errors.md](interop-cli-errors.md) |
+| §2.4b A flag with a required position | [interop-cli-position.md](interop-cli-position.md) |
 | §2.5 A validity claim must match the verdict | [interop-cli-output.md](interop-cli-output.md) |
 | §3 The security-check contract — §3.1 to §3.7 | [interop-security.md](interop-security.md) |
 | §3.7a The execution bound | [interop-execution-bound.md](interop-execution-bound.md) |
 | §4 The differential checks and §5 the owner decisions; the §2.2m annex (v43) | [interop-checks-decisions.md](interop-checks-decisions.md) |
-| §6 Change log, v43 to v25 | [interop-changelog-1.md](interop-changelog-1.md) |
-| §6 Change log, v24 to v11 (continued) | [interop-changelog-2.md](interop-changelog-2.md) |
-| §6 Change log, v10 to v1 (continued) | [interop-changelog-3.md](interop-changelog-3.md) |
+| §6 Change log, v48 to v29 | [interop-changelog-1.md](interop-changelog-1.md) |
+| §6 Change log, v28 to v15 (continued) | [interop-changelog-2.md](interop-changelog-2.md) |
+| §6 Change log, v14 to v1 (continued) | [interop-changelog-3.md](interop-changelog-3.md) |
 
 ---
 

@@ -19,6 +19,12 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ## [Unreleased]
 
+### Added
+
+- **`WasiCtx::with_stdout_writer` / `with_stderr_writer`**: send a guest's fd 1 / fd 2 to the embedder's own writer,
+  whose errors go back to the guest as its errno. The CLI uses them to notice output that could not be written.
+- **`wasi::errno::PIPE`** (64): a write whose reader is gone now reports it, where it reported `IO`.
+
 ### Security
 
 - **A WASI directory fd can no longer be re-pointed out of its preopen by a rename** (letter C66, S1, found by
@@ -31,6 +37,16 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ### Fixed
 
+- **Output that could not be written fails the run** (contract v47, §2.3). A closed stdout (`>&-`) or a pipe whose
+  reader is gone (`| head -1`) exited 0 and said nothing, whether the output was the CLI's own or a WASI guest's.
+  The run now exits 1 and names the reason on stderr ("stdout is closed or not open for writing", "stdout lost its
+  reader"); a run that had already failed keeps its own status. wasmtime 51 exits 0 in both cases: the contract is
+  stricter by design.
+- **A `proc_exit` status outside 0 to 125 is an error, as in wasmtime** (contract v49; owner: "I want the
+  proc_exit(256) to align with wasmtime"). The CLI exits 1 and names it on stderr; `proc_exit(256)` exited 0
+  before (`n & 0xff`), so a failing guest looked successful. 0 to 125 are unchanged.
+- **A `proc_exit` in a WASI command's start function is the run's status** (wazmrt's finding, letter C64). It
+  reported "instantiation failed" and exited 1; `proc_exit(7)` there now exits 7, as in wasmtime.
 - **A memory the host cannot allocate no longer aborts the process** (letter C66, H1). With a byte budget above
   what the host has free, `memory.grow` now returns -1 and instantiation fails with `MemoryLimitExceeded`; both
   aborted with "memory allocation of … failed" before.

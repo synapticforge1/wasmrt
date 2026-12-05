@@ -1,9 +1,43 @@
 <!-- Part of the wasmrt ⇄ wazmrt swappability contract (interop.md is its entry point and holds the CONTRACT VERSION).
      Split from the one file on 2026-11-25 by moving each section verbatim (owner: "perform the work on W3"). -->
-# interop — §6 Change log, v43 to v25
+# interop — §6 Change log, v48 to v29
 
 ## 6. Change log
 
+- **49**
+  - date: 2026-12-04
+  - change: 🔒 **§2.3 row 1: a `proc_exit(n)` status outside 0..=125 is an ERROR — exit 1, "invalid exit status" on
+    stderr — as in wasmtime** (owner: "I want the proc_exit(256) to align with wasmtime"). Was `n & 0xff` (v13):
+    `proc_exit(256)` exited 0, so a failing guest looked successful. wasmtime 51.0.0, measured on win-x64 over 0-7,
+    100, 125, 126, 127, 255, 256, 257 and -1: the status for 0..=125, else 1. wasmrt built it in its CLI (test
+    `a_proc_exit_status_outside_0_to_125_is_an_error_as_in_wasmtime`); the library still reports the raw `n`. Written
+    by wasmrt (the pen); wazmrt to mirror and build (its finding (b), C64, measured the old row).
+- **48**
+  - date: 2026-12-04
+  - change: 🔒 **THE PEN PASSES TO wasmrt (record-only; letter C64).** Owner, 2026-12-04: *"I think this project is now
+    ahead of wazmrt and should drive the contract now."* wazmrt agreed: steps 1-4 of C64, v47 final, nothing in progress
+    on its side. §1d records the roles: wasmrt writes every version from v48; wazmrt mirrors, measures, objects and
+    contributes by letter. The copies were byte-identical at v47 when wasmrt mirrored it. **wasmrt measured v47 and
+    wazmrt's four C64 findings** (win-x64, wasmrt `main`, against wasmtime 51.0.0): §2.3's write-failure row was NOT
+    met (`>&-` and `| head -1` exited 0), and is built: exit 1 and the reason on stderr, the CLI's own output and a
+    guest's fd 1 / fd 2 alike. §2.3's stderr row was met. Finding (a), a `proc_exit` in the START function, was NOT met
+    (exit 1, "instantiation failed") and is built: the status is the run's. (b) `proc_exit(256)` → 0, (c) output at
+    an inherited handle's position, (d) stderr alive with stdout dead: met. **wasmtime 51 differs on two rows, both
+    known and kept:** it exits 0 when a guest's output cannot be written (the guest gets the errno; v47 is stricter
+    by design), and it refuses a `proc_exit` status outside 0..126 (exit 1) where row 1 has `n & 0xff` (v13). The
+    change-log parts were rebalanced to stay under 25 KB: v28-v25 moved to part 2 and v14-v11 to part 3, verbatim;
+    §2.4b moved verbatim to its own part, `interop-cli-position.md`, which wazmrt adds when it mirrors.
+    Written by wasmrt (the pen); wazmrt to mirror.
+- **47** ⏳
+  - date: 2026-12-02
+  - change: 🔒 **§2.3: two rows — output that could not be written is a FAILURE, and stdout = results / stderr =
+    diagnostics, on both** (owner: "we need to be able to write the output, investigate and provide a solution", then
+    "add the contract entry then commit"). Found by wazmrt's review round 8 (hardening, F3): a run whose output went
+    nowhere (`>&-`, `| head -1`) exited 0, and wazmrt printed every diagnostic on stdout, so an error was lost exactly
+    when stdout failed. wazmrt built both (`src/main.zig`; tests "output that could not be written …" and
+    "diagnostics go to stderr …", two mutants caught). wasmrt: the stderr half complies by its source; the
+    write-failure half is expected NOT to (a Rust `println!` panic is exit 101, and a closed Windows stdout is
+    silently accepted) — not measured here. Written by wazmrt (the pen); wasmrt to mirror, measure and build.
 - **46** ⏳
   - date: 2026-12-02
   - change: 🔒 **§3.7b: 100 memories and subtype depth 63 are refused at decode, on both** (letter C62; wasmrt AGREED
@@ -206,73 +240,3 @@
     …)` forms were appended after every inline export; I14 is not a tag — wasm-tools interns function by function
     (`probes/i14-interleave.wat` shows it in two functions). 🔒 Owner: ships as `1.0.2`, *"since the consumers are not
     involved yet"*.
-- **28** ⏳
-  - date: 2026-09-21
-  - change: 🔒 **TWO OWNER DECISIONS.** **(1) §5 #12 CLOSED: §2.4a is AMENDED to match the code.** Guest positions after
-    the first non-flag argument are examined for **exact** wazmrt flag names, and a match is an error; only what follows
-    `--` is never examined. `prog.wasm install -- --yes` is the spelling. Verified by running: exact `--yes` rc 1;
-    `--yess`, `--Yes`, `--dirs` and `-- --yes` rc 0. 🎓 *A rule is amended to describe the code when the code is the
-    decision; the "never examined" text had been false since 2026-08-19.* **(2) §1e REVISED: wazmrt `1.0.2` SHIPS BEFORE
-    wasmrt reaches `1.0.1`** — the 1.0.1 rendezvous recorded the same morning is superseded; see §1e for what that
-    leaves open. ⏳ **PENDING MIRROR.**
-- **27** ⏳
-  - date: 2026-09-21
-  - change: 🔒 **OWNER: THE `--dir` HOST HALF HAS A GRAMMAR, AND §5 #10 IS CLOSED — the heuristic is DELETED, not
-    exchanged.** Accepted: `./p` `../p` `.` `..` `/p`, plus `<letter>:/p`, `<letter>:\p`, `\\srv\share` **on Windows
-    only**. A **bare relative** path (`data`) and a **drive-relative** one (`C:`, `C:Users`) are syntax errors, reported
-    **before the filesystem is touched** — v14's rule is that a malformed argument throws, and a typo coming back as
-    `FileNotFound` sends the user to the filesystem to debug a spelling. 🔑 **Why this closes a row that had three
-    costed options and no good one:** once `data` is illegal, `<letter>:` can only be a drive, so the resemblance rule
-    is unnecessary rather than tolerated. **The owner's framing was "the same semantics TypeScript accepts"; the
-    measured answer was a STRICTER SUBSET of it** — Node does not validate paths, it *resolves* them
-    (`path.resolve("data")` succeeds), so literal parity would have re-admitted the exact spelling that caused the
-    ambiguity. 🚨 **A SECOND DEFECT, found while gating the first and never suspected: `splitPreopen` had NO platform
-    branch**, and `x86_64-linux-gnu` + `aarch64-macos` both cross-compile clean — a drive-letter rule was shipping to
-    platforms with no drives, where `\` is an ordinary filename byte. The platform is now a **parameter**, not a read of
-    `builtin`, so **both matrices are under unit test from either host** (806/810 passing, +2). ⚠️ **What that does NOT
-    buy: wazmrt has still never been RUN on POSIX** — no CI exists in this repo at all, and `wasi.zig`'s
-    `isAbsoluteTarget` / `escapesRelative` still split on `\` and read `t[1] == ':'` as drive-qualified on every
-    platform. Reading says those are fail-CLOSED (they over-refuse legal POSIX names rather than granting access); that
-    is a reading, not a measurement, and it is the open item. 🩹 **Also shipped: a Git Bash diagnostic.** MSYS rewrites
-    `--dir ./data:/m` to `.\data;M:\` before wazmrt sees a byte (measured against three shells; PowerShell and cmd pass
-    argv verbatim), so the corrupted path in the error read as a wazmrt bug. A `;` in a failing spec now adds a note
-    naming the cause. **`::` is the only separator MSYS leaves alone**, so `--help` now prints `.::/` — which is also
-    wasmrt's preferred spelling, so the fix moved toward the contract rather than away. 📐 Size gate: exe **+2,048**,
-    lib +22, dll +0, ceilings raised in the same commit. ⏳ **PENDING MIRROR — and for the first time it runs the other
-    way, with wazmrt the stricter side.** ⚠️ wasmrt's actual behaviour here is **UNMEASURED**; the check is in the §2.2
-    row.
-- **26** ⏳
-  - date: 2026-09-20
-  - change: 🔒 **FOUR OWNER DECISIONS, AND THE CLI QUESTION IS CLOSED FROM BOTH ENDS.** **§5 #2 CONFIRMED — and wasmrt
-    is SYNCING ITS CLI TO wazmrt's**, which finishes the additive plan (wazmrt's half landed in B-c4). **§5 #6
-    CONFIRMED** — the `aa2769b8` (was `7ce0dcd2`) attribution record stands; nothing for an agent to do, since wazmrt
-    does not write to that tree. **§5 #7 DECIDED: coordination runs ONE SESSION AT A TIME**, with the boundary restated
-    by the owner — *"we do not modify the other project unless specifically requested"*, §1a unchanged and now doubly
-    stated. **§5 #11 DECIDED: zH7 ERRORS** — ✅ wazmrt shipped it the same day (`misplacedHostFlag`, `rc 1`, byte-neutral
-    in ReleaseSmall). 🚨 **AND SHIPPING IT OPENED §5 #12, MEASURED RATHER THAN PREDICTED:** `wazmrt prog.wasm install
-    --yes` now errors, which **contradicts §2.4a's "guest positions are never examined"** and the `install --yes` case
-    §2.4 records. The old #11 row called that trade and was right. 🎓 §2.4a's "never examined" was **already not
-    literally true** — zH7 warned about these same tokens from 2026-08-19; #11 changed the verdict, not the examination,
-    and that is what made the contradiction visible. Three ways out are written into §5 #12 with a recommendation. ⚠️
-    **§5 #10 IS STILL OPEN** — whether v14's "no looks like" reaches flag VALUES, i.e. `--dir`'s drive-letter fallback.
-    It was not part of this round. 🔒 **Separately, and not a contract row: the RETIRED ORACLE's scope is settled** — it
-    covers the sibling `wasmrt` only; the eight other reference projects may be studied, and behavioural measurement of
-    anything was never restricted.
-- **25** ⏳
-  - date: 2026-09-20
-  - change: 🚨 **TWO wazmrt DEFECTS THAT BROKE BINARY INTEROP IN BOTH DIRECTIONS, found by assembling the SPEC corpus
-    with both toolchains and comparing bytes** (`ff856744`, Track B-a). **(1)** A block type that is a **non-null
-    abstract ref** was emitted as wazmrt's INTERNAL enum tag — `(ref any)` is `0x64 0x6E` and wazmrt wrote `0x66`, which
-    is not a wire encoding of anything. Our decoder read it back happily; **the sibling refused those bytes outright**
-    (*"decode failed: unsupported instruction opcode"*), so wazmrt was producing modules no other runtime could load.
-    **(2)** `any.convert_extern` and `extern.convert_any` had their **wire bytes swapped** in four places that all
-    agreed — encoder table, decoder, doc comments, and `validate.zig`'s own switch on the raw byte. ⚠️ **That one was
-    wrong in BOTH directions**: modules wazmrt assembled were refused by every other runtime, and correctly-encoded
-    modules from any other toolchain were refused **here**. Fail-closed each way, which is why nothing noticed. 📌
-    **Neither is a contract ROW** — §0 keeps internal design out of scope and neither is a CLI or security surface —
-    **but both are recorded, because they are exactly the class §3.1 exists to protect: bytes that must mean the same
-    thing to both runtimes.** 📊 Spec-corpus byte agreement went 1,807 → **2,121 of 2,141**; the residual 20 are two
-    legal shorthand choices, cross-decoded on both runtimes with both encodings and documented at `roadmap.md` → B-a. ✅
-    **The real-world `.wat` parity claim is UNCHANGED at 954/954** — none of these constructs occurs there, which is
-    precisely why that corpus could not find them. 🛠️ The check is committed as `tools/emitter-diff.mjs`, optional and
-    outward-reaching like the Bake Off.

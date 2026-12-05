@@ -429,6 +429,8 @@ pub fn errno_for(e: &std::io::Error) -> i32 {
         K::NotADirectory => errno::NOTDIR,
         K::IsADirectory => errno::ISDIR,
         K::DirectoryNotEmpty => errno::NOTEMPTY,
+        // EPIPE, as POSIX reports it (contract v47: the guest sees its write fail; it was IO).
+        K::BrokenPipe => errno::PIPE,
         _ => errno::IO,
     }
 }

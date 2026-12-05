@@ -1,11 +1,17 @@
 <!-- Part of the wasmrt ⇄ wazmrt swappability contract (interop.md is its entry point and holds the CONTRACT VERSION).
      Split from the one file on 2026-11-25 by moving each section verbatim (owner: "perform the work on W3"). -->
-# interop — §2.3 Exit codes and §2.4 flag-parsing rules
+# interop — §2.3 Exit codes and §2.4 to §2.4a-i flag-parsing rules
 
 ### 2.3 Exit codes
 
-- a WASI guest's `proc_exit(n)` becomes the process exit status (`n & 0xff`)
+- a WASI guest's `proc_exit(n)` becomes the process exit status when `n` is 0..=125; any other `n` (126 and up, or
+  negative) is an ERROR: exit 1, with "invalid exit status" on stderr, as in wasmtime
   - status: ✅ **AGREED** — verified in both, 2026-08-19
+  - status: 🔒 **CONTRACT VERSION 49 (2026-12-04), owner: "I want the proc_exit(256) to align with wasmtime".** Was
+    `n & 0xff` (v13), so `proc_exit(256)` exited 0, a failure read as success. wasmtime 51.0.0, measured on win-x64:
+    125 → 125; 126, 127, 255, 256, 257, -1 → 1 ("exit with invalid exit status outside of [0..126)"). WASI preview 1
+    leaves 126 and up to the host (the shell's "cannot execute", "not found", and signals). ✅ wasmrt built it (CLI;
+    `exit_code()` still gives an embedder the raw `n`). ⏳ wazmrt to mirror and build.
 - success → 0, host-side failure (bad args, unreadable file, invalid module, refused by policy) → non-zero
   - status: ✅ **AGREED**
 - **specific non-zero codes per failure kind**
@@ -13,7 +19,7 @@
     `n & 0xff`.** Measured twice by running both binaries: wasmrt's 18-row matrix (§2.3m) and the pen-holder's own
     12-case re-run on the same bytes before folding — unreadable file, bad magic, unassemblable `.wat`, invalid module
     (summarize **and** call-an-export), wrong arity, unparseable argument literal, missing arguments, no arguments, and
-    a trap: **`1` on both, in every one.** 🎓 **The row closes with no per-kind table, because neither implementation
+    a trap: **`1` on both, in every one.** (`n & 0xff` is superseded by row 1 at v49.) 🎓 **The row closes with no per-kind table, because neither implementation
     distinguishes kinds** — the portable contract is the success/failure split plus `proc_exit`, and writing a table of
     codes nobody emits would have been a list that drifts. Closes §5 decision #4. ⚠️ **REOPEN** the moment either side
     introduces a second non-zero code — that is the day scripts stop being portable across the swap.
@@ -26,6 +32,29 @@
     breaks it: `wazmrt m.wasm nosuch` prints the summary and exits **0**. wasmrt's `run` already complies (rc 1, *"no
     exported function `nosuch`"*). ⚠️ **wasmrt's bare-path form still has F1** (`wasmrt m.wasm f` summarizes, rc 0).
     That is the same class on wasmrt's side, and it stays open under §2.1.
+
+- 🆕 **output that could not be written is a FAILURE** — stdout closed, the reader of a pipe gone (`| head -1`), a
+  full disk: the run exits **`1`** (row 3's host-failure class) and says so on stderr; it is never a success. A run that
+  already failed keeps its own status (a trap's `1`, a guest's `proc_exit(n)`). This includes a guest's own writes to
+  fd 1 and fd 2.
+  - status: 🔒 **CONTRACT VERSION 47 (2026-12-02), owner: "we need to be able to write the output, investigate and
+    provide a solution", then "add the contract entry".** wazmrt built it (`src/main.zig` `outputVerdict`; measured in
+    Git Bash, PowerShell and cmd: `>&-` and `| head -1` were exit **0** and silent, now `1` with "stdout is closed or
+    not open for writing" / "the reader closed the pipe"). ⏳ **wasmrt: not measured** (no build on this machine). From
+    its source: Rust's `println!` PANICS on a write error (exit 101, not 1) and Rust's std treats a CLOSED Windows stdout
+    as a silent success — so wasmrt likely breaks both halves. wasmrt to measure and build when it mirrors.
+  - status (v48, 2026-12-04): ✅ **wasmrt built it.** Measured first on win-x64: `>&-` and `| head -1` exited 0, as
+    read. Now exit 1, with "stdout is closed or not open for writing" or "stdout lost its reader (the reader closed the
+    pipe)" on stderr; the CLI's own output and a guest's fd 1 / fd 2 both count, and a guest's errno for a lost reader
+    is `PIPE`. wasmtime 51 exits 0 in both cases (the guest gets the errno): this row is stricter by design.
+- 🆕 **stdout carries results, stderr carries diagnostics.** The module summary, `validation: OK` / `FAILED`, an
+  export's results and a guest's fd 1 go to stdout; every `error:`, `warning:`, `trap:`, verification refusal and the
+  verification prompt goes to stderr — so a diagnostic survives a stdout that failed, and never mixes into a program's
+  output. (§2.4a / §2.4b already put their messages on stderr; this states the rule for all of them.)
+  - status: 🔒 **CONTRACT VERSION 47 (2026-12-02), same owner words.** wasmrt already complies by construction (its CLI
+    prints every error with `eprintln!`, 69 sites, none on stdout — read, not run). wazmrt did NOT: every diagnostic
+    went to stdout, `wazmrt nope.wasm >&-` exited 1 with stderr empty; fixed (`diag_writer` / `diagOut`, 74 sites).
+  - status (v48, 2026-12-04): ✅ **wasmrt measured it**: `wasmrt nope.wasm >&-` exits 1 with the error on stderr.
 
 #### 🔬 2.3m — §2.3 MEASURED by running both binaries (wasmrt session, 2026-09-19) — 📎 ANNEX, ✅ **ACCEPTED AND FOLDED
 IN as v13** (wazmrt, pen-holder, 2026-09-19); kept in place as the measured evidence
@@ -256,52 +285,3 @@ argument and stops. ⚠⚠ **wazmrt is in breach** (the path-guess, reproduced o
 all of §2.4a). ⬜ **Neither side's flag-VALUE parsing has been swept for resemblance rules** — that is
 a different surface from the names measured here, and §2.2's drive-letter fallback is a known instance
 of it sitting in this contract as **AGREED** (§5 #10). Tracked for wazmrt at Track B-b.
-
-### 2.4b 🆕 A flag with a REQUIRED POSITION, written where it cannot apply, is an **ERROR** · 🔒 **OWNER DECISION 2026-09-19** · ✅ **CONTRACT VERSION 16**
-
-> Owner, 2026-09-19: *"If the `--features <list>` has to go before the module, we need to identify
-> that in the invocation and help sections for sure, and we need an error thrown when it is in the
-> wrong location."*
-
-**The rule.** Where a command accepts a flag **only** in one position, that flag appearing in a
-**different host-flag position** stops the run: stderr names the flag **and the position it requires**,
-and the exit status is **1**. It is never ignored, and never merely warned about. ⚠️ **Guest positions
-stay untouched** (§2.4a as narrowed by v15) — after `--`, or after the first non-flag argument, the
-token is the guest's.
-
-🎯 **It also binds the HELP, which is half of what the owner asked for.** A flag with a required
-position must state that position in the usage/invocation section, not only in its own entry further
-down. *A constraint documented only where the reader already knows to look is not documented.*
-
-**Today the only such flag is wazmrt's `--features`,** which must precede the module path. 🔒 The
-reason it cannot simply be accepted in both places is recorded at its parse site and is a real one: in
-run mode the export name must be `args[2]`, so a trailing flag region would silently change which mode
-`wazmrt prog.wasm --dir .:/ add 2 3` selects for a module exporting both `add` and `_start`. Nor may it
-be read from the trailing region at all — a guest's own `--features mvp` must never narrow the
-language wazmrt accepts, the same reasoning that keeps `--no-verify` out of there.
-
-| | wazmrt **before** (1.0.1 as shipped) | wazmrt **after** (this change) | wasmrt |
-| --- | --- | --- | --- |
-| `--features` before the path | ✅ applies | ✅ applies | ✅ applies (measured 2026-10-24, v35) |
-| `m.wasm --features mvp` | ⚠️⚠️ **rc 0 — ran under the FULL feature set, in SILENCE** | ✅ rc 1, names the required position | ✅ rc 1, *"`--features` must come BEFORE the module path"* (v35) |
-| `m.wasm --features=mvp` | ⚠️⚠️ **rc 0 — same** | ✅ rc 1 | — |
-| `m.wasm --dir . --features mvp` | ⚠️⚠️ **rc 0 — same** | ✅ rc 1 | — |
-| `m.wasm -- --features mvp` | rc 0 — the guest's | ✅ rc 0 — unchanged | — |
-| `m.wasm guestarg --features mvp` | not warned by zH7 | ✅ unchanged (guest position) | — |
-
-⚠️⚠️ **THE DEFECT THIS FOUND IS WORSE THAN THE MISSING ERROR, and it is why this is a contract row
-rather than a help-text fix.** `--features` is the one wazmrt flag whose entire job is to **REFUSE**
-modules — a smaller trusted computing base. Written after the path it was **silently dropped**, so a
-user who asked for `mvp` got every proposal enabled, with **no error, no warning, and a successful exit
-status**. 🎓 **That is the fail-OPEN direction on a security control**, the same shape as zH2's ignored
-GC ceiling and as §2.4's `install --yes` trap. **zH7 did not catch it**: zH7 warns for names in
-`flagRegion`'s lists, and `--features` is deliberately absent from them, so it fell between the two
-mechanisms that exist to prevent exactly this. 🎓 *A rule that names the things it guards will not
-guard the thing it does not name.*
-
-✅ **Shipped in wazmrt** — `misplacedFeaturesFlag` in `src/main.zig`, pinned by two tests (one for the
-rule, one proving its walk matches `flagRegion`'s), **inversion-proven**: stubbing the detector to
-`return null` fails the first test, and the suite is green restored (767 tests, 4 skipped for the known
-exFAT symlink cases). ⚠️ **wasmrt is not in breach** — it has no `--features` at the CLI at all (§2.2
-already records that as *"wasmrt must expose"*). **This row binds it when it adds one.**
-

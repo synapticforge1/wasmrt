@@ -1,11 +1,11 @@
 # STATE: wasmrt
 
-Updated: 2026-12-04, 5.0.3 RELEASED and read back; paused by the owner ("we will pause here for today")
+Updated: 2026-12-04, after 5.0.3: W16 items 1-5 and C66 S1/H1 committed (`8d5eb38`), unpushed, unreleased
 
 ## Version
 - Released: 5.0.3 on 2026-12-04 (UTC); tag `v5.0.3` on `be05819`, crates.io ×3, run `47416258149`; read back as a
   user (`wasmrt 5.0.3 (abi 1)`); released surface `3fd1dcb`
-- Previous: 5.0.2 on 2026-12-04. Working branch: `main`. Unreleased: nothing
+- Previous: 5.0.2 on 2026-12-04. Working branch: `main`. Unreleased: `85d2840` (below-floor notes), `8d5eb38` (W16 1-5, C66); not pushed
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -18,8 +18,8 @@ Updated: 2026-12-04, 5.0.3 RELEASED and read back; paused by the owner ("we will
 - Review rule (🔒 owner, 2026-11-30): the first check of every review rebuilds the C ABI from HEAD and runs its
   gate (review-process.md §1a); wazmrt adopted it too (letter C55, closed 2026-12-01)
 - Workspace letters: wasmrt closed C50, C51, C55, C58, C61 (2026-12-01), C52 (12-02) and C63 (12-04) as their creator.
-  The workspace's edits from this project (H6's answer, C62's bullet, C63 closed, C64) are uncommitted there; the
-  workspace session commits them
+  The workspace's edits from this project (H6's answer, C62's bullet, C63 closed, C64, the C65 and C66 answers) are
+  uncommitted there; the workspace session commits them
 ## Review
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md.
   Earlier reviews (W12, W13, 5.0.0) are in release.md and review-issues.md.
@@ -32,11 +32,16 @@ Updated: 2026-12-04, 5.0.3 RELEASED and read back; paused by the owner ("we will
 ## Next
 1. The below-floor batch DONE (open-work.md "Notes"; unreleased): I3 closed by measuring, N1 and N2 fixed, the rest
    already fixed in `b560f42`; I4 open by design.
-   W16 (C65, speed) items 1-5 BUILT, uncommitted: −14 to −35% vs 5.0.3, +17% size (design-w16 §5); item 6, a
+   W16 (C65, speed) items 1-5 BUILT (`8d5eb38`): −14 to −35% vs 5.0.3, +17% size (design-w16 §5); item 6, a
    register machine, goes to the owner as a design. C66 (rsxtk) S1 (dir-fd escape by rename) and H1 (allocation
-   aborts) FIXED with tests, uncommitted. C65 and C66 answered (one bullet each). All of it ships in the next release
-2. C64 — the contract's pen is wasmrt's (owner, 2026-12-04; wazmrt agreed): mirror v47, write v48, measure wazmrt's
-   findings (a)-(d) (open-work.md). wasmrt mirrors v46 today
+   aborts) FIXED with tests (`8d5eb38`). C65 and C66 answered (one bullet each); rsxtk re-measures and closes them
+   on the release. All of it ships in the next release (floor PATCH → 5.0.4), not yet reviewed: "release" runs the
+   five-class review over `v5.0.3..HEAD` first
+2. C64 — the contract's pen is wasmrt's (owner, 2026-12-04; wazmrt agreed). DONE in wasmrt's copy, uncommitted: v47
+   mirrored and built (§2.3 write failure → exit 1), finding (a) built (start-function `proc_exit`), (b)-(d) met;
+   v48 written (record-only, wasmrt leads); v49 (`proc_exit` status as wasmtime's, owner) written and built. Waits on
+   wazmrt mirroring v48-v49; then wasmrt closes C64. The floor is now
+   MINOR (3 additions to `wasmrt-core`), so the next release is 5.1.0
 3. Letter H47: wasmrt released steps 1-3 in 5.0.0; wazmrt's part is left (the workspace's sweep).
    check-cmem: line 114 of best-practices-shared.md; 2 in the mirrored interop files (fixed when wasmrt writes v48)
 

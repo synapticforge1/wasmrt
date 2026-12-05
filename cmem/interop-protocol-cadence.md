@@ -49,6 +49,17 @@ up to that same point. Cross-coordination resumes when both are at a track bound
 holds, its `1.0.1` is not "late" — waiting is the plan**, and a version that sits still because the
 sibling is catching up is the cadence working, not a stall.
 
+🔒 **THE PEN, FROM v48 (owner, 2026-12-04; letter C64, agreed by wazmrt): wasmrt LEADS.** Regime A stands with
+the roles swapped. wazmrt held the pen from 2026-08-19 to v47.
+
+| | wasmrt (holds the pen) | wazmrt |
+| --- | --- | --- |
+| a new contract version | writes it in its own copy, marked ⏳ PENDING MIRROR | mirrors it byte-for-byte, then measures it |
+| a row it wants | numbers and folds it in | sends it as a letter or annex; never writes a version |
+| a row it does not meet | builds it, or answers by letter | reports it by letter |
+
+The editing boundary (§1a) does not change: neither project writes in the other's tree.
+
 ### 1e. 🔒 RELEASE LOCKSTEP — it ENGAGES WHEN wasmrt REACHES `1.0.1` (owner, 2026-09-21)
 
 🗄️ **ENDED 2026-10-23, v33 (owner: *"we are officially out of lock step now due to differences"*).**
