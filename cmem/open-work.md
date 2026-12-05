@@ -22,7 +22,8 @@ W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02), W14 and W15 in 5.0.2, Al
   and the optimizer with binaryang as built but in rust"; then the port over bun): SCOPED, nothing built.
   [design-w17-toolkit.md](design-w17-toolkit.md) §5 has phases P0 (fuse the `if`-shaped loop; optimized `sum` ran
   38% slower), P1 (assembler: binaryang's sections; contract v51), P2 (printer), P3-P6 (the optimizer, by -O level).
-  Letter C67 asks binaryang four questions; P1 waits on its answers to 1 and 2. P0 can start now.
+  C67 answered (binaryang, 12-04: all agreed); P1 waits on binaryang's release and section specification,
+  whose tag it will send. P0 can start now.
 - **C65 / W16 — interpreter speed** (owner, 2026-12-04: "figure out where the extra slow down occurs, then
   recommend"; then "I want all items that increase the speed"): [design-w16-interpreter-speed.md](design-w16-interpreter-speed.md).
   Items 1-5 built and measured (§5), `8d5eb38`, unreleased: `sum` −26%, load/store −35%, sort + map −31% vs 5.0.3; CLI +16.7%.

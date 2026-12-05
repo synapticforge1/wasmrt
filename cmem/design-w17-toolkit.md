@@ -1,6 +1,7 @@
 # W17 design — a Rust toolkit aligned with binaryang: wat→wasm, wasm→wat, the optimizer
 
-Status: SCOPED, 2026-12-04; nothing built. Owner decided: a Rust port (after §4b: "That seems to answer the
+Status: SCOPED, 2026-12-04; nothing built. binaryang answered C67 the same day: all agreed; it merges
+`fix/defects-gaps`, releases, writes the section specification, and sends the tag to pin (P1 waits on it). Owner decided: a Rust port (after §4b: "That seems to answer the
 question"); the assembler writes binaryang's bytes exactly; the optimizer is phased by -O level. Coordination with
 binaryang: letter C67. Owner: "route B" (a Rust printer), then "can we
 align the wat->wasm, wasm->wat, and the optimizer with binaryang as built but in rust instead of typescript?"
@@ -57,6 +58,11 @@ load time only (`fib` −5%). The hand loops got SLOWER: binaryen rewrites `loop
 `loop { if cond { body; br top } }`, and W16's fused compare-and-branch matches `br_if` only. That is an interpreter
 gap (fuse `local.get`×2, compare, `if` the same way), so wasmrt should run binaryen-shaped code as fast as its input
 before any optimizer is made the default.
+
+**Folded or linear does not change speed** (owner asked, 2026-12-04, expecting linear to be faster). Folding is
+text syntax only: `(op a b)` is `a b op`. `work-Oz` and `sum-Oz` printed by binaryang with `--fold` and with
+`--linear`, then reassembled: the code sections are identical. Only the `binaryang.text-form` section differs, which
+a runtime skips. Run time, median of 7: `sum` 1,387 vs 1,399 ms, `work` 390 vs 403 ms (noise).
 
 ## 3b. Measured: binaryang compiled as one program (`bun build --compile`, bun 1.4.5)
 

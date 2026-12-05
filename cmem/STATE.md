@@ -42,7 +42,7 @@ next release 5.1.0, not yet reviewed
    re-measures and closes C65, C66 on it
 2. W16 item 6, a register machine: a design for the owner first. C64: wazmrt mirrors v48-v49 (adding
    `interop-cli-position.md`) and builds v49 and v50; then wasmrt closes C64
-3. W17, a Rust toolkit aligned with binaryang (design-w17-toolkit.md): scoped; P0 can start; P1 waits on C67
+3. W17, a Rust toolkit aligned with binaryang (design-w17-toolkit.md): scoped; P0 can start; P1 waits on binaryang's release tag (C67)
 4. Letter H47: wasmrt released steps 1-3 in 5.0.0; wazmrt's part is left (the workspace's sweep).
    check-cmem: line 114 of best-practices-shared.md; 2 in the mirrored interop files (fixed when wasmrt writes v48)
 
