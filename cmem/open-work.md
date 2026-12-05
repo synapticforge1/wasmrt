@@ -16,10 +16,13 @@ W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02), W14 and W15 in 5.0.2, Al
 
 - **Notes — the below-floor review notes: DONE 2026-12-04, unreleased** (owner: "lets do the below floor items"):
   I2, I5-I8, I10 were fixed in `b560f42` (2026-11-23) and are now closed; I3 re-measured and closed; N1 fixed; N2 (new:
-  failed script runs left temp folders) fixed in `c-gate.ts`, `behaviour-corpus.ts`, `differential-fuzz.ts`. I4 stays
-  open, by design (binaryang D1). Ships in the next release.
-- **Printer — Wasm to WAT** (owner asked 2026-12-04): wasmrt has none (`loaders.md`: wasmprinter has no counterpart).
-  Not requested yet; a MINOR if built.
+  failed script runs left temp folders) fixed in `c-gate.ts`, `behaviour-corpus.ts`, `differential-fuzz.ts`. I4 was
+  already resolved (binaryang v2.1.0 adopted wasmrt's gate on 2026-10-24); closed 2026-12-04 by measuring. Ships in the next release.
+- **W17 — a Rust toolkit aligned with binaryang** (owner, 2026-12-04: "route B", "align the wat->wasm, wasm->wat,
+  and the optimizer with binaryang as built but in rust"; then the port over bun): SCOPED, nothing built.
+  [design-w17-toolkit.md](design-w17-toolkit.md) §5 has phases P0 (fuse the `if`-shaped loop; optimized `sum` ran
+  38% slower), P1 (assembler: binaryang's sections; contract v51), P2 (printer), P3-P6 (the optimizer, by -O level).
+  Letter C67 asks binaryang four questions; P1 waits on its answers to 1 and 2. P0 can start now.
 - **C65 / W16 — interpreter speed** (owner, 2026-12-04: "figure out where the extra slow down occurs, then
   recommend"; then "I want all items that increase the speed"): [design-w16-interpreter-speed.md](design-w16-interpreter-speed.md).
   Items 1-5 built and measured (§5), `8d5eb38`, unreleased: `sum` −26%, load/store −35%, sort + map −31% vs 5.0.3; CLI +16.7%.

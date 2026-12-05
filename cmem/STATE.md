@@ -1,13 +1,14 @@
 # STATE: wasmrt
 
-Updated: 2026-12-04, after 5.0.3: W16 1-5, C66, C64 (contract v47-v49) and the settings check pushed (`cf59754`);
+Updated: 2026-12-04, after 5.0.3: W16 1-5, C66 (with H2), C64 (contract v47-v50) pushed (`b721dd5`); W17 scoped;
 next release 5.1.0, not yet reviewed
 
 ## Version
 - Released: 5.0.3 on 2026-12-04 (UTC); tag `v5.0.3` on `be05819`, crates.io ×3, run `47416258149`; read back as a
   user (`wasmrt 5.0.3 (abi 1)`); released surface `3fd1dcb`
-- Previous: 5.0.2 on 2026-12-04. Working branch: `main`, pushed to `cf59754`. Unreleased since `v5.0.3`: `85d2840`
-  (below-floor notes), `8d5eb38` (W16 1-5, C66), `6de6ed5` (C64), `53a6bee` and `cf59754` (settings, Dependabot)
+- Previous: 5.0.2 on 2026-12-04. Working branch: `main`, pushed to `b721dd5`. Unreleased since `v5.0.3`: `85d2840`
+  (below-floor notes), `8d5eb38` (W16 1-5, C66), `6de6ed5` (C64), `53a6bee` and `cf59754` (settings, Dependabot),
+  `b721dd5` (H2, v50)
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -20,7 +21,7 @@ next release 5.1.0, not yet reviewed
 - Review rule (🔒 owner, 2026-11-30): the first check of every review rebuilds the C ABI from HEAD and runs its
   gate (review-process.md §1a); wazmrt adopted it too (letter C55, closed 2026-12-01)
 - Workspace letters: wasmrt closed C50, C51, C55, C58, C61 (2026-12-01), C52 (12-02) and C63 (12-04) as their creator.
-  The workspace's edits from this project (H6's answer, C62's bullet, C63 closed, C64, the C65 and C66 answers) are
+  The workspace's edits from this project (H6's answer, C62's bullet, C63 closed, C64, the C65 and C66 answers, C67 to binaryang) are
   uncommitted there; the workspace session commits them
 ## Review
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md.
@@ -37,11 +38,12 @@ next release 5.1.0, not yet reviewed
    closed-stdout test, `cli_output_failures.rs`). It carries: the below-floor notes; W16 items 1-5 (−14 to −35% vs
    5.0.3, +17% size; design-w16 §5); C66 S1 (dir-fd escape by rename) and H1 (allocation aborts); contract v47 built,
    finding (a), and v49's `proc_exit` status as wasmtime's; C66 H2 (frames charged against `max_memory_bytes`,
-   contract v50) and the grow fix (H1's `try_reserve_exact` had cost `work` 13%), both uncommitted. rsxtk
+   contract v50) and the grow fix (H1's `try_reserve_exact` had cost `work` 13%), `b721dd5`. rsxtk
    re-measures and closes C65, C66 on it
 2. W16 item 6, a register machine: a design for the owner first. C64: wazmrt mirrors v48-v49 (adding
    `interop-cli-position.md`) and builds v49 and v50; then wasmrt closes C64
-3. Letter H47: wasmrt released steps 1-3 in 5.0.0; wazmrt's part is left (the workspace's sweep).
+3. W17, a Rust toolkit aligned with binaryang (design-w17-toolkit.md): scoped; P0 can start; P1 waits on C67
+4. Letter H47: wasmrt released steps 1-3 in 5.0.0; wazmrt's part is left (the workspace's sweep).
    check-cmem: line 114 of best-practices-shared.md; 2 in the mirrored interop files (fixed when wasmrt writes v48)
 
 ## Waiting on owner
