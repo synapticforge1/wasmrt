@@ -30,8 +30,8 @@ Updated: 2026-12-04, 5.0.3 RELEASED and read back; paused by the owner ("we will
   24 / 24, 665 / 0 / 1). `Review complete: a837887`
 
 ## Next
-1. The below-floor notes (owner, 2026-12-04: "we will need to fix" them; open-work.md "Notes"): proposed, not yet
-   approved — fix I5, I6, I10, N1; re-measure I3; I8 by `ErrorKind`; look at I2, I7; I4 waits on binaryang
+1. The below-floor batch DONE (open-work.md "Notes"; unreleased): I3 closed by measuring, N1 and N2 fixed, the rest
+   already fixed in `b560f42`; I4 open by design. Next: C65 (rsxtk, speed): owner approved installing a profiler; find the slow-down, recommend
 2. C64 — the contract's pen is wasmrt's (owner, 2026-12-04; wazmrt agreed): mirror v47, write v48, measure wazmrt's
    findings (a)-(d) (open-work.md). wasmrt mirrors v46 today
 3. Letter H47: wasmrt released steps 1-3 in 5.0.0; wazmrt's part is left (the workspace's sweep).

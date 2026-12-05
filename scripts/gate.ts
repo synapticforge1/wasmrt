@@ -111,7 +111,7 @@ if (pin && !local.includes(`(${pin} `)) {
 // repository ships. Say so (review note, 2026-12-02).
 for (const name of ["RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"]) {
   if (process.env[name]) {
-    console.log(`⚠ ${name} is set: it replaces .cargo/config.toml's rustflags (the std path flag), so this build is not the repository's`);
+    console.log(`⚠ ${name} is set: it replaces .cargo/config.toml's rustflags (the std path flag; on gnullvm also `+crt-static`, without which the binary needs libunwind.dll), so this build is not the repository's`);
   }
 }
 

@@ -16,7 +16,7 @@
 // Needs `wasm-tools` on PATH. Exits non-zero if either direction finds anything, and keeps the
 // offending module in the scratch directory it names.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { releaseWasmrt } from "./target-dir.ts";
@@ -117,4 +117,6 @@ console.log(
     `${mutations} mutations; refuse-valid=${refuseValid} accept-invalid=${acceptInvalid}` +
     (bad === 0 ? "" : `\n  cases kept in ${dir}`),
 );
+// The folder is kept only when it holds failing cases to look at; a clean run leaves nothing (N2).
+if (bad === 0) rmSync(dir, { recursive: true, force: true });
 process.exit(bad === 0 ? 0 : 1);

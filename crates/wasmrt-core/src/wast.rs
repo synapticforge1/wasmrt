@@ -210,6 +210,10 @@ pub fn run_script(src: &[u8]) -> Result<Summary, Error> {
 /// and the proposal's copy asserts it VALID. wasm-tools gates the relaxation on the feature. Running
 /// every file with every feature (as this runner did) makes one of the two files wrong by
 /// construction; canonical spec-test runners pick features per directory, and so does this.
+///
+/// The judgement is on the TEXT of `path` (a `testsuite` component, then `proposals/<name>/`), so pass an
+/// absolute path: a path relative to a folder inside the suite names neither, and every feature is
+/// given (review I2; the CLI canonicalizes first).
 #[must_use]
 pub fn features_for_script(path: &str) -> Features {
     let path = path.replace('\\', "/");

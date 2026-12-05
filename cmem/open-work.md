@@ -14,11 +14,15 @@ W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02), W14 and W15 in 5.0.2, Al
   `proc_exit` there ends the run; (b) `proc_exit(256)` exits 0; (c) output to an inherited handle is written at the
   file's position; (d) stderr writes succeed when stdout is dead.
 
-- **Notes — the below-floor review notes** (owner, 2026-12-04: "we will need to fix the 'below the floor' items"): I2-I8
-  and I10 (review-issues.md, gitignored) and N1 (5.0.3 hardening: the gate's RUSTFLAGS warning does not name gnullvm's
-  `+crt-static`). Proposed to the owner, waiting for "go": fix I5 (architecture.md's wasm32 artifact claim), I6 (stale
-  counts), I10 (CLI tests' temp folders), N1; re-measure I3 then close or fix; I8 with `ErrorKind::DirectoryNotEmpty`
-  (no Mac to test); read I2 and I7 first; I4 stays open until binaryang's D1 changes.
+- **Notes — the below-floor review notes: DONE 2026-12-04, unreleased** (owner: "lets do the below floor items"):
+  I2, I5-I8, I10 were fixed in `b560f42` (2026-11-23) and are now closed; I3 re-measured and closed; N1 fixed; N2 (new:
+  failed script runs left temp folders) fixed in `c-gate.ts`, `behaviour-corpus.ts`, `differential-fuzz.ts`. I4 stays
+  open, by design (binaryang D1). Ships in the next release.
+- **Printer — Wasm to WAT** (owner asked 2026-12-04): wasmrt has none (`loaders.md`: wasmprinter has no counterpart).
+  Not requested yet; a MINOR if built.
+- **C65 — rsxtk's speed letter** (owner, 2026-12-04: "figure out where the extra slow down occurs, then recommend"):
+  measured so far on the CLI (win-x64, CPU ms): `sum(1e7)` 266 at "s" / 234 at opt-level 3, Rust sort+map 484 / 375,
+  `fib(27)` 31 / 31; CLI +22.8% at 3. rsxtk's settings cost nothing. Next: profile (owner: "yes install the software").
 
 ## To relay — wasmrt cannot write there
 

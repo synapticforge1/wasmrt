@@ -37,9 +37,14 @@ const out = mkdtempSync(join(tmpdir(), "wasmrt-c-gate-"));
 const run = (cmd: string, args: string[]) =>
   spawnSync(cmd, args, { cwd: repo, stdio: "inherit" }).status ?? 1;
 
+// A failure THROWS this, so the `finally` below removes the scratch folder: `process.exit` inside
+// the `try` skipped the `finally`, and each failed run left a `wasmrt-c-gate-*` folder in the
+// system temp folder (found 2026-12-04, three of them; review note N2).
+class GateFailed extends Error {}
+
 try {
   console.log("== building the static library ==");
-  if (run("cargo", ["build", "-p", "wasmrt-capi", ...cargoFlags]) !== 0) process.exit(1);
+  if (run("cargo", ["build", "-p", "wasmrt-capi", ...cargoFlags]) !== 0) throw new GateFailed();
 
   // A Rust staticlib is named differently per toolchain; take whichever is there.
   // ⚠️ In cargo's REAL target directory, not `<repo>/target`: on a host that builds elsewhere the
@@ -52,7 +57,7 @@ try {
   ].find(existsSync);
   if (!lib) {
     console.error(`no static library found under ${join(tdir, profileDir)}`);
-    process.exit(1);
+    throw new GateFailed();
   }
   console.log(`   using ${lib}`);
 
@@ -78,7 +83,7 @@ try {
   const note = /native-static-libs:\s*(.*)/.exec(`${printed.stdout ?? ""}${printed.stderr ?? ""}`);
   if (!note) {
     console.error("rustc did not report native-static-libs — cannot know what to link");
-    process.exit(1);
+    throw new GateFailed();
   }
   const reported = note[1].trim().split(/\s+/).filter(Boolean);
   const syslibs = [...known, ...reported.filter((l) => !known.includes(l))];
@@ -105,9 +110,12 @@ try {
 
   if (failed) {
     console.error("C-ABI gate: FAILED");
-    process.exit(1);
+    throw new GateFailed();
   }
   console.log("C-ABI gate: PASSED");
+} catch (e) {
+  if (!(e instanceof GateFailed)) throw e;
+  process.exitCode = 1;
 } finally {
   rmSync(out, { recursive: true, force: true });
 }

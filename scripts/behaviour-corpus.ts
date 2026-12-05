@@ -118,10 +118,12 @@ if (!check) {
       .map((f) => `${createHash("sha256").update(readFileSync(join(OUT, f))).digest("hex")}  ${f}`);
     const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
     if (!same(fresh, committed) || !same(actual, committed)) {
+      // `process.exitCode`, not `process.exit`: an exit here would skip the `finally` and leave `tmp` (N2).
       console.error("behaviour corpus: FAILED — tests/behaviour/ is not what scripts/behaviour-corpus.ts generates (or MANIFEST.txt is stale)");
-      process.exit(1);
+      process.exitCode = 1;
+    } else {
+      console.log(`behaviour corpus: PASSED — ${committed.length} modules match their sources`);
     }
-    console.log(`behaviour corpus: PASSED — ${committed.length} modules match their sources`);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
