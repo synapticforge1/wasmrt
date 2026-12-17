@@ -28,6 +28,8 @@ told
   Earlier reviews (W12, W13, 5.0.0, 5.0.2) are in release.md and review-issues.md.
 - The 5.1.0 review over `v5.0.3..6b71169`: B1, B2, H1-H4, N1, F1 (contract v52), then R1 at release (release.md);
   full suite PASSED on both (gate 24 / 24, 685 and 687 / 0 / 1). `Review complete: 4f7401a`
+- The review of `4f7401a..6bf1543` (12-17; bump, surface, memory): four classes empty; hardening H1 (`release.ts`'s
+  package list by hand) fixed: it is compared with `cargo metadata`; re-review EMPTY (review-issues.md)
 - The 5.0.3 review over `v5.0.2..a837887` (the alignment flag): EMPTY in all five; full suite PASSED on both (gate
   24 / 24, 665 / 0 / 1). `Review complete: a837887`
 

@@ -19,7 +19,8 @@ A fixed defect's lasting lesson: its cause, its fix and the test that pins it. L
   never run after. Lesson: a script edit is checked by running the script.
 - **R1 (5.1.0, the release run):** `release.ts` refused the bump: its Cargo.lock guard wanted 3 version lines, but the
   workspace has 4 packages since W19 (`wasmrt-web`). Nothing was pushed; fixed in `4f7401a` (`LOCK_PACKAGES`, all 4).
-  Lesson: a new workspace package is checked against `release.ts`'s guards before the next release.
+  Lesson: a hand-typed list is checked against its source. Since the 12-17 review (H1), `release.ts` compares the
+  list with `cargo metadata` and refuses a new package, or one not at the new version, by name.
 
 - **B2 (5.0.2):** a test sized in elements stopped testing when the element shrank: under W15 the "huge" `i8` array
   was 4 GiB and allocated in a second, so the test passed with the pre-check removed. Fixed: a `v128` array (64 GiB).

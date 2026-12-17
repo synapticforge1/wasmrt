@@ -95,6 +95,21 @@ if (!prevVersion) fail("cannot read the version Cargo.toml had before the bump c
 // git's own (no external diff, no textconv), with the full hunk context of each lock entry.
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const LOCK_PACKAGES = ["wasmrt", "wasmrt-capi", "wasmrt-core", "wasmrt-web"];
+// The list is checked against the workspace itself (the 2026-12-17 review's H1: a hand-typed list let a new
+// package repeat R1 unnoticed): cargo's members of the clean tree, which is HEAD, must be exactly these,
+// each at the new version. Offline and locked: it reads the tree, it fetches and resolves nothing.
+{
+  const r = run("cargo", ["metadata", "--no-deps", "--format-version", "1", "--locked", "--offline"]);
+  if (r.status !== 0) fail(`cargo metadata failed:\n${r.stderr.trim()}`);
+  const meta = JSON.parse(r.stdout) as { packages: { id: string; name: string; version: string }[]; workspace_members: string[] };
+  const members = meta.packages.filter((p) => meta.workspace_members.includes(p.id));
+  const names = members.map((p) => p.name).sort();
+  if (names.join(",") !== [...LOCK_PACKAGES].sort().join(",")) {
+    fail(`the workspace's packages [${names.join(", ")}] differ from release.ts's LOCK_PACKAGES [${LOCK_PACKAGES.join(", ")}]: update the list`);
+  }
+  const stale = members.filter((p) => p.version !== version);
+  if (stale.length) fail(`not at ${version}: ${stale.map((p) => `${p.name} ${p.version}`).join(", ")}`);
+}
 const SHAPES: Record<string, RegExp[]> = {
   "Cargo.toml": [/^version = "VER"$/, /^wasmrt-core = \{ path = "crates\/wasmrt-core", version = "VER" \}$/],
   "Cargo.lock": [/^version = "VER"$/],
