@@ -110,13 +110,24 @@ enum Def {
 
 /// A registry of import backings, resolved against a module's declared imports **by name**.
 ///
-/// ```ignore
+/// ```
+/// use wasmrt_core::interp::{as_i32, i32_value, Store};
+/// use wasmrt_core::linker::Linker;
+/// use wasmrt_core::{module::decode, wat::assemble};
+///
+/// let wasm = assemble(br#"(module
+///   (import "env" "add" (func $add (param i32 i32) (result i32)))
+///   (func (export "go") (result i32) (call $add (i32.const 40) (i32.const 2))))"#).expect("assemble");
+/// let module = decode(&wasm).expect("decode");
+///
 /// let mut linker = Linker::new();
 /// linker.define_func("env", "add", |_caller, args, results| {
 ///     results[0] = i32_value(as_i32(args[0]) + as_i32(args[1]));
 ///     Ok(())
 /// });
-/// let id = linker.instantiate(&mut store, module)?;
+/// let mut store = Store::new();
+/// let id = linker.instantiate(&mut store, module).expect("link").expect("instantiate");
+/// assert_eq!(as_i32(store.invoke(id, "go", &[]).expect("call")[0]), 42);
 /// ```
 ///
 /// A `Linker` is reusable: resolving borrows its definitions rather than consuming them, so

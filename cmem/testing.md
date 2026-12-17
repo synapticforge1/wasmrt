@@ -128,6 +128,9 @@ divergence rather than chasing it.
   At the freeze wazmrt prints **489/493 pass (4 skip)** — ~216 distinct tests, roughly doubled because
   the `cabi` target re-runs the core tests (see wazmrt `testing.md` "Reading the test count"). Start with
   the LEB accept/reject vectors and the ValType-packing bit ops (pure, high-value).
+- **Doc examples run (2026-12-17).** The one `ignore`d example (`Linker`, `linker.rs`) did not compile; it is now a
+  whole program (assemble, link, call, assert 42), so a workspace run is N / 0 / **0**, not "/ 0 / 1". No `ignore`,
+  `no_run` or `#[ignore]` remains. Under Miri alone, `wasi_config_inherit_stdin…` is skipped (Miri cannot spawn).
 - **C-ABI behavior — ✅ BUILT at T8 (2026-08-06).** `tests/c_smoke.c`: compile → instantiate (with a host
   import) → call → read/write memory → global → trap → teardown, plus a foreign-handle rejection. Run
   via `scripts/c-gate.ts`.
