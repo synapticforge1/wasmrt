@@ -21,7 +21,7 @@ tree, unreleased; contract v53 (a table entry's 8 bytes are notional). Before: 5
   gate (review-process.md §1a); wazmrt adopted it too (letter C55, closed 2026-12-01)
 - Workspace letters: wasmrt closed C50, C51, C55, C58, C61 (2026-12-01), C52 (12-02) and C63 (12-04) as their creator.
   The workspace's edits from this project (H6's answer, C62's bullet, C63 closed, C64, the C65 and C66 answers, C67
-  to binaryang, C64 v50, the C68 answer, the 5.1.0 bullets in C64, C65, C66 and C68, H49's audit and its "done",
+  to binaryang, C64 v50, the C68 answer, the 5.1.0 bullets in C64, C65, C66 and C68, H49's audit and its "done", the C66 addendum-2 answer (H3, H4, v53),
   12-17) are uncommitted there; the workspace session commits them
 - H49 (owner, 12-17: "yes"): every test, script, example and fixture source carries the SPDX line, checked by
   `scripts/headers.ts` in the gate; the behaviour corpus has a generated PROVENANCE.md (licensing.md)
