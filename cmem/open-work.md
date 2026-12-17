@@ -6,8 +6,9 @@ where the project stands: [STATE.md](STATE.md); each release's record: [release.
 
 ## Open
 
-W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02), W14 and W15 in 5.0.2, Align in 5.0.3 (2026-12-04); all moved to the archive. 5.1.0 (released 2026-12-17) carries W16
-items 1-5, C66's fixes, contracts v47-v52 as built, `--preload` and the below-floor notes (release.md).
+W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02), W14 and W15 in 5.0.2, Align in 5.0.3 (2026-12-04); all moved to the archive.
+5.1.0 (released 2026-12-17) carries W16 items 1-5, C66's fixes, contracts v47-v52 as built, `--preload` and the
+below-floor notes; 5.1.1 (the same day) only the checked release script (release.md).
 
 - **C64 — the contract's pen** (owner, 2026-12-04; owner: "proceed with Item 3"): v47 mirrored, measured and built;
   wazmrt's findings measured ((a) built, (b)-(d) met); v48 written (record-only). Against wasmtime 51, two rows

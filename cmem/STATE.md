@@ -6,8 +6,8 @@ Updated: 2026-12-17: 5.1.1 released (no crate change; release.ts's checked packa
 ## Version
 - Released: 5.1.1 on 2026-12-17 (UTC); tag `v5.1.1` on `ef636ea`, crates.io ×3, run `50147788520`; read back as a
   user (`wasmrt 5.1.1 (abi 1)`); released surface `6d2ca29`
-- Previous: 5.1.0 on 2026-12-17 (tag on `4a4a7f6`). Working branch: `main`; origin at `ef636ea` (the surface and
-  memory commits after it are unpushed)
+- Previous: 5.1.0 on 2026-12-17 (tag on `4a4a7f6`). Working branch: `main`; pushed; origin = `main` (after 5.1.1:
+  the surface `6d2ca29` and the release record `48001ed`)
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
