@@ -6,6 +6,9 @@ plus the size and speed numbers that decide inclusion. Detail:
 
 ## The gate today — measured 2026-11-30 (the 4.0.0 review `19ed10d`, and `gate --release` 26 / 26 at the release)
 
+- 🔁 2026-12-17: **25 steps** — `SPDX line in every test, script, example and fixture source` (`headers.ts`, letter
+  H49). Run at `1983a77`'s tree (C66 H3 / H4, uncommitted then) on win-x64: 24 / 25, the publish dry run refusing the
+  dirty tree as above; `wasmrt-core` 542 unit tests + its integration tests pass, `file_write_streams.rs` new.
 - 🔁 2026-12-04: **24 steps** — `no machine path in the built binaries` (`binary-paths.ts`, after the release build;
   review note P1). 🔁 2026-12-02: **23 steps** — `API docs (rustdoc, warnings are errors)` added; it warns when RUSTFLAGS replaces
   `.cargo/config.toml`'s flags. Before: `bun scripts/gate.ts`: **22 steps**, all passed on linux-x64 (a clean clone); on win-x64 21 / 22 with the review

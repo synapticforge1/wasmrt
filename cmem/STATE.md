@@ -28,6 +28,8 @@ tree, unreleased; contract v53 (a table entry's 8 bytes are notional). Before: 5
 ## Review
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md.
   Earlier reviews (W12, W13, 5.0.0, 5.0.2) are in release.md and review-issues.md.
+- NOT YET REVIEWED: `v5.1.1..HEAD` (12-17: W16 item 6's scope, H49's headers, C66 H3 / H4 in `1983a77`, contract
+  v53); the next release needs a complete "review" over it first (`release.ts` refuses without one)
 - The 5.1.0 review over `v5.0.3..6b71169`: B1, B2, H1-H4, N1, F1 (contract v52), then R1 at release (release.md);
   full suite PASSED on both (gate 24 / 24, 685 and 687 / 0 / 1). `Review complete: 4f7401a`
 - The review of `4f7401a..6bf1543` (12-17; bump, surface, memory): four classes empty; hardening H1 (`release.ts`'s
