@@ -48,7 +48,6 @@ done; next release 5.1.0, not yet reviewed
 5. Letter H47: wasmrt released steps 1-3 in 5.0.0; wazmrt's part is left (the workspace's sweep)
 
 ## Waiting on owner
-- R4 (owner: "Fix item 5"): the GitHub Support request is written (`local/r4-github-support-request.md`); the owner files it.
 - Repository settings, owner-checked 2026-12-04: protection, access, keys, hooks, Actions (synapticforge1 only;
   "actions created by GitHub" left off: release.yml has no `uses:`), read-only workflow token, no Actions pull
   requests, Dependabot on, secret scanning with push protection on, crates.io as listed. The tag rule covers `v*`;

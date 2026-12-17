@@ -66,10 +66,3 @@ W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02), W14 and W15 in 5.0.2, Al
   fail on 5.0.3 (`8d5eb38`); `security-model.md` corrected. H2, added later (frames' memory unbounded): fixed, frames
   waiting on calls charged against `max_memory_bytes` (contract v50), and the grow regression H1 had made fixed with
   it. All answered; rsxtk closes the letter once it verifies the release.
-
-## To relay — wasmrt cannot write there
-
-- **R4 — GitHub:** commit ids from wasmrt's two history rewrites stay retrievable until GitHub's garbage
-  collection. Checked 2026-12-04 (owner: "Fix item 5"): still served (HTTP 200), with 0 forks and no pull refs, so only
-  GitHub Support can purge them. The request, with the 358 old ids and the re-check, is written for the owner to file:
-  `local/r4-github-support-request.md` (gitignored). Open until the old ids give 404.
