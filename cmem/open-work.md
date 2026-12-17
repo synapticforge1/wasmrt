@@ -6,7 +6,7 @@ where the project stands: [STATE.md](STATE.md); each release's record: [release.
 
 ## Open
 
-W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02), W14 and W15 in 5.0.2, Align in 5.0.3 (2026-12-04); all moved to the archive. 5.1.0 (2026-12-17) carries W16
+W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02), W14 and W15 in 5.0.2, Align in 5.0.3 (2026-12-04); all moved to the archive. 5.1.0 (released 2026-12-17) carries W16
 items 1-5, C66's fixes, contracts v47-v52 as built, `--preload` and the below-floor notes (release.md).
 
 - **C64 — the contract's pen** (owner, 2026-12-04; owner: "proceed with Item 3"): v47 mirrored, measured and built;
@@ -56,7 +56,7 @@ items 1-5, C66's fixes, contracts v47-v52 as built, `--preload` and the below-fl
   **`--preload NAME=PATH` BUILT 2026-12-17** (owner: "yes add the '--preload name=path' feature so we can utilize
   the wasmrt-web for loading modules"): CLI flag, contract v51 (§2.2 row, §2.4a's thirteenth name), tests
   `cli_preload.rs`, wasmtime 51 agrees; `wasmrt-web` links the same way (`wr_define`, one store, `wr_reset`).
-  In 5.1.0; wasmrt names the release in C68 once it is read back. wazmrt builds v51 (C64).
+  Released in 5.1.0 (C68 told, 12-17). wazmrt builds v51 (C64).
 - **C65 / W16 — interpreter speed** (owner, 2026-12-04: "figure out where the extra slow down occurs, then
   recommend"; then "I want all items that increase the speed"): [design-w16-interpreter-speed.md](design-w16-interpreter-speed.md).
   Items 1-5 built and measured (§5), `8d5eb38`, in 5.1.0: `sum` −26%, load/store −35%, sort + map −31% vs 5.0.3.

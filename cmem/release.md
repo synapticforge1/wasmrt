@@ -54,6 +54,14 @@ Other platforms: not yet tested.
   1,046,528 → 1,238,528 B (+18.3%), DLL 685,056 → 804,352 B (+17.4%); linux-x64 CLI 1,119,632 → 1,297,992 B (+15.9%),
   `.so` 740,592 → 851,832 B (+15.0%). Speed (win-x64, wall ms, median of 9 interleaved, 5.0.3 → 5.1.0): `sum(1e8)`
   2,578 → 1,856 (−28%), Rust `fib(30)` 132 → 111 (−16%).
+- **The run** (the notes `5f438f2` re-reviewed to EMPTY; the first bump `b97e3e0` was refused by `release.ts`, whose
+  Cargo.lock guard counted 3 packages, not 4 (R1): dropped unpushed, fixed in `4f7401a`, re-reviewed EMPTY,
+  `Review complete: 4f7401a`; the bump `4a4a7f6`, pushed by `release.ts` after `gate --release` 28 / 28): workflow
+  run `50137132348`, success (checks, tag, release, publish). Tag `v5.1.0` (annotated, `7859903`, by
+  `github-actions[bot]`) on `4a4a7f6`, read back; the Release page by `github-actions[bot]` from the CHANGELOG
+  section (no assets); crates.io 5.1.0 for `wasmrt-core`, `wasmrt-capi` and `wasmrt`, none yanked.
+- **As a user (U10):** `cargo +stable install wasmrt --version 5.1.0 --locked` into a scratch folder: `wasmrt --version`
+  → `wasmrt 5.1.0 (abi 1)`; a WASI guest prints `hi`, exit 0. Released surface recorded (`e6e8301`).
 
 ### 5.0.3 — 2026-12-04 — smaller builds: the 64-byte function alignment dropped
 

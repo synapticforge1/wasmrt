@@ -1,13 +1,13 @@
 # STATE: wasmrt
 
-Updated: 2026-12-17: 5.1.0 reviewed (`Review complete: 509e4bb`, both platforms green), notes written; releasing
-(bump, release.ts, CI, read-back) once the owner's network update ends
+Updated: 2026-12-17: 5.1.0 released (run `50137132348`, tag `v5.1.0` on `4a4a7f6`), read back as a user; C68 and C64
+told
 
 ## Version
-- Released: 5.0.3 on 2026-12-04 (UTC); tag `v5.0.3` on `be05819`, crates.io ×3, run `47416258149`; read back as a
-  user (`wasmrt 5.0.3 (abi 1)`); released surface `3fd1dcb`
-- Previous: 5.0.2 on 2026-12-04. Working branch: `main`, at the review's fixes `509e4bb` (B1, B2, H1-H4, N1, F1 /
-  contract v52) and the notes; origin at `6b71169`. Next: 5.1.0 (release.md's entry; the run's read-backs after CI)
+- Released: 5.1.0 on 2026-12-17 (UTC); tag `v5.1.0` on `4a4a7f6`, crates.io ×3, run `50137132348`; read back as a
+  user (`wasmrt 5.1.0 (abi 1)`); released surface `e6e8301`
+- Previous: 5.0.3 on 2026-12-04. Working branch: `main`; origin at `4a4a7f6` (the surface and memory commits after it
+  are unpushed)
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -20,7 +20,7 @@ Updated: 2026-12-17: 5.1.0 reviewed (`Review complete: 509e4bb`, both platforms 
 - Review rule (🔒 owner, 2026-11-30): the first check of every review rebuilds the C ABI from HEAD and runs its
   gate (review-process.md §1a); wazmrt adopted it too (letter C55, closed 2026-12-01)
 - Workspace letters: wasmrt closed C50, C51, C55, C58, C61 (2026-12-01), C52 (12-02) and C63 (12-04) as their creator.
-  The workspace's edits from this project (H6's answer, C62's bullet, C63 closed, C64, the C65 and C66 answers, C67 to binaryang, C64 v50 and the C68 answer, 12-17) are
+  The workspace's edits from this project (H6's answer, C62's bullet, C63 closed, C64, the C65 and C66 answers, C67 to binaryang, C64 v50, the C68 answer, the 5.1.0 bullets in C64 and C68, 12-17) are
   uncommitted there; the workspace session commits them
 ## Review
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md.
@@ -32,9 +32,8 @@ Updated: 2026-12-17: 5.1.0 reviewed (`Review complete: 509e4bb`, both platforms 
   24 / 24, 665 / 0 / 1). `Review complete: a837887`
 
 ## Next
-1. Release 5.1.0 (owner: "release"; floor MINOR): reviewed and recorded (release.md); left: push the notes, the
-   notes re-review, `bump.ts minor`, `release.ts` (needs the network), CI, read back, `surface.ts --release-from`,
-   then name the release in C68 and C64 (v52 for wazmrt). rsxtk re-measures and closes C65, C66 on it
+1. After 5.1.0 (below the floor, open-work.md): the `main.rs` comments on a closed stdout; WSL `~/rt` to remove.
+   rsxtk re-measures and closes C65, C66 on 5.1.0
 2. W16 item 6, a register machine: a design for the owner first. C64: wazmrt mirrors v48-v52 (adding
    `interop-cli-position.md`), builds v49-v51 and notes v52; then wasmrt closes C64
 3. W18, WASI preview 0 and 1 complete (open-work.md); then W19: its runner is built and measured (loaders.md)
