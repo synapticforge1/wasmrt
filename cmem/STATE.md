@@ -1,14 +1,15 @@
 # STATE: wasmrt
 
-Updated: 2026-12-17: `--preload` built (contract v51, C68); W19 runner built, links modules; housekeeping
-done; next release 5.1.0, not yet reviewed
+Updated: 2026-12-17: `--preload` built (contract v51, C68) and pushed; W19 runner links modules; R4 dropped;
+next release 5.1.0, not yet reviewed
 
 ## Version
 - Released: 5.0.3 on 2026-12-04 (UTC); tag `v5.0.3` on `be05819`, crates.io ×3, run `47416258149`; read back as a
   user (`wasmrt 5.0.3 (abi 1)`); released surface `3fd1dcb`
-- Previous: 5.0.2 on 2026-12-04. Working branch: `main`, pushed to `d7c7023`. Unreleased since `v5.0.3`: `85d2840`
+- Previous: 5.0.2 on 2026-12-04. Working branch: `main`, pushed to `31e1901`. Unreleased since `v5.0.3`: `85d2840`
   (below-floor notes), `8d5eb38` (W16 1-5, C66), `6de6ed5` (C64), `53a6bee` and `cf59754` (settings, Dependabot),
-  `b721dd5` (H2, v50); then memory only, and the W19 runner with a docs-link fix
+  `b721dd5` (H2, v50), the W19 runner with a docs-link fix, `9883516` (OutputWriter), `4a6825e` (`--preload`, v51),
+  `1265880` (surface re-baselined); the rest memory only
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
