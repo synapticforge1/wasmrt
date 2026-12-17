@@ -81,8 +81,13 @@ enum Sink {
     /// The embedder's own writer ([`WasiCtx::with_stdout_writer`]). The `wasmrt` CLI passes one that
     /// knows when the process's stream is CLOSED — Rust's std reports a write to a closed stdout as a
     /// success on every platform — and records the first failure, so the run can exit 1 (contract v47, §2.3).
-    Writer(Box<dyn std::io::Write>),
+    Writer(OutputWriter),
 }
+
+/// The writer an embedder gives [`WasiCtx::with_stdout_writer`] / [`WasiCtx::with_stderr_writer`]. The bounds keep
+/// [`WasiCtx`] `Send`, `Sync` and unwind-safe, as it was before the writers existed: without them, holding a writer
+/// took all four away from every `WasiCtx`, a breaking change (found by `scripts/surface.ts`, 2026-12-17).
+pub type OutputWriter = Box<dyn std::io::Write + Send + Sync + std::panic::UnwindSafe + std::panic::RefUnwindSafe>;
 
 impl Sink {
     /// ⚠️ The result is RETURNED, not discarded. This swallowed the error and `fd_write` still
@@ -228,14 +233,14 @@ impl WasiCtx {
     /// whose reader is gone, a full disk — gets every write, and its error goes back to the guest as the
     /// errno. Replaces [`WasiCtx::capture_output`] for this stream; the last call wins.
     #[must_use]
-    pub fn with_stdout_writer(mut self, w: Box<dyn std::io::Write>) -> WasiCtx {
+    pub fn with_stdout_writer(mut self, w: OutputWriter) -> WasiCtx {
         self.stdout = Sink::Writer(w);
         self
     }
 
     /// [`WasiCtx::with_stdout_writer`] for fd 2.
     #[must_use]
-    pub fn with_stderr_writer(mut self, w: Box<dyn std::io::Write>) -> WasiCtx {
+    pub fn with_stderr_writer(mut self, w: OutputWriter) -> WasiCtx {
         self.stderr = Sink::Writer(w);
         self
     }
@@ -1183,6 +1188,13 @@ mod tests {
         let (ctx, r) = run_wasi(src, WasiCtx::deterministic([0; 32]));
         assert!(r.is_err(), "proc_exit must stop execution");
         assert_eq!(ctx.borrow().exit_code(), Some(3));
+    }
+
+    /// A writer must not take these away from every `WasiCtx` (it did once, unreleased: `OutputWriter`'s bounds).
+    #[test]
+    fn a_wasi_ctx_stays_send_sync_and_unwind_safe() {
+        fn holds<T: Send + Sync + std::panic::UnwindSafe + std::panic::RefUnwindSafe>() {}
+        holds::<WasiCtx>();
     }
 
     #[test]
