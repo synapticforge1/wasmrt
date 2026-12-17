@@ -61,7 +61,9 @@ below-floor notes; 5.1.1 (the same day) only the checked release script (release
 - **C65 / W16 — interpreter speed** (owner, 2026-12-04: "figure out where the extra slow down occurs, then
   recommend"; then "I want all items that increase the speed"): [design-w16-interpreter-speed.md](design-w16-interpreter-speed.md).
   Items 1-5 built and measured (§5), `8d5eb38`, in 5.1.0: `sum` −26%, load/store −35%, sort + map −31% vs 5.0.3.
-  Next: item 6, the register machine, as a design for the owner. C65 answered.
+  Next: item 6, the register machine: SCOPED 2026-12-17 (owner: "scope the design"),
+  [design-w16-register-machine.md](design-w16-register-machine.md); four decisions wait on the owner (§7), the
+  first a measured spike. C65 answered.
 - **C66 — rsxtk's S1 and H1** (owner, 2026-12-04: "review and fix the found items"): both fixed with tests that
   fail on 5.0.3 (`8d5eb38`); `security-model.md` corrected. H2, added later (frames' memory unbounded): fixed, frames
   waiting on calls charged against `max_memory_bytes` (contract v50), and the grow regression H1 had made fixed with
