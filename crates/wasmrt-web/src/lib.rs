@@ -144,7 +144,7 @@ pub extern "C" fn wr_instantiate(len: u32, wasi_on: u32) -> i32 {
                 s.slots.push(Some(Slot { id, wasi: ctx, funcs }));
                 match i32::try_from(s.retired + s.slots.len()) {
                     Ok(h) => h,
-                    Err(_) => fail(s, "no handle left: call wr_reset".into()),
+                    Err(_) => fail(s, "no handle left: every handle up to i32::MAX was given out (a reset does not reuse them)".into()),
                 }
             }
             Ok(Err(e)) => fail(s, format!("instantiation failed: {e}")),
@@ -153,8 +153,13 @@ pub extern "C" fn wr_instantiate(len: u32, wasi_on: u32) -> i32 {
     })
 }
 
+/// The index in `slots` of a handle given out since the last reset (every handle lookup goes through this).
+fn index(retired: usize, handle: i32) -> Option<usize> {
+    usize::try_from(handle).ok()?.checked_sub(1)?.checked_sub(retired)
+}
+
 fn slot(slots: &mut [Option<Slot>], retired: usize, handle: i32) -> Option<&mut Slot> {
-    let i = usize::try_from(handle).ok()?.checked_sub(1)?.checked_sub(retired)?;
+    let i = index(retired, handle)?;
     slots.get_mut(i)?.as_mut()
 }
 
@@ -294,7 +299,7 @@ pub extern "C" fn wr_memory_write(handle: i32, offset: u32, len: u32) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn wr_drop(handle: i32) {
     with(|s| {
-        if let Some(i) = usize::try_from(handle).ok().and_then(|h| h.checked_sub(1))
+        if let Some(i) = index(s.retired, handle)
             && let Some(slot) = s.slots.get_mut(i)
         {
             *slot = None;
@@ -364,6 +369,20 @@ mod tests {
         assert_eq!(call_f(b), Some(9));
         assert_eq!(call_f(a), None, "the stale handle ran an instance");
         assert_eq!(with(|s| s.error.clone()), format!("no instance {a}"));
+    }
+
+    /// Re-review 5.1.0, N1: `wr_drop` missed the handles retired by a reset, so after one it dropped the
+    /// instance next to the one named (and a stale handle dropped a new instance).
+    #[test]
+    fn a_drop_after_a_reset_forgets_only_the_handle_named() {
+        let a = instantiate(&returning(1));
+        wr_reset();
+        let (b, c) = (instantiate(&returning(2)), instantiate(&returning(3)));
+        wr_drop(a);
+        assert_eq!((call_f(b), call_f(c)), (Some(2), Some(3)), "a stale drop hit a live instance");
+        wr_drop(b);
+        assert_eq!(call_f(b), None);
+        assert_eq!(call_f(c), Some(3), "the drop hit the instance next to the one named");
     }
 
     /// Review 5.1.0, H2: a read sized the buffer to `len` before checking the range, so a huge `len` made the
