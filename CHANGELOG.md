@@ -19,6 +19,24 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ## [Unreleased]
 
+## [5.1.1] — 2026-12-17 — the release script checks its package list
+
+Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)
+Tested on: Ubuntu 26.04.1 LTS under WSL (`linux-x64`)
+Other platforms: not yet tested.
+
+A patch release with no change to the crates' code: the three crates are 5.1.0's, with the version moved. The
+public API and every result are unchanged: the spec testsuite passes 64,603 / 0 / 0 over 288 files on both platforms
+above, no module changes verdict in the behaviour corpus or over wasmtk's corpus, 5.1.0's integration tests pass
+against this release (99 / 0 on win-x64, 101 / 0 on linux-x64), and the built binaries are the same size as 5.1.0's.
+
+### Changed
+
+- **The release script checks its package list against the workspace** (repository tooling, not shipped): the
+  workspace packages whose `Cargo.lock` version lines a bump moves are compared with `cargo metadata`, so a new
+  package, or one left at the old version, is refused by name before anything is pushed. 5.1.0's first bump was
+  refused late, at release time, because the list was typed by hand and missed `wasmrt-web`.
+
 ## [5.1.0] — 2026-12-17 — a faster interpreter, `--preload`, and output that cannot be written fails the run
 
 Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)

@@ -63,6 +63,7 @@ Legend: ✅ done & verified · 🚧 in progress · ⬜ planned
 | **5.0.2** | GC storage at declared widths, a faster interpreter | GC fields and elements stored at their declared widths, so `--max-gc-bytes` counts what they hold; the hot operations dispatched by a first match (14–25% faster, steady across code placement); "unknown type" at wasm-tools' offset and in its words; no build-machine path in the binaries | ✅ |
 | **5.0.3** | Smaller builds | the 64-byte function alignment dropped (no speed lost after 5.0.2's dispatch; CLI −38 KB, DLL −28 KB on win-x64) | ✅ |
 | **5.1.0** | A faster interpreter, `--preload`, output failures | hot loops 14–35% faster (opt-level 3, loads and stores in the hot dispatch, superinstructions); `--preload NAME=PATH` links a module's exports into another (`Instance::from_store`); a write that fails fails the run (a closed stream on Windows, a lost reader, a full disk; on unix a stream closed before start is `/dev/null`, as documented); a `proc_exit` status outside 0 to 125 is an error, as in wasmtime; a directory fd cannot be re-pointed out of its preopen; frames and host allocations bounded | ✅ |
+| **5.1.1** | A checked release script | no crate change; the release script compares its package list with the workspace (`cargo metadata`), so a new or un-bumped package is refused by name | ✅ |
 
 ## What you can do with wasmrt (use-case matrix)
 

@@ -29,6 +29,26 @@ round N, date."; no release was made under that rule.)* Releases before 2026-11-
 
 ## Release History
 
+### 5.1.1 — 2026-12-17 — the release script checks its package list
+
+A patch release with no crate change (owner, 2026-12-17: "release", then "Release 5.1.1 anyway" when asked, since
+nothing that ships had changed): `release.ts` compares `LOCK_PACKAGES` with `cargo metadata` (the 12-17 review's H1).
+
+Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)
+Tested on: Ubuntu 26.04.1 LTS under WSL (`linux-x64`)
+Other platforms: not yet tested.
+
+- **Review:** the five-class review over `4f7401a..6bf1543` (the bump, the released surface, memory): four empty,
+  hardening H1 below the floor, fixed in `c5e706d` (owner: "fix the release.ts package list"); its re-review EMPTY.
+  `Review complete: c5e706d`.
+- **Platforms verified** (`c5e706d`, 2026-12-17):
+  - `win-x64`: gate 24 / 24, workspace 685 / 0 / 1 ignored, 5.1.0's tests 99 / 0, C gate, binary-paths PASSED, Miri
+    PASSED, S2 64,603 / 0 / 0 over 288 (0 regressed), carry-forward vs v5.1.0 floor patch (S1 and S3).
+  - `linux-x64`: the same, workspace 687 / 0 / 1, 5.1.0's tests 101 / 0.
+- **Checklist:** floor PATCH by the API and by behaviour. Size: unchanged from `v5.1.0` built the same way (win-x64
+  CLI 1,238,528 B, DLL 804,352 B; linux-x64 CLI 1,297,992 B, `.so` 851,848 B: 5.1.0's entry has 851,832, measured
+  at `509e4bb` before its bump; the tag rebuilt in the same target gives 851,848). Speed: no code change.
+
 ### 5.1.0 — 2026-12-17 — a faster interpreter, `--preload`, and output that cannot be written fails the run
 
 A minor release (owner, 2026-12-17: "release"; floor MINOR: additions to the API). W16 items 1-5 (the interpreter
