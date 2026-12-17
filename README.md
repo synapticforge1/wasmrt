@@ -7,7 +7,7 @@ Since 2026-08-11 the two are **independent runtimes** that stay command-line com
 replace the other. wasmrt's correctness is anchored on the official WebAssembly spec testsuite, on
 wasmtime's observable behaviour, and on a corpus of real WASI programs.
 
-> **Status: `5.1.1`.** `1.0.0` was the conformance clear-out; `2.0.0` corrects one validation rule (an
+> **Status: `5.1.2`.** `1.0.0` was the conformance clear-out; `2.0.0` corrects one validation rule (an
 > `exact` reference type needs reference-types) and holds wasmrt to binaryang's shared feature
 > rules; `3.0.0` adopts the wasmtime implementation limits it measured as needed, reports refusals in
 > wasmtime's words and almost always at its offset, decodes and validates in one pass as wasmtime does,
@@ -20,7 +20,9 @@ wasmtime's observable behaviour, and on a corpus of real WASI programs.
 > `5.0.2` stores GC fields at their declared widths and interprets the hot operations 14–25% faster;
 > `5.0.3` drops the 64-byte function alignment that 5.0.2 made unnecessary (3.5% smaller, same speed);
 > `5.1.0` interprets hot loops 14–35% faster, links modules with `--preload NAME=PATH`, and fails a run whose
-> output could not be written; `5.1.1` is 5.1.0's crates again, released with a checked release script.
+> output could not be written; `5.1.1` is 5.1.0's crates again, released with a checked release script;
+> `5.1.2` bounds what a guest could make the host allocate (iovec buffers), or refuses it with a named error
+> (tables, frames, GC arrays, over-long paths), where the process used to abort.
 > wasmrt can **assemble**, **decode**, **type-check**, and **run**
 > WebAssembly — `wasmrt run fac.wasm fac 10` → `3628800`, `wasmrt wat mod.wat -o mod.wasm`. Execution
 > covers integer + floating-point compute, linear memory (incl. **multi-memory** and **memory64**),

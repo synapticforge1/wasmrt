@@ -29,6 +29,34 @@ round N, date."; no release was made under that rule.)* Releases before 2026-11-
 
 ## Release History
 
+### 5.1.2 — 2026-12-17 — host allocations a guest can drive are bounded or refused
+
+A patch release (owner, 2026-12-17: "release", level patch when asked). Letter C66 addendum 2 (rsxtk on 5.1.1): H3, a
+table, or a call frame's first capacity, the host cannot allocate is refused (`TableLimitExceeded` / -1, call stack
+exhausted), not an abort; H4, file writes no longer gather every iovec. The review then bounded file reads and stdio
+writes the same way (one 64 KiB buffer, large iovecs direct), made GC arrays and `random_get` fallible, and capped a
+guest path at 128 KiB (`NAMETOOLONG`). Contract v53 (record-only): a table entry's 8 bytes are notional. The
+`Linker` doc example runs, so no test is ignored.
+
+Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)
+Tested on: Ubuntu 26.04.1 LTS under WSL (`linux-x64`)
+Other platforms: not yet tested.
+
+- **Review:** the five-class review over `v5.1.1..7444f14`: B-F1, B-F2, H-F1, H-F2, then HR-F1 found by the hardening
+  re-review (the path cap) and the surface gate on its new constant (made `pub(crate)`); re-review 2 EMPTY in all
+  five. `Review complete: 8ea3086`; the doc example after it (`03af21f`) and these notes re-reviewed (below).
+- **Platforms verified** (nightly `708c94ef0`, `8ea3086`, 2026-12-17):
+  - `win-x64`: gate 25 / 25, workspace 694 / 0 / 1 ignored (the `Linker` doc example; 695 / 0 / 0 at `03af21f`),
+    5.1.1's tests 99 / 0, C gate, binary-paths PASSED, Miri PASSED, S2 64,603 / 0 / 0 over 288 (0 regressed),
+    carry-forward vs v5.1.1 floor patch (S1 and S3).
+  - `linux-x64`: the same, workspace 696 / 0 / 1, 5.1.1's tests 101 / 0.
+- **Checklist:** floor PATCH by the API (surface unchanged) and by behaviour. Size (5.1.1 → 5.1.2): win-x64 CLI
+  1,238,528 → 1,242,112 B (+0.3%), DLL 804,352 → 808,448 B (+0.5%); linux-x64 CLI 1,297,992 → 1,302,096 B (+0.3%),
+  `.so` 851,848 → 855,824 B (+0.5%). Speed (win-x64, process CPU ms, median of 9 alternating, 5.1.1 → 5.1.2):
+  `sum(1e8)` 1,656 → 1,609, `fib(30)` 156 → 141: level (a first wall-clock run showed `fib` 176 → 314 ms; the same
+  v5.1.1 source rebuilt read 325, then every build read ~175: the host, not the code). Standalone: the CLI runs with
+  `PATH` cut to the system folders; imports KERNEL32, ntdll, bcryptprimitives and `api-ms-win-*` only.
+
 ### 5.1.1 — 2026-12-17 — the release script checks its package list
 
 A patch release with no crate change (owner, 2026-12-17: "release", then "Release 5.1.1 anyway" when asked, since

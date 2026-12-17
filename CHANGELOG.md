@@ -19,6 +19,19 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ## [Unreleased]
 
+## [5.1.2] — 2026-12-17 — host allocations a guest can drive are bounded or refused
+
+Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)
+Tested on: Ubuntu 26.04.1 LTS under WSL (`linux-x64`)
+Other platforms: not yet tested.
+
+A patch release of fixes: what a guest could make the host allocate, outside every budget, is now bounded or
+refused with a named error instead of aborting the process (letter C66's H3 and H4, and the same class found in
+review). The public API is unchanged; the spec testsuite passes 64,603 / 0 / 0 over 288 files on both platforms
+above, no module changes verdict in the behaviour corpus or over wasmtk's corpus, and 5.1.1's integration tests
+pass against this release (99 / 0 on win-x64, 101 / 0 on linux-x64). The binaries are 0.3-0.5% larger; speed is
+unchanged.
+
 ### Fixed
 
 - **A table the host cannot allocate no longer aborts the process** (letter C66, H3, found by rsxtk on 5.1.1). 5.1.0
@@ -53,6 +66,8 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 - **A table entry's 8 bytes against `--max-memory` are a fixed cost agreed with wazmrt** (contract v43; v53 says it is notional). wasmrt
   stores an entry in 16, so a very large table holds up to twice what it is charged; with deep call stacks on top,
   an instance can hold about 3 × `--max-memory`.
+- **The `Linker` example in the API docs is a whole program, run as a test**: it was marked `ignore` and did not
+  compile.
 
 ## [5.1.1] — 2026-12-17 — the release script checks its package list
 

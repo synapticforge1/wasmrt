@@ -51,7 +51,10 @@ plus the size and speed numbers that decide inclusion. Detail:
   B2); 5.0.1's tests 90 / 0; S2, S1 / S3 floors patch vs v5.0.1; gate 24 / 24 both (+ `binary-paths.ts`).
   🔁 5.0.3 (2026-12-04, `a837887`, the alignment flag dropped): **665 / 0 / 1 ignored** on both; 5.0.2's tests 90 / 0;
   S2, S1 / S3 floors patch vs v5.0.2; gate 24 / 24 both.
-  🔁 5.1.1 (2026-12-17, `c5e706d`): the same counts (no test changed). 5.1.0 (2026-12-17, `509e4bb`): **685 / 0 / 1 ignored** on win-x64, **687 / 0 / 1** on linux-x64 (unix-only:
+  🔁 5.1.2 (2026-12-17, `8ea3086`): **694 / 0 / 1** win-x64, **696 / 0 / 1** linux-x64 (+ C66 H3 / H4's and the
+  review's tests: table, frame, GC array, file and stdio iovecs, `file_write_streams.rs`, `file_read_streams.rs`,
+  the path cap); at `03af21f` the doc example runs: 695 / 0 / 0.
+  5.1.1 (2026-12-17, `c5e706d`): the same counts as 5.1.0. 5.1.0 (2026-12-17, `509e4bb`): **685 / 0 / 1 ignored** on win-x64, **687 / 0 / 1** on linux-x64 (unix-only:
   `on_unix_a_stdout_closed_at_start_is_dev_null_as_documented`, `output_sent_to_dev_null_on_purpose_is_a_success`;
   new: `cli_preload.rs` (6), `cli_output_failures.rs`, the W16 trap-offset and superinstruction tests, C66's
   dir-fd, fd_read and frame-charge tests, `wasmrt-web`'s 4 handle and bounds tests); 5.0.3's tests 90 / 0; S2,

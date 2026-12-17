@@ -1,13 +1,13 @@
 # STATE: wasmrt
 
-Updated: 2026-12-17: the `Linker` doc example runs (was `ignore`, the "1 ignored"): 695 / 0 / 0; uncommitted on
-`review-5.1.2`, after the review COMPLETE at `8ea3086`, so it needs a re-review before the 5.1.2 release
+Updated: 2026-12-17: 5.1.2 (owner: "release", patch) in progress: `review-5.1.2` merged to `main` (`03af21f`) and
+pruned; notes written; left: push them, re-review `8ea3086..HEAD`, bump, release.ts, CI, read back, answer C66
 
 ## Version
 - Released: 5.1.1 on 2026-12-17 (UTC); tag `v5.1.1` on `ef636ea`, crates.io ×3, run `50147788520`; read back as a
   user (`wasmrt 5.1.1 (abi 1)`); released surface `6d2ca29`
-- Previous: 5.1.0 on 2026-12-17 (tag on `4a4a7f6`). Working branch: `main`; pushed; origin = `main` (after 5.1.1:
-  the surface `6d2ca29` and the release record `48001ed`)
+- Previous: 5.1.0 on 2026-12-17 (tag on `4a4a7f6`). Working branch: `main`; pushed at `03af21f`. Next: 5.1.2
+  (release.md's entry)
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -31,7 +31,7 @@ Updated: 2026-12-17: the `Linker` doc example runs (was `ignore`, the "1 ignored
 - The 5.1.2 review over `v5.1.1..7444f14` (W16 item 6's scope, H49's headers, C66 H3 / H4, contract v53), branch
   `review-5.1.2`: B-F1, B-F2, H-F1, H-F2 (bounded file and stdio iovec paths; GC arrays and `random_get` fallible),
   then HR-F1 (guest path capped at 128 KiB, NAMETOOLONG); re-review 2 EMPTY in all five; full suite PASSED on both
-  (gate 25 / 25, 694 and 696 / 0 / 1, S2, S1 / S3 patch, Miri). `Review complete: 8ea3086`; merge is the owner's word
+  (gate 25 / 25, 694 and 696 / 0 / 1, S2, S1 / S3 patch, Miri). `Review complete: 8ea3086`; merged to `main` (`03af21f`)
 - The 5.1.0 review over `v5.0.3..6b71169`: B1, B2, H1-H4, N1, F1 (contract v52), then R1 at release (release.md);
   full suite PASSED on both (gate 24 / 24, 685 and 687 / 0 / 1). `Review complete: 4f7401a`
 - The review of `4f7401a..6bf1543` (12-17; bump, surface, memory): four classes empty; hardening H1 (`release.ts`'s
@@ -40,7 +40,7 @@ Updated: 2026-12-17: the `Linker` doc example runs (was `ignore`, the "1 ignored
   24 / 24, 665 / 0 / 1). `Review complete: a837887`
 
 ## Next
-1. C66 H3 / H4: reviewed, suite passed (above); next a re-review of the doc example, merge, a PATCH release, answer C66.
+1. 5.1.2 (C66 H3 / H4 and the review): re-review `8ea3086..HEAD`, then the release steps; then answer C66.
    Below the floor (open-work.md): `main.rs` comments on a closed stdout; WSL `~/rt`. rsxtk closes C65
 2. W18, WASI preview 0 and 1 complete (open-work.md)
 3. Then W16 item 6's spike (owner, 12-17: after W18; go on at 1.5x or better; design-w16-register-machine.md §7);
