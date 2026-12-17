@@ -1,6 +1,9 @@
 # interop.md — the **wasmrt ⇄ wazmrt swappability contract**
 
-**CONTRACT VERSION: 50 — wasmrt LEADS (owner, 2026-12-04; letter C64; wazmrt led from 2026-08-19 to v47).** 🔒 **v50
+**CONTRACT VERSION: 51 — wasmrt LEADS (owner, 2026-12-04; letter C64; wazmrt led from 2026-08-19 to v47).** 🔒 **v51
+(2026-12-17): §2.2 `--preload NAME=PATH` — modules instantiated before the main one, which imports their exports
+from NAME, as `wasmtime run --preload`; §2.4a gains a thirteenth name (letter C68; owner: "add the '--preload
+name=path' feature"); wasmrt built, wazmrt to build** ⏳ PENDING MIRROR. 🔒 **v50
 (2026-12-04): §3.7 — the frames waiting on calls hold at most the `--max-memory` budget; past it, "call stack exhausted"
 (letter C66 H2); wasmrt built, wazmrt to build** ⏳ PENDING MIRROR. 🔒 **v49 (2026-12-04): §2.3 row 1 — a `proc_exit`
 status outside 0..=125 is an error, exit 1, as in wasmtime (owner: "align with wasmtime"); wasmrt built, wazmrt to
@@ -43,39 +46,8 @@ identical by one shared measurement matrix** (§2.2). 🚨 **v29 (2026-09-21): `
 — wazmrt `1.0.2` fixed letter H13's three encoder divergences from wasm-tools, and pins now agree with wasmrt on 64/528
 until wasmrt makes the same fixes (§3.1). 🆕 **v28 (2026-09-21): §5 #12 CLOSED by amending §2.4a to match the code**
 (exact wazmrt flag names after the first guest word are an error; only `--` hands off unconditionally), **and wazmrt
-`1.0.2` ships before wasmrt reaches `1.0.1`** (§1e revised). 🆕 **v27 (2026-09-21) CLOSES §5 #10 by giving the `--dir`
-host half a GRAMMAR** — a relative path must say `./` or `../`, which makes a leading `<letter>:` a drive by grammar
-instead of by resemblance, so the heuristic v14 forbade is deleted rather than exchanged. 🚨 **It also fixes a defect the
-row never suspected: the drive rule had no platform branch and was shipping to Linux and macOS.** ⚠️ **wazmrt is now the
-stricter side of a CLI row for the first time — so this one needs a mirror in the other direction.** The wasmrt half is
-**UNMEASURED**; the check is written into the §2.2 row. wazmrt is finishing its hardening stage and **its copy is the
-latest**; wasmrt mirrors from it and **does not originate version numbers** until wasmrt reaches the same stage. ✅ **THE
-2026-09-19 OWNER DECISIONS ARE FOLDED IN AND NUMBERED HERE** — **§2.4a as v11**, **§2.5 as v12**, wasmrt's **§2.3m annex
-as v13** (the §2.3 Z1 row, and row 3 promoted to ✅ AGREED), 🔒 **the owner's NO-"LOOKS LIKE" clarification as v14
-(§2.4a-i)**, and 🔒 **the owner's same-day NARROWING of §2.4a as v15** (after the module path a single-dash token is the
-guest's). ⚠️ **v14 puts §2.2's `--dir` drive-letter fallback in tension and needs an owner ruling (§5 #10).** 🆕 **v16
-adds §2.4b: a flag with a REQUIRED position, written where it cannot apply, is an error** — and wazmrt has **shipped**
-it. 🆕 **v17–v20 fold in wasmrt's T9e + T9i (2026-09-19):** **v17** Z4, `.wat` pin digests are not portable and the cause
-is the `name` section · **v18** the pin DB path is DECIDED (§3.3), closing §5 #1 · **v19** §3.7a is CLOSED, verified by
-running both, closing §5 #5 · **v20** §2.1/§2.2 convergence — wasmrt's column is green and wazmrt's halves are what
-remain. ⚠️⚠️ **v20 also carries a NEW wazmrt defect this pass found by running: `--dir .:/` — the example wazmrt's own
-`--help` prints — DOES NOT WORK**, and the cause is the drive-letter heuristic already flagged at §5 #10. 🚨 **v15 exists
-because §1c happened again while this very pass was running** — both sessions edited their own copies within the same
-hour; see the v15 change-log row. 📎 **The annexes themselves (§2.1m, §2.3m) stay where they are** — they are the
-measured *evidence*, and folding never means deleting the measurement that bought the row. 🆕 **v22 (2026-09-20) CLOSES
-Z4: `.wat` pin digests are PORTABLE** — 954 of 954 comparable files agree, up from 2. ⚠️ **The v17 annex named ONE cause
-and there were THREE**; the other two (an over-eager data-count section, and implicit import types interned after every
-tag's) were reachable only by the gate, because the file the byte-for-byte diagnosis ran on could not contain either. 🚨
-**v22 also carries a NEW wazmrt defect the run found — B-d: `(type N)` naming an undeclared type binds an import to a
-signature the text never wrote, rc 0**, where wasmrt refuses. 🆕 **v23 (same day) FIXES B-d, and cross-runtime parity is
-now TOTAL: the two pin listings are 1,467 lines each, `.wat` 954 of 954 and `.wasm` 513 of 513, with nothing in one and
-not the other.** 🆕 **v24 lands §2.1's four SUBCOMMAND SPELLINGS — `run`/`wasi`/`wat`/`wast`, additively — which EMPTIES
-the 2026-09-19 outstanding list; `pin` on wasmrt's side is what is left in §2.1.** ⏳ **wasmrt's copy is therefore at 10
-and BEHIND — PENDING MIRROR**, which §1a says the owner directs and wasmrt makes in its own tree · opened 2026-08-19
-(owner) · 🆕 **v25 records two wazmrt defects that broke BINARY interop in both directions** — a block type emitted as an
-internal enum tag, and the `any`/`extern` conversion opcodes swapped at four agreeing sites — found by assembling the
-SPEC corpus with both toolchains; the real-world `.wat` parity claim is unchanged at 954/954, which is exactly why that
-corpus could not find them. · last change 2026-09-20 (v25) · **this file must be kept IDENTICAL in both repos**, each
+`1.0.2` ships before wasmrt reaches `1.0.1`** (§1e revised). *(The header's text for v27 and earlier: the end of
+[interop-changelog-3.md](interop-changelog-3.md), moved verbatim with v51.)* · last change 2026-09-20 (v25) · **this file must be kept IDENTICAL in both repos**, each
 side editing ONLY its own copy (§1a) (`wasmrt/cmem/interop.md` and `wazmrt/cmem/interop.md`).
 
 > *"I think this may require a common memory md file in both projects to confer with each other on from
@@ -111,7 +83,7 @@ column name (`version`, `#`, `flag`, `rule`, …) is not repeated, since each bu
 | §3 The security-check contract — §3.1 to §3.7 | [interop-security.md](interop-security.md) |
 | §3.7a The execution bound | [interop-execution-bound.md](interop-execution-bound.md) |
 | §4 The differential checks and §5 the owner decisions; the §2.2m annex (v43) | [interop-checks-decisions.md](interop-checks-decisions.md) |
-| §6 Change log, v48 to v29 | [interop-changelog-1.md](interop-changelog-1.md) |
+| §6 Change log, v51 to v29 | [interop-changelog-1.md](interop-changelog-1.md) |
 | §6 Change log, v28 to v15 (continued) | [interop-changelog-2.md](interop-changelog-2.md) |
 | §6 Change log, v14 to v1 (continued) | [interop-changelog-3.md](interop-changelog-3.md) |
 

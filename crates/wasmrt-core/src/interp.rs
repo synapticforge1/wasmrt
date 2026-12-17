@@ -1796,6 +1796,15 @@ impl Instance {
         Ok(Instance { store, id })
     }
 
+    /// Wrap a store and one of ITS instances, so the single-module convenience methods ([`Instance::invoke`],
+    /// [`Instance::backtrace`]) work over a store that also holds the modules it imports from (the CLI's
+    /// `--preload`, contract v51). `None` if `id` was issued by another store.
+    #[must_use]
+    pub fn from_store(store: Store, id: InstanceId) -> Option<Instance> {
+        store.slot(id)?;
+        Some(Instance { store, id })
+    }
+
     /// The wrapped module.
     ///
     /// Infallible here, unlike [`Store::module_of`]: an `Instance` owns its store and its own id, so

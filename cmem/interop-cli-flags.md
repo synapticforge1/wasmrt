@@ -87,6 +87,19 @@
   - wasmrt: built, unreleased (its 5.0.0). wazmrt: ✅ built 2026-12-01, unreleased (`--max-gc-bytes 1K` refuses a 2,000-element
     i8 array, `4K` allows it)
   - the C ABI setter each runtime adds is NOT a contract row (§0: the C ABI is out of scope)
+- `--preload NAME=PATH` 🆕 **v51 (2026-12-17, letter C68)**
+  - the rule: instantiate PATH (`.wasm` or `.wat`) BEFORE the main module and publish its exports under NAME; the
+    main module, and every later preload, imports from NAME. Repeatable; linked in the order written, so a preload
+    imports only from those before it. In a WASI run, WASI answers every other function import (of a preload too);
+    in an export call, nothing else is offered. Both halves must be non-empty: `lib`, `=x.wat` and `lib=` are
+    errors, rc 1, "expected NAME=PATH".
+  - 🔒 a preload RUNS (its start function executes), so it passes the same gates as the main module: the pin gate
+    (§3) and validation under `--features`. Any failure (unreadable, refused, invalid, a link or instantiation
+    failure) fails the run, rc 1, naming `--preload NAME`; a `proc_exit` in a start function ends the run with its
+    status (§2.3). The ceilings apply to the whole run.
+  - position: a host flag (§2.4a), so after the guest's first argument it is an error, the thirteenth exact name
+  - the same as wasmtime 51.0.0's `--preload <NAME=MODULE_PATH>` on the measured cases (C68, v51's change)
+  - wasmrt: built 2026-12-17, unreleased. wazmrt: to build
 - `--features <list>`
   - wazmrt: 🔒🆕 **v39 (2026-10-24): the VALUE-TYPE rule is D2 2.2.0's `typeRules`** (wasm-tools 1.262's rule; owner:
     "wasm-tools' rule"). **wazmrt reads it from its definitions copy.** Every rule group needs ANY one of its features

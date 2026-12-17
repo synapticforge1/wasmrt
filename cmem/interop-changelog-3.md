@@ -188,3 +188,42 @@
   - change: Opened. Scope set by the owner (CLI options + security checks; C ABI explicitly out). Recorded: the `--dir`
     separator break and the bare-path-executes consequence, both live today; the pin DB path risk; the nine-row
     `decide()` matrix; the ceiling defaults, verified equal in both; the WASI rights rows already agreed.
+
+## The version header's text for v27 and earlier (moved verbatim from interop.md with v51, 2026-12-17)
+
+Moved so that interop.md stays under the memory guide's 25 KB part limit; no word changed. The rows it names are in
+the change log above and in the sections they cite.
+
+🆕 **v27 (2026-09-21) CLOSES §5 #10 by giving the `--dir`
+host half a GRAMMAR** — a relative path must say `./` or `../`, which makes a leading `<letter>:` a drive by grammar
+instead of by resemblance, so the heuristic v14 forbade is deleted rather than exchanged. 🚨 **It also fixes a defect the
+row never suspected: the drive rule had no platform branch and was shipping to Linux and macOS.** ⚠️ **wazmrt is now the
+stricter side of a CLI row for the first time — so this one needs a mirror in the other direction.** The wasmrt half is
+**UNMEASURED**; the check is written into the §2.2 row. wazmrt is finishing its hardening stage and **its copy is the
+latest**; wasmrt mirrors from it and **does not originate version numbers** until wasmrt reaches the same stage. ✅ **THE
+2026-09-19 OWNER DECISIONS ARE FOLDED IN AND NUMBERED HERE** — **§2.4a as v11**, **§2.5 as v12**, wasmrt's **§2.3m annex
+as v13** (the §2.3 Z1 row, and row 3 promoted to ✅ AGREED), 🔒 **the owner's NO-"LOOKS LIKE" clarification as v14
+(§2.4a-i)**, and 🔒 **the owner's same-day NARROWING of §2.4a as v15** (after the module path a single-dash token is the
+guest's). ⚠️ **v14 puts §2.2's `--dir` drive-letter fallback in tension and needs an owner ruling (§5 #10).** 🆕 **v16
+adds §2.4b: a flag with a REQUIRED position, written where it cannot apply, is an error** — and wazmrt has **shipped**
+it. 🆕 **v17–v20 fold in wasmrt's T9e + T9i (2026-09-19):** **v17** Z4, `.wat` pin digests are not portable and the cause
+is the `name` section · **v18** the pin DB path is DECIDED (§3.3), closing §5 #1 · **v19** §3.7a is CLOSED, verified by
+running both, closing §5 #5 · **v20** §2.1/§2.2 convergence — wasmrt's column is green and wazmrt's halves are what
+remain. ⚠️⚠️ **v20 also carries a NEW wazmrt defect this pass found by running: `--dir .:/` — the example wazmrt's own
+`--help` prints — DOES NOT WORK**, and the cause is the drive-letter heuristic already flagged at §5 #10. 🚨 **v15 exists
+because §1c happened again while this very pass was running** — both sessions edited their own copies within the same
+hour; see the v15 change-log row. 📎 **The annexes themselves (§2.1m, §2.3m) stay where they are** — they are the
+measured *evidence*, and folding never means deleting the measurement that bought the row. 🆕 **v22 (2026-09-20) CLOSES
+Z4: `.wat` pin digests are PORTABLE** — 954 of 954 comparable files agree, up from 2. ⚠️ **The v17 annex named ONE cause
+and there were THREE**; the other two (an over-eager data-count section, and implicit import types interned after every
+tag's) were reachable only by the gate, because the file the byte-for-byte diagnosis ran on could not contain either. 🚨
+**v22 also carries a NEW wazmrt defect the run found — B-d: `(type N)` naming an undeclared type binds an import to a
+signature the text never wrote, rc 0**, where wasmrt refuses. 🆕 **v23 (same day) FIXES B-d, and cross-runtime parity is
+now TOTAL: the two pin listings are 1,467 lines each, `.wat` 954 of 954 and `.wasm` 513 of 513, with nothing in one and
+not the other.** 🆕 **v24 lands §2.1's four SUBCOMMAND SPELLINGS — `run`/`wasi`/`wat`/`wast`, additively — which EMPTIES
+the 2026-09-19 outstanding list; `pin` on wasmrt's side is what is left in §2.1.** ⏳ **wasmrt's copy is therefore at 10
+and BEHIND — PENDING MIRROR**, which §1a says the owner directs and wasmrt makes in its own tree · opened 2026-08-19
+(owner) · 🆕 **v25 records two wazmrt defects that broke BINARY interop in both directions** — a block type emitted as an
+internal enum tag, and the `any`/`extern` conversion opcodes swapped at four agreeing sites — found by assembling the
+SPEC corpus with both toolchains; the real-world `.wat` parity claim is unchanged at 954/954, which is exactly why that
+corpus could not find them.

@@ -251,6 +251,15 @@ export async function loadRunner(source) {
       put(bytes);
       if (x.wr_memory_write(h, offset, bytes.length) < 0) throw new Error(error());
     },
+    /** Publish instance `h` under `name`: modules instantiated after this may import from it (as `--preload`). */
+    define(h, name) {
+      const n = enc.encode(name);
+      put(n);
+      if (x.wr_define(h, n.length) < 0) throw new Error(error());
+    },
+    /** Forget a handle; its memory returns at reset(), because every instance shares one store. */
     drop: (h) => x.wr_drop(h),
+    /** Empty the store: every instance, name and handle. */
+    reset: () => x.wr_reset(),
   };
 }

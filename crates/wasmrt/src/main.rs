@@ -252,6 +252,9 @@ fn load_script(path: &str) -> Result<Loaded, String> {
 #[derive(Debug, Default, Clone)]
 struct HostFlags {
     preopens: Vec<Preopen>,
+    /// `--preload NAME=PATH` (contract v51): modules instantiated first, in order, whose exports the main module
+    /// (and each later preload) imports under `NAME`, as `wasmtime run --preload` does.
+    preloads: Vec<(String, String)>,
     allow_symlink: bool,
     env: Vec<(String, String)>,
     max_memory: Option<usize>,
@@ -268,6 +271,7 @@ impl HostFlags {
     /// Combine the run before the module path with the run immediately after it.
     fn merge(mut self, other: HostFlags) -> HostFlags {
         self.preopens.extend(other.preopens);
+        self.preloads.extend(other.preloads);
         self.env.extend(other.env);
         self.allow_symlink |= other.allow_symlink;
         self.max_memory = self.max_memory.or(other.max_memory);
@@ -954,6 +958,9 @@ const GUEST_POSITION_REFUSED: &[&str] = &[
     "--no-verify",
     "--yes",
     "--allow-symlink",
+    // The thirteenth (contract v51, 2026-12-17): `--preload` loads and RUNS a module, so a misplaced one must not
+    // vanish into the guest's argv either.
+    "--preload",
 ];
 
 /// Refuse a host flag written where only the **guest** would ever see it.
@@ -1054,6 +1061,18 @@ fn take_dir_flags(
                 return Err(format!("--env {v}: expected KEY=VALUE with a non-empty KEY"));
             };
             hf.env.push((k.to_string(), val.to_string()));
+            i += 2;
+            continue;
+        }
+        if args[i] == "--preload" {
+            let Some(v) = args.get(i + 1) else {
+                return Err(String::from("--preload needs NAME=PATH"));
+            };
+            // The NAME is the import module name; both halves must be non-empty (wasmtime refuses the same).
+            let Some((name, path)) = v.split_once('=').filter(|(n, p)| !n.is_empty() && !p.is_empty()) else {
+                return Err(format!("--preload {v}: expected NAME=PATH"));
+            };
+            hf.preloads.push((name.to_string(), path.to_string()));
             i += 2;
             continue;
         }
@@ -1277,6 +1296,24 @@ fn run_wasi_loaded(loaded: &Loaded, flags: &HostFlags, guest_argv: &[String], pa
     }
     let shared = wasmrt_core::wasi::shared(ctx);
 
+    // `--preload` (contract v51): the preloads and the main module in one store, WASI the fallback for both.
+    // Without it, the path below is the one every WASI run took before v51.
+    if !flags.preloads.is_empty() {
+        let inst = match instantiate_with_preloads(md, flags, &features, Some(&shared)) {
+            Ok(i) => i,
+            // A start function's `proc_exit` (a preload's or the main module's) ends the run with its status.
+            Err(_) if shared.borrow().exit_code().is_some() => {
+                return exit_status(path, shared.borrow().exit_code().unwrap_or(1));
+            }
+            Err(PreloadError::Reported) => return ExitCode::FAILURE,
+            Err(PreloadError::Message(m)) => {
+                eprintln!("wasmrt: {path}: {m}");
+                return ExitCode::FAILURE;
+            }
+        };
+        return run_start(inst, path, &shared);
+    }
+
     let imports = match wasmrt_core::wasi::link(&md, &shared) {
         Ok(i) => i,
         Err(e) => {
@@ -1284,7 +1321,7 @@ fn run_wasi_loaded(loaded: &Loaded, flags: &HostFlags, guest_argv: &[String], pa
             return ExitCode::FAILURE;
         }
     };
-    let mut inst = match Instance::new_with(md, imports, flags.limits()) {
+    let inst = match Instance::new_with(md, imports, flags.limits()) {
         Ok(i) => i,
         // The module's START function runs at instantiation, before `_start`, and a `proc_exit` there ends the
         // run with its status, as one in `_start` does (wazmrt's finding (a), letter C64; wasmtime agrees). It
@@ -1297,6 +1334,11 @@ fn run_wasi_loaded(loaded: &Loaded, flags: &HostFlags, guest_argv: &[String], pa
             return ExitCode::FAILURE;
         }
     };
+    run_start(inst, path, &shared)
+}
+
+/// Run a WASI command's `_start` and turn how it ended into the process status.
+fn run_start(mut inst: Instance, path: &str, shared: &wasmrt_core::wasi::SharedCtx) -> ExitCode {
     let r = inst.invoke("_start", &[]);
     // `proc_exit` unwinds as a host trap, so consult the recorded code before treating the
     // error as a failure — an exit is a normal way for a WASI program to finish.
@@ -2108,6 +2150,10 @@ fn print_help() {
            --max-iterations <count>    stop a guest that never returns (default 1G, 0 = off;\n                                \
            one iteration = one loop back-edge or one tail call)\n\n\
          With no --dir, every path call returns BADF — there is no implicit cwd.\n\n\
+         LINKING:\n    \
+           --preload NAME=PATH         instantiate PATH first; the module imports its exports\n                                \
+           from NAME (repeatable, in order; each is pinned and\n                                \
+           validated like the module itself)\n\n\
          VERIFICATION — off unless a pin DB is installed:\n    \
            --pins <path>               use this pin DB instead of the default\n    \
            --verify off|warn|enforce   raise strictness (it can never be lowered)\n    \
@@ -2125,8 +2171,8 @@ fn print_help() {
 }
 
 fn run_export(rest: &[String]) -> ExitCode {
-    // The leading run of host flags — a preopen is meaningless here because a bare export call
-    // wires no imports at all, but the verification, ceiling and language flags all apply.
+    // The leading run of host flags — a preopen is meaningless here because a bare export call wires no
+    // WASI, but the verification, ceiling, language and `--preload` flags all apply.
     let (flags, rest) = match take_dir_flags(rest, false) {
         Ok(v) => v,
         Err(e) => {
@@ -2209,9 +2255,17 @@ fn call_export(loaded: &Loaded, flags: &HostFlags, func: &str, args: &[String], 
 
     // The ceilings apply to a plain export call too — an unbounded loop is unbounded whichever
     // entry point reached it.
-    let mut inst = match Instance::new_with(module, wasmrt_core::interp::Imports::new(), flags.limits()) {
+    // `--preload` (contract v51): the main module imports from the preloads, and nothing else is offered.
+    let built = if flags.preloads.is_empty() {
+        Instance::new_with(module, wasmrt_core::interp::Imports::new(), flags.limits())
+            .map_err(|e| PreloadError::Message(e.to_string()))
+    } else {
+        instantiate_with_preloads(module, flags, &features, None)
+    };
+    let mut inst = match built {
         Ok(i) => i,
-        Err(e) => {
+        Err(PreloadError::Reported) => return ExitCode::FAILURE,
+        Err(PreloadError::Message(e)) => {
             eprintln!("wasmrt: cannot instantiate {path}: {e}");
             return ExitCode::FAILURE;
         }
@@ -2287,6 +2341,51 @@ fn summarize_loaded(loaded: &Loaded, parsed: module::Parsed<'_>, flags: &HostFla
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// Why a run with `--preload` could not start. `Reported` means the message is already on stderr.
+enum PreloadError {
+    Reported,
+    Message(String),
+}
+
+/// `--preload NAME=PATH` (contract v51): instantiate the main module `md` after the preloaded ones, in one store.
+///
+/// Each preload is read, put through the pin gate and validated exactly as the main module is (a preload RUNS:
+/// its start function executes), then instantiated and published under `NAME`, so the main module and every
+/// later preload import its exports from that name. `wasi`, in a WASI run, is the fallback for any other
+/// import, as `wasi::link` gives it to a module run alone. The main module comes back wrapped as an
+/// [`Instance`], so the rest of the run does not know preloads were there.
+fn instantiate_with_preloads(
+    md: Module,
+    flags: &HostFlags,
+    features: &Features,
+    wasi: Option<&wasmrt_core::wasi::SharedCtx>,
+) -> Result<Instance, PreloadError> {
+    let mut store = interp::Store::with_limits(flags.limits());
+    let mut linker = wasmrt_core::linker::Linker::new();
+    if let Some(ctx) = wasi {
+        wasmrt_core::wasi::add_to_linker(&mut linker, ctx);
+    }
+    for (name, path) in &flags.preloads {
+        let loaded = load_module(path).map_err(|e| PreloadError::Message(format!("--preload {name}: {e}")))?;
+        if !verify_gate(&loaded, &flags.verify) {
+            return Err(PreloadError::Reported);
+        }
+        let pre = load_valid(path, &loaded.bytes, None, features).ok_or(PreloadError::Reported)?;
+        let id = match linker.instantiate(&mut store, pre) {
+            Ok(Ok(id)) => id,
+            Ok(Err(trap)) => return Err(PreloadError::Message(format!("--preload {name}: {path}: instantiation failed: {trap}"))),
+            Err(e) => return Err(PreloadError::Message(format!("--preload {name}: {path}: cannot link: {e}"))),
+        };
+        linker.define_instance(name, id);
+    }
+    let id = match linker.instantiate(&mut store, md) {
+        Ok(Ok(id)) => id,
+        Ok(Err(trap)) => return Err(PreloadError::Message(format!("instantiation failed: {trap}"))),
+        Err(e) => return Err(PreloadError::Message(format!("cannot link: {e}"))),
+    };
+    Ok(Instance::from_store(store, id).expect("the id was issued by this store"))
 }
 
 /// Decode and validate a loaded module in one pass (`module::decode_validated`, as wasmtime reads one),

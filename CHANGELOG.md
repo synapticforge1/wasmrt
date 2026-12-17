@@ -23,7 +23,14 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 - **`WasiCtx::with_stdout_writer` / `with_stderr_writer`**: send a guest's fd 1 / fd 2 to the embedder's own writer,
   whose errors go back to the guest as its errno. The CLI uses them to notice output that could not be written.
+  The writer is a `wasi::OutputWriter`: `Send`, `Sync` and unwind-safe, so `WasiCtx` stays all four.
 - **`wasi::errno::PIPE`** (64): a write whose reader is gone now reports it, where it reported `IO`.
+- **`--preload NAME=PATH`** (contract v51; letter C68): instantiate a module before the main one; the main module
+  imports its exports from `NAME`, as `wasmtime run --preload` does. Repeatable, linked in order. Each preload is
+  pin-gated and validated like the main module, and in a WASI run WASI answers its other imports. A host flag, so
+  it is an error after the guest's first argument.
+- **`Instance::from_store`**: wrap a store and one of its instances, so `Instance`'s methods work over a store that
+  also holds the modules it imports from.
 
 ### Security
 

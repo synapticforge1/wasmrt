@@ -1,9 +1,19 @@
 <!-- Part of the wasmrt ⇄ wazmrt swappability contract (interop.md is its entry point and holds the CONTRACT VERSION).
      Split from the one file on 2026-11-25 by moving each section verbatim (owner: "perform the work on W3"). -->
-# interop — §6 Change log, v48 to v29
+# interop — §6 Change log, v51 to v29
 
 ## 6. Change log
 
+- **51**
+  - date: 2026-12-17
+  - change: 🔒 **§2.2: `--preload NAME=PATH`, repeatable** (letter C68, from ProgrammingLanguageExamples; owner: "add
+    the '--preload name=path' feature"). Each PATH is read, pin-gated and validated like the main module (it RUNS:
+    its start function executes), instantiated in order, and its exports published under NAME; the main module and
+    each later preload import from those names, and in a WASI run WASI answers every other import. A host flag,
+    so §2.4a gains a thirteenth exact name. Measured against wasmtime 51.0.0 on the same modules: an export call
+    through a preload gives the same value (42), a WASI command the same status (42), and without the preload both
+    refuse to link. The order matters on both: a preload cannot import one listed after it. Written by wasmrt (the
+    pen), built with tests (`cli_preload.rs`); wazmrt to mirror and build.
 - **50**
   - date: 2026-12-04
   - change: 🔒 **§3.7: a new ceiling — the bytes held by guest frames waiting on calls are bounded by the

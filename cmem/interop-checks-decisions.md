@@ -218,6 +218,8 @@ wazmrt's committed `cmem/interop.md`), plus two wasmrt annexes not yet folded:
   - 🆕 **v43: a TWELFTH name, `--max-gc-bytes`**, rc 1 after the first guest word ("passed to the GUEST"), like the
     other eleven. wasmrt's test lists twelve; wazmrt: ✅ measured 2026-12-01 — `m.wat guestarg --max-gc-bytes 1M` is
     rc 1, "passed to the GUEST"; `--max-gc-bytes` is in its one flag list (`flags_with_value`)
+  - 🆕 **v51: a THIRTEENTH name, `--preload`** (2026-12-17), refused after the first guest word like the others;
+    wasmrt's test lists thirteen. wazmrt: to build
 - **§2.4b** `--features=<list>`
   - wasmrt BEFORE the mirror: ❌ **a swappability break the row's own table implies**: `wazmrt --features=mvp m.wasm`
     ran, and wasmrt refused it as an unknown flag

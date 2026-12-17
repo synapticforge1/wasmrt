@@ -120,9 +120,10 @@ fn features_with_an_equals_sign_is_the_same_flag() {
 /// The eleven names, as measured on wazmrt 2026-10-23. A twelfth added to the CLI must be decided
 /// here explicitly — which is the point of listing them. Decided 2026-12-01 (5.0.0, letter H47):
 /// `--max-gc-bytes`, a host ceiling like `--max-memory`, is refused in a guest position too.
-const REFUSED: [&str; 12] = [
+/// Decided 2026-12-17 (contract v51, letter C68): `--preload`, which loads and RUNS a module, is the thirteenth.
+const REFUSED: [&str; 13] = [
     "--dir", "--ro-dir", "--env", "--max-memory", "--max-table-elems", "--max-gc-bytes", "--max-iterations",
-    "--pins", "--verify", "--no-verify", "--yes", "--allow-symlink",
+    "--pins", "--verify", "--no-verify", "--yes", "--allow-symlink", "--preload",
 ];
 
 #[test]
