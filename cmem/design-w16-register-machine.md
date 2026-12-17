@@ -1,6 +1,6 @@
 # W16 item 6 — a register machine: the scope
 
-Status: SCOPED, 2026-12-17, for the owner's decision (owner: "scope the design"). Nothing is built. Follows
+Status: SCOPED and DECIDED, 2026-12-17 (§7): the spike (phase 0) is built after W18. Nothing is built yet. Follows
 [design-w16-interpreter-speed.md](design-w16-interpreter-speed.md) §4 item 6 and §5 (items 1-5 built: `sum` −26%,
 load/store −35%, sort + map −31%, `fib` level against 5.0.3). Facts below are from the tree at `dbc6e21`.
 
@@ -90,6 +90,11 @@ spec suite green throughout. The spike is small enough to throw away if the numb
 - **W19 (`wasmrt-web`)**: gains the same speed; its size grows with the CLI's.
 
 ## 7. Decisions for the owner
+
+🔒 **Decided 2026-12-17** (owner: "1: yes, 2: I agree, 3: I agree, 4: after"): (1) the spike is built; (2) the slot
+ops are a private type, outside H10's D1 rule, which binds `Op` only; (3) go on past the spike if `sum` and the
+load/store loop are at least 1.5x faster, the size growth reported, not capped; (4) the spike comes AFTER W18.
+The questions as asked:
 
 1. **Run the spike (phase 0)?** It is the measurement the 2-3x estimate needs; nothing ships from it by itself.
 2. **The slot ops as a private type outside the D1 rule.** H10 binds `Op` (public, generated from the shared

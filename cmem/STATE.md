@@ -38,9 +38,9 @@ Updated: 2026-12-17: 5.1.1 released (no crate change; release.ts's checked packa
 ## Next
 1. After 5.1.0 (below the floor, open-work.md): the `main.rs` comments on a closed stdout; WSL `~/rt` to remove.
    rsxtk re-measures and closes C65, C66 on 5.1.0
-2. W16 item 6, a register machine: scoped (design-w16-register-machine.md), the owner decides. C64: wazmrt mirrors v48-v52 (adding
-   `interop-cli-position.md`), builds v49-v51 and notes v52; then wasmrt closes C64
-3. W18, WASI preview 0 and 1 complete (open-work.md); then W19: its runner is built and measured (loaders.md)
+2. W18, WASI preview 0 and 1 complete (open-work.md)
+3. Then W16 item 6's spike (owner, 12-17: after W18; go on at 1.5x or better; design-w16-register-machine.md §7);
+   then W19's next levers (loaders.md). C64: wazmrt mirrors v48-v52, builds v49-v51, notes v52; then wasmrt closes it
 4. W17, a Rust toolkit aligned with binaryang (design-w17-toolkit.md): scoped; P0 can start; P1 waits on binaryang's release tag (C67)
 5. Letter H47: wasmrt released steps 1-3 in 5.0.0; wazmrt's part is left (the workspace's sweep)
 
@@ -49,8 +49,6 @@ Updated: 2026-12-17: 5.1.1 released (no crate change; release.ts's checked packa
   "actions created by GitHub" left off: release.yml has no `uses:`), read-only workflow token, no Actions pull
   requests, Dependabot on, secret scanning with push protection on, crates.io as listed. The tag rule covers `v*`;
   and lets Actions create one: in force before 5.0.3 (owner, 12-17), whose `tag` job made `v5.0.3` (`github-actions[bot]`)
-- W16 item 6, the register machine: scoped as a design (owner, 12-17: "scope the design"), for the owner's
-  decision (design-w16-register-machine.md)
 
 ## Read next
 - open-work.md: the open list
