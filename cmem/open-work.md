@@ -38,12 +38,12 @@ W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02), W14 and W15 in 5.0.2, Al
   Measured: loaders.md, phase 4 (the CLI builds unchanged for `wasm32-wasip1`, 1.0 MB; 5-6× slower than native).
   Before it is practical (owner, 2026-12-17: "future optimizations for size, speed and memory usage later for this
   idea to be practical for browsers and elsewhere"), each measured on the wasm build, not the native one:
-  size (the lean runner: 561,358 B; next `wasm-opt -Oz` from W17), speed (1.3-1.6× native wasmrt in V8 and JSC;
+  size (the lean runner: 573,232 B with linking; next `wasm-opt -Oz` from W17), speed (1.3-1.6× native wasmrt in V8 and JSC;
   W16 item 6, the register machine), memory (1,088 KiB at rest, mostly the default 1 MiB wasm stack; a guest adds
   about its own memory plus 0.5 MiB).
   **Built 2026-12-17 (owner: "lets create that added crate and test what it can do"): `crates/wasmrt-web`**, step 1
   of the shape below, experimental and unpublished: 561 KB (−44%, by LTO alone), 1.3-1.6× native wasmrt on V8
-  and JSC, 1 MiB at rest (loaders.md, phase 4). Next levers: the wasm stack size (most of the 1 MiB), the WASI
+  and JSC, 1 MiB at rest (loaders.md, phase 4). Linking added the same day (573,232 B). Next levers: the wasm stack size (most of the 1 MiB), the WASI
   backend split (step 3), a browser page, and the register machine for speed.
   Proposed shape (2026-12-17, not decided): one engine, a separate lean build. (1) A runner crate, e.g.
   `crates/wasmrt-web`, exporting only load / instantiate / call / memory to a JS host. (2) Cargo features in
@@ -52,6 +52,12 @@ W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02), W14 and W15 in 5.0.2, Al
   runner calls JS (virtual files, clocks, random) instead of `std::fs`. (4) A small allocator; memory grown on
   demand. (5) Size vs speed variants measured (core is `opt-level = 3` today). Not a second engine: it would have
   to pass the spec suite, the contract and the reviews again, and would drift.
+- **C68 — `universalWasmLoader.wasm` on `wasmrt-core`** (ProgrammingLanguageExamples, 2026-12-14): wasmrt answered
+  questions 2 and 3 on 2026-12-17 (embed through the wasip1 build, as `wasmrt-web` does; the API and its stability).
+  **`--preload NAME=PATH` BUILT 2026-12-17** (owner: "yes add the '--preload name=path' feature so we can utilize
+  the wasmrt-web for loading modules"): CLI flag, contract v51 (§2.2 row, §2.4a's thirteenth name), tests
+  `cli_preload.rs`, wasmtime 51 agrees; `wasmrt-web` links the same way (`wr_define`, one store, `wr_reset`).
+  Unreleased: ships in 5.1.0; then wasmrt names the release in C68. wazmrt builds v51 (C64).
 - **C65 / W16 — interpreter speed** (owner, 2026-12-04: "figure out where the extra slow down occurs, then
   recommend"; then "I want all items that increase the speed"): [design-w16-interpreter-speed.md](design-w16-interpreter-speed.md).
   Items 1-5 built and measured (§5), `8d5eb38`, unreleased: `sum` −26%, load/store −35%, sort + map −31% vs 5.0.3; CLI +16.7%.

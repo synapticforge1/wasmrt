@@ -16,3 +16,7 @@
 
 # The root CLAUDE.md is a local pointer to cmem/STATE.md and cmem/INDEX.md (memory guide, letter H38).
 /CLAUDE.md
+
+# macOS metadata, written when a Mac mounts this drive (exFAT): AppleDouble `._*` files and `.DS_Store` (2026-12-17).
+._*
+.DS_Store

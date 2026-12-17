@@ -202,3 +202,7 @@ wasmtime recompiling the 1 MB runtime per process. (3) Against the browser runni
 1 MiB at rest is mostly Rust's default 1 MiB wasm stack; a guest costs about its own memory plus 0.5 MiB.
 Correct on both engines: guest memory in and out, WASI output through two layers, the same answers as direct.
 Not yet in a browser page; not in any gate; `publish = false`.
+🆕 **Linking (2026-12-17, with the CLI's `--preload`, contract v51):** every instance in ONE store; `wr_define`
+publishes an instance under a name for later modules to import, `wr_reset` empties the store (`wr_drop` only forgets
+a handle). Checked on Deno and Bun: a module refused without its library, `go(21)` = 42 through it, a WASI command's
+status through it, memory steady over 200 resets. 573,232 B (+11,874 for the linker); timings unchanged.
