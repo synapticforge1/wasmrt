@@ -85,19 +85,21 @@ if (files.join(",") !== "Cargo.lock,Cargo.toml") fail(`the bump commit changes $
 // …and in those two files, ONLY the version moves (review round 1: a name check let any edit of
 // Cargo.toml — a dependency, a [patch], a profile — ride in unreviewed). Each changed line must be a
 // line that was there before with the old version replaced by the new one: Cargo.toml's
-// [workspace.package] version and the wasmrt-core pin; Cargo.lock's three crates.
+// [workspace.package] version and the wasmrt-core pin; Cargo.lock's workspace packages.
 const prevVersion = /\[workspace\.package\][^[]*?\nversion\s*=\s*"(\d+\.\d+\.\d+)"/.exec(git("show", "HEAD~1:Cargo.toml"))?.[1];
 if (!prevVersion) fail("cannot read the version Cargo.toml had before the bump commit");
 // WHICH lines (review round 2: a shape test let any line holding the old version through): in
 // Cargo.toml, exactly the [workspace.package] `version = "…"` line and the `wasmrt-core = { path … }`
-// pin; in Cargo.lock, exactly the `version = "…"` lines of the three wasmrt packages. The diff is
+// pin; in Cargo.lock, exactly the `version = "…"` lines of the workspace's packages, which share the version:
+// the three published crates and `wasmrt-web` (unpublished; the 5.1.0 release found it missing here). The diff is
 // git's own (no external diff, no textconv), with the full hunk context of each lock entry.
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const LOCK_PACKAGES = ["wasmrt", "wasmrt-capi", "wasmrt-core", "wasmrt-web"];
 const SHAPES: Record<string, RegExp[]> = {
   "Cargo.toml": [/^version = "VER"$/, /^wasmrt-core = \{ path = "crates\/wasmrt-core", version = "VER" \}$/],
   "Cargo.lock": [/^version = "VER"$/],
 };
-for (const [file, want] of [["Cargo.toml", 2], ["Cargo.lock", 3]] as const) {
+for (const [file, want] of [["Cargo.toml", 2], ["Cargo.lock", LOCK_PACKAGES.length]] as const) {
   // Explicit prefixes (review round 3: `diff.noprefix` / `diff.srcPrefix` made a correct bump's file
   // headers read as changed lines), and everything before the first hunk is header, whatever it says.
   const diff = git("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "-U1", "HEAD~1", "HEAD", "--", file).split(/\r?\n/);
@@ -111,9 +113,9 @@ for (const [file, want] of [["Cargo.toml", 2], ["Cargo.lock", 3]] as const) {
     removed.every((l) => okLine(l, prevVersion)) && added.every((l) => okLine(l, version)) &&
     removed.map((l) => l.replace(`"${prevVersion}"`, `"${version}"`)).join("\n") === added.join("\n");
   if (ok && file === "Cargo.lock") {
-    // Each changed lock line must sit right after `name = "<one of the three crates>"`.
+    // Each changed lock line must sit right after `name = "<one of the workspace packages>"`.
     const names = diff.filter((_, i) => diff[i + 1]?.startsWith("-version = ")).map((l) => /^ name = "([\w-]+)"$/.exec(l)?.[1]);
-    ok = names.length === 3 && ["wasmrt", "wasmrt-capi", "wasmrt-core"].every((n) => names.includes(n));
+    ok = names.length === LOCK_PACKAGES.length && LOCK_PACKAGES.every((n) => names.includes(n));
   }
   if (!ok) {
     fail(`the bump commit's ${file} changes more than the version ${prevVersion} → ${version} (want exactly the ${want} version lines):\n${diff.slice(0, 40).join("\n")}`);
