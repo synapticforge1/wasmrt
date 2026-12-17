@@ -25,7 +25,6 @@
 
 use alloc::rc::Rc;
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
@@ -46,6 +45,8 @@ pub mod errno {
     pub const IO: i32 = 29;
     pub const ISDIR: i32 = 31;
     pub const LOOP: i32 = 32;
+    /// A guest path longer than any host accepts (`fs::PATH_MAX`, 128 KiB).
+    pub(crate) const NAMETOOLONG: i32 = 37;
     pub const NOENT: i32 = 44;
     pub const NOSYS: i32 = 52;
     pub const NOTDIR: i32 = 54;
@@ -403,29 +404,56 @@ fn fd_write(
     let Some(vecs) = read_iovecs(c, iovs, n) else {
         return errno(results, ERRNO_FAULT);
     };
+    // Every iovec is checked first, so a wild one is FAULT with nothing written, as on a file.
+    if vecs.iter().any(|&(ptr, len)| c.read(MEM, u64::from(ptr), len as usize).is_none()) {
+        return errno(results, ERRNO_FAULT);
+    }
+    // Small iovecs go out together through one buffer of at most `fs::BOUNCE` bytes, a large one directly (review
+    // of 5.1.2, H-F1's sibling: stderr is unbuffered, so each iovec was a host write, and each was copied into a
+    // new `Vec` first). A failed write is reported, not counted: what went out before it still did, so the count
+    // returned with the error is what was written before the failing write, which lets a guest retry the rest.
+    let put = |data: &[u8]| -> std::io::Result<()> {
+        let mut ctx = ctx.borrow_mut();
+        let sink = if fd == FD_STDERR { &mut ctx.stderr } else { &mut ctx.stdout };
+        sink.write(fd, data)
+    };
     let mut total: u32 = 0;
+    let mut pending: Vec<u8> = Vec::new();
+    let mut failed = None;
     for (ptr, len) in vecs {
         let Some(bytes) = c.read(MEM, u64::from(ptr), len as usize) else {
-            return errno(results, ERRNO_FAULT);
+            break; // checked above
         };
-        let chunk = bytes.to_vec();
-        let mut ctx = ctx.borrow_mut();
-        let sink = if fd == FD_STDERR {
-            &mut ctx.stderr
-        } else {
-            &mut ctx.stdout
-        };
-        // A failed write is reported, not counted. Whatever went out before it still did, so the
-        // count returned with the error is the truth — that is what lets a guest retry the rest.
-        if let Err(e) = sink.write(fd, &chunk) {
-            let code = crate::wasi::fs::errno_for(&e);
-            drop(ctx);
-            if write_u32(c, nwritten, total).is_none() {
-                return errno(results, ERRNO_FAULT);
+        if !pending.is_empty() && (bytes.len() >= fs::BOUNCE || pending.len() + bytes.len() > fs::BOUNCE) {
+            if let Err(e) = put(&pending) {
+                failed = Some(e);
+                break;
             }
-            return errno(results, code);
+            total = total.saturating_add(pending.len() as u32);
+            pending.clear();
         }
-        total = total.saturating_add(len);
+        if bytes.len() >= fs::BOUNCE {
+            if let Err(e) = put(bytes) {
+                failed = Some(e);
+                break;
+            }
+            total = total.saturating_add(len);
+        } else {
+            pending.extend_from_slice(bytes);
+        }
+    }
+    if failed.is_none() && !pending.is_empty() {
+        match put(&pending) {
+            Ok(()) => total = total.saturating_add(pending.len() as u32),
+            Err(e) => failed = Some(e),
+        }
+    }
+    if let Some(e) = failed {
+        let code = crate::wasi::fs::errno_for(&e);
+        if write_u32(c, nwritten, total).is_none() {
+            return errno(results, ERRNO_FAULT);
+        }
+        return errno(results, code);
     }
     if write_u32(c, nwritten, total).is_none() {
         return errno(results, ERRNO_FAULT);
@@ -753,15 +781,12 @@ fn dispatch(
             // ChaCha20 over them first, so `random_get(0, 0xFFFF_FFFF)` from a one-page guest cost
             // 4 GiB and seconds of keystream to then answer FAULT. Nothing the guest cannot
             // receive is ever generated.
-            let mut bytes = match c.write(MEM, u64::from(buf), len as usize) {
-                Some(_) => vec![0u8; len as usize],
-                None => return errno(results, ERRNO_FAULT),
-            };
-            ctx.borrow_mut().rng.fill(&mut bytes);
-            let Some(dst) = c.write(MEM, u64::from(buf), bytes.len()) else {
+            // The keystream goes straight into guest memory (review of 5.1.2, H-F2): a host buffer of `len` bytes,
+            // as large as the guest's memory, aborted the process where the host could not give it.
+            let Some(dst) = c.write(MEM, u64::from(buf), len as usize) else {
                 return errno(results, ERRNO_FAULT);
             };
-            dst.copy_from_slice(&bytes);
+            ctx.borrow_mut().rng.fill(dst);
             errno(results, ERRNO_SUCCESS)
         }
         // Everything else — including the whole filesystem surface until it lands — reports
@@ -1105,6 +1130,155 @@ mod tests {
         let (_, r) = run_wasi(src, ctx);
         assert_eq!(i32_of(&r), 9, "1000 + errno: the wild write; 2000 + errno: the good one; else the count");
         assert_eq!(std::fs::read(s.join("f.txt")).unwrap(), b"abcXYZabc");
+    }
+
+    /// Review of 5.1.2 (B-F1, H-F1): file reads and writes move small iovecs through one bounded buffer and a large
+    /// one straight to or from guest memory. Mixed in one call, the bytes keep their order both ways, and a read
+    /// that meets end of file reports what arrived.
+    #[test]
+    fn mixed_iovecs_keep_their_bytes_in_order_through_a_file() {
+        let s = fs::Scratch::new("review-iov");
+        let mut want = b"ab".to_vec();
+        want.extend(std::iter::repeat_n(b'Z', 70_000));
+        want.extend(b"xyz");
+        // the guest's three iovecs: "ab" at 100, 70,000 'Z' at 0x10000, "xyz" at 200
+        let iovs = r#"
+            (i32.store (i32.const 16) (i32.const 100)) (i32.store (i32.const 20) (i32.const 2))
+            (i32.store (i32.const 24) (i32.const 0x10000)) (i32.store (i32.const 28) (i32.const 70000))
+            (i32.store (i32.const 32) (i32.const 200)) (i32.store (i32.const 36) (i32.const 3))"#;
+        let open = |oflags: i32| {
+            alloc::format!(
+                r#"(local.set $e (call $open (i32.const 3) (i32.const 0) (i32.const 64) (i32.const 5) (i32.const {oflags})
+                  (i64.const 0x1FFFFFFF) (i64.const 0x1FFFFFFF) (i32.const 0) (i32.const 500)))
+                (if (local.get $e) (then (return (i32.sub (i32.const 0) (local.get $e)))))"#
+            )
+        };
+        let write = alloc::format!(
+            r#"(module
+              (import "wasi_snapshot_preview1" "path_open" (func $open (param i32 i32 i32 i32 i32 i64 i64 i32 i32) (result i32)))
+              (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+              (memory (export "memory") 3)
+              (data (i32.const 64) "f.bin") (data (i32.const 100) "ab") (data (i32.const 200) "xyz")
+              (func (export "_start") (result i32) (local $e i32)
+                {}
+                (memory.fill (i32.const 0x10000) (i32.const 90) (i32.const 70000))
+                {iovs}
+                (local.set $e (call $write (i32.load (i32.const 500)) (i32.const 16) (i32.const 3) (i32.const 8)))
+                (if (local.get $e) (then (return (i32.sub (i32.const -1000) (local.get $e)))))
+                (i32.load (i32.const 8))))"#,
+            open(1)
+        );
+        let ctx = WasiCtx::deterministic([7; 32]).with_preopen(&s.0, "/s", fs::rights::READ_WRITE).expect("preopen");
+        let (_, r) = run_wasi(&write, ctx);
+        assert_eq!(i32_of(&r), 70_005, "the count written");
+        assert_eq!(std::fs::read(s.join("f.bin")).unwrap(), want, "the bytes, in iovec order");
+
+        // Read it back into the same three iovecs, asking for 70,015 bytes: the file ends at 70,005.
+        let read = alloc::format!(
+            r#"(module
+              (import "wasi_snapshot_preview1" "path_open" (func $open (param i32 i32 i32 i32 i32 i64 i64 i32 i32) (result i32)))
+              (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
+              (memory (export "memory") 3)
+              (data (i32.const 64) "f.bin")
+              (func (export "_start") (result i32) (local $e i32)
+                {}
+                {iovs}
+                (i32.store (i32.const 36) (i32.const 13))
+                (local.set $e (call $read (i32.load (i32.const 500)) (i32.const 16) (i32.const 3) (i32.const 8)))
+                (if (local.get $e) (then (return (i32.sub (i32.const -1000) (local.get $e)))))
+                (if (i32.ne (i32.load16_u (i32.const 100)) (i32.const 0x6261)) (then (return (i32.const -1))))
+                (if (i32.ne (i32.load8_u (i32.const 0x10000)) (i32.const 90)) (then (return (i32.const -2))))
+                (if (i32.ne (i32.load8_u (i32.const 0x2116F)) (i32.const 90)) (then (return (i32.const -3))))
+                (if (i32.ne (i32.load8_u (i32.const 202)) (i32.const 122)) (then (return (i32.const -4))))
+                (if (i32.ne (i32.load8_u (i32.const 203)) (i32.const 0)) (then (return (i32.const -5))))
+                (i32.load (i32.const 8))))"#,
+            open(0)
+        );
+        let ctx = WasiCtx::deterministic([7; 32]).with_preopen(&s.0, "/s", fs::rights::READ_ONLY).expect("preopen");
+        let (_, r) = run_wasi(&read, ctx);
+        assert_eq!(i32_of(&r), 70_005, "negative: an errno or a byte out of place (-1 ... -5)");
+    }
+
+    /// Review of 5.1.2 (hardening re-review): a guest path's length was the guest's, and a 900 MB path cost the
+    /// host ~6 GB outside `--max-memory`. A path longer than `fs::PATH_MAX` is now NAMETOOLONG before it is copied,
+    /// for `path_open` and for a symlink's target; one at the limit still reaches the walk; one outside memory is
+    /// still FAULT.
+    #[test]
+    fn a_path_longer_than_any_host_takes_is_nametoolong() {
+        let s = fs::Scratch::new("review-path");
+        let (max, over) = (fs::PATH_MAX, fs::PATH_MAX + 1);
+        let src = alloc::format!(
+            r#"(module
+              (import "wasi_snapshot_preview1" "path_open" (func $open (param i32 i32 i32 i32 i32 i64 i64 i32 i32) (result i32)))
+              (import "wasi_snapshot_preview1" "path_symlink" (func $symlink (param i32 i32 i32 i32 i32) (result i32)))
+              (memory (export "memory") 4)
+              (data (i32.const 0x3F100) "l")
+              (func $o (param $len i32) (result i32)
+                (call $open (i32.const 3) (i32.const 0) (i32.const 0) (local.get $len) (i32.const 0)
+                  (i64.const 0x1FFFFFFF) (i64.const 0x1FFFFFFF) (i32.const 0) (i32.const 0x3F000)))
+              (func (export "_start") (result i32) (local $e i32)
+                (memory.fill (i32.const 0) (i32.const 97) (i32.const {over}))
+                (local.set $e (call $o (i32.const {over})))
+                (if (i32.ne (local.get $e) (i32.const 37)) (then (return (i32.add (i32.const 1000) (local.get $e)))))
+                (local.set $e (call $o (i32.const {max})))
+                (if (i32.eq (local.get $e) (i32.const 37)) (then (return (i32.const 2000))))
+                (local.set $e (call $o (i32.const 0x7FFFFFFF)))
+                (if (i32.ne (local.get $e) (i32.const 21)) (then (return (i32.add (i32.const 3000) (local.get $e)))))
+                (local.set $e (call $symlink (i32.const 0) (i32.const {over}) (i32.const 3) (i32.const 0x3F100) (i32.const 1)))
+                (if (i32.ne (local.get $e) (i32.const 37)) (then (return (i32.add (i32.const 4000) (local.get $e)))))
+                (i32.const 0)))"#
+        );
+        let ctx = WasiCtx::deterministic([7; 32]).with_preopen(&s.0, "/s", fs::rights::READ_WRITE).expect("preopen");
+        let (_, r) = run_wasi(&src, ctx);
+        assert_eq!(i32_of(&r), 0, "1000 + errno: open over the limit; 2000: at the limit; 3000 + errno: wild; 4000 + errno: symlink");
+        assert!(!s.join("l").exists(), "the over-long symlink must not be planted");
+    }
+
+    /// Review of 5.1.2, H-F1's sibling on stdout / stderr: each iovec was one write to the sink (stderr is
+    /// unbuffered: one host write each) after a copy into a new `Vec`. 4,096 one-byte iovecs now reach the
+    /// embedder's writer as ONE write, in order; on 7444f14 they were 4,096 writes. A wild iovec anywhere is FAULT
+    /// with nothing written.
+    #[test]
+    fn small_stdio_iovecs_reach_the_writer_together() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Mutex};
+        struct Counting(Arc<AtomicUsize>, Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Counting {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                self.1.lock().unwrap().extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let src = r#"(module
+            (import "wasi_snapshot_preview1" "fd_write" (func $w (param i32 i32 i32 i32) (result i32)))
+            (memory 1)
+            (data (i32.const 60000) "abcd")
+            (func (export "_start") (result i32) (local $i i32) (local $e i32)
+              ;; a wild iovec last: FAULT, and nothing written
+              (i32.store (i32.const 0) (i32.const 60000)) (i32.store (i32.const 4) (i32.const 4))
+              (i32.store (i32.const 8) (i32.const 0xFFF0)) (i32.store (i32.const 12) (i32.const 64))
+              (local.set $e (call $w (i32.const 2) (i32.const 0) (i32.const 2) (i32.const 50000)))
+              (if (i32.ne (local.get $e) (i32.const 21)) (then (return (i32.sub (i32.const -1000) (local.get $e)))))
+              ;; 4,096 iovecs of one byte each, cycling through "abcd"
+              (loop $l
+                (i32.store (i32.mul (local.get $i) (i32.const 8))
+                  (i32.add (i32.const 60000) (i32.and (local.get $i) (i32.const 3))))
+                (i32.store (i32.add (i32.mul (local.get $i) (i32.const 8)) (i32.const 4)) (i32.const 1))
+                (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                (br_if $l (i32.lt_u (local.get $i) (i32.const 4096))))
+              (local.set $e (call $w (i32.const 2) (i32.const 0) (i32.const 4096) (i32.const 50000)))
+              (if (local.get $e) (then (return (i32.sub (i32.const -2000) (local.get $e)))))
+              (i32.load (i32.const 50000))))"#;
+        let (calls, seen) = (Arc::new(AtomicUsize::new(0)), Arc::new(Mutex::new(Vec::new())));
+        let ctx = WasiCtx::deterministic([0; 32]).with_stderr_writer(Box::new(Counting(calls.clone(), seen.clone())));
+        let (_, r) = run_wasi(src, ctx);
+        assert_eq!(i32_of(&r), 4096, "the count (-1000 - e: the wild call; -2000 - e: the 4,096)");
+        assert_eq!(*seen.lock().unwrap(), b"abcd".repeat(1024), "the bytes, in order, and none from the FAULT");
+        assert_eq!(calls.load(Ordering::Relaxed), 1, "writes the 4,096 iovecs took");
     }
 
     #[test]

@@ -2235,7 +2235,7 @@ impl Store {
                 .filter(|&t| t <= self.pools.limits.max_memory_bytes)
                 .ok_or(Trap::MemoryLimitExceeded)?;
             memories.push(Memory {
-                bytes: zeroed_or_refuse(nbytes)?,
+                bytes: zeroed_or_refuse(nbytes, Trap::MemoryLimitExceeded)?,
                 max: mt.limits.max,
                 is64: mt.limits.is64,
                 shared: mt.limits.shared,
@@ -4402,7 +4402,7 @@ fn run(
                     let len = frame.pop_i32() as u32 as usize;
                     let init = pack_field(f.storage, frame.pop());
                     gc_admit(store, gc_object_bytes(ctx.module, ti, len))?;
-                    let data = filled_array(&mut store.wide_hosts, f.storage, len, init);
+                    let data = filled_array(&mut store.wide_hosts, f.storage, len, init)?;
                     let r = alloc_object(store, ctx.module, ctx.inst, ti, len, data)?;
                     frame.push(r);
                     pc += 1;
@@ -4414,7 +4414,7 @@ fn run(
                     let f = ctx.module.array_field(ti).ok_or(Trap::UndefinedType)?;
                     let len = frame.pop_i32() as u32 as usize;
                     gc_admit(store, gc_object_bytes(ctx.module, ti, len))?;
-                    let data = filled_array(&mut store.wide_hosts, f.storage, len, default_field(f.storage));
+                    let data = filled_array(&mut store.wide_hosts, f.storage, len, default_field(f.storage))?;
                     let r = alloc_object(store, ctx.module, ctx.inst, ti, len, data)?;
                     frame.push(r);
                     pc += 1;
@@ -4903,9 +4903,11 @@ fn reserve_frame(locals: &mut Vec<Value>, vstack: &mut Vec<Value>, labels: &mut 
 /// (letter C66, H1: `vec![0; n]` aborted the process instead). The probe is a fallible reservation, freed at
 /// once, because safe Rust has no fallible ZEROED allocation; `vec![0; n]` then keeps the allocator's
 /// demand-zero pages, so a large memory is not written to. It runs on one thread, between nothing else.
-fn zeroed_or_refuse(n: usize) -> Result<Vec<u8>> {
+/// `refuse` is the trap for what is being built: `MemoryLimitExceeded` for a memory, `GcHeapExhausted` for a GC
+/// array's elements (review of 5.1.2, H-F2: a guest-sized array, admitted by `max_gc_bytes`, aborted the same way).
+fn zeroed_or_refuse(n: usize, refuse: Trap) -> Result<Vec<u8>> {
     let mut probe: Vec<u8> = Vec::new();
-    probe.try_reserve_exact(n).map_err(|_| Trap::MemoryLimitExceeded)?;
+    probe.try_reserve_exact(n).map_err(|_| refuse)?;
     drop(probe);
     Ok(vec![0u8; n])
 }
@@ -5057,7 +5059,11 @@ fn exec_array_new_seg(
         }
         // a numeric element is stored as the segment holds it: little-endian, its declared width
         gc_admit(store, gc_object_bytes(ctx.module, type_index, n))?;
-        bytes[off..end].into()
+        // Reserved fallibly (review of 5.1.2, H-F2): `.into()` aborted where the host could not give the copy.
+        let mut data: Vec<u8> = Vec::new();
+        data.try_reserve_exact(end - off).map_err(|_| Trap::GcHeapExhausted)?;
+        data.extend_from_slice(&bytes[off..end]);
+        data.into_boxed_slice()
     } else {
         let vals = elem_segment_values(ctx, store, seg)?;
         let end = off.checked_add(n).ok_or(Trap::TableOutOfBounds)?;
@@ -5066,7 +5072,7 @@ fn exec_array_new_seg(
         }
         let vals = vals.range(off, end);
         gc_admit(store, gc_object_bytes(ctx.module, type_index, n))?;
-        let mut data = alloc::vec![0u8; n * w];
+        let mut data = zeroed_or_refuse(n.checked_mul(w).ok_or(Trap::GcHeapExhausted)?, Trap::GcHeapExhausted)?;
         for (chunk, &v) in data.chunks_exact_mut(w).zip(&vals) {
             write_slot(chunk, f.storage, pack_field(f.storage, v), &mut store.wide_hosts);
         }
@@ -5316,7 +5322,7 @@ fn alloc_values(store: &mut Pools, module: &Module, owner: usize, type_index: u3
         Some(crate::module::CompType::Array(f)) => {
             let w = gc_storage_bytes(f.storage);
             gc_admit(store, gc_object_bytes(module, type_index, vals.len()))?;
-            let mut data = alloc::vec![0u8; vals.len() * w];
+            let mut data = zeroed_or_refuse(vals.len().saturating_mul(w), Trap::GcHeapExhausted)?;
             for (chunk, &v) in data.chunks_exact_mut(w).zip(vals) {
                 write_slot(chunk, f.storage, v, &mut store.wide_hosts);
             }
@@ -5330,14 +5336,25 @@ fn alloc_values(store: &mut Pools, module: &Module, owner: usize, type_index: u3
 /// encoded once and repeated, so a guest-sized `array.new` never holds a 16-byte `Value` per element. The
 /// caller has admitted the size ([`gc_admit`]), which bounds `len × width`.
 #[inline(never)]
-fn filled_array(wide: &mut WideHosts, storage: StorageType, len: usize, v: Value) -> Box<[u8]> {
+fn filled_array(wide: &mut WideHosts, storage: StorageType, len: usize, v: Value) -> Result<Box<[u8]>> {
     let w = gc_storage_bytes(storage);
     let mut one = [0u8; 16];
     write_slot(&mut one[..w], storage, v, wide);
+    let total = len.checked_mul(w).ok_or(Trap::GcHeapExhausted)?;
     if one[..w].iter().all(|&b| b == 0) {
-        return alloc::vec![0u8; len * w].into_boxed_slice();
+        return Ok(zeroed_or_refuse(total, Trap::GcHeapExhausted)?.into_boxed_slice());
     }
-    one[..w].repeat(len).into_boxed_slice()
+    // Reserved fallibly, then filled by doubling (what `repeat` did, infallibly): review of 5.1.2, H-F2.
+    let mut data: Vec<u8> = Vec::new();
+    data.try_reserve_exact(total).map_err(|_| Trap::GcHeapExhausted)?;
+    if total > 0 {
+        data.extend_from_slice(&one[..w]);
+        while data.len() < total {
+            let k = (total - data.len()).min(data.len());
+            data.extend_from_within(..k);
+        }
+    }
+    Ok(data.into_boxed_slice())
 }
 
 /// The storage type a descriptor slot is read and written as: a reference in the `any` hierarchy (a
@@ -7620,7 +7637,7 @@ fn eval_const_expr(
                         let n = as_i32(stack.pop().ok_or(Trap::ConstantExpr)?) as u32 as usize;
                         let init = pack_field(f.storage, stack.pop().ok_or(Trap::ConstantExpr)?);
                         gc_admit(pools, gc_object_bytes(module, ti, n))?;
-                        let data = filled_array(&mut pools.wide_hosts, f.storage, n, init);
+                        let data = filled_array(&mut pools.wide_hosts, f.storage, n, init)?;
                         let v = alloc_object(pools, module, inst, ti, n, data)?;
                         stack.push(v);
                     }
@@ -7630,7 +7647,7 @@ fn eval_const_expr(
                         let f = module.array_field(ti).ok_or(Trap::UndefinedType)?;
                         let n = as_i32(stack.pop().ok_or(Trap::ConstantExpr)?) as u32 as usize;
                         gc_admit(pools, gc_object_bytes(module, ti, n))?;
-                        let data = filled_array(&mut pools.wide_hosts, f.storage, n, default_field(f.storage));
+                        let data = filled_array(&mut pools.wide_hosts, f.storage, n, default_field(f.storage))?;
                         let v = alloc_object(pools, module, inst, ti, n, data)?;
                         stack.push(v);
                     }
@@ -10606,6 +10623,50 @@ mod backtrace_tests {
         let mut store = Store::with_limits(unlimited());
         let r = store.instantiate(decode(&bytes).unwrap(), Imports::default());
         assert_eq!(r.err(), Some(Trap::TableLimitExceeded));
+    }
+
+    /// Review of 5.1.2, H-F2: a guest-sized GC array, admitted by `max_gc_bytes`, aborted the process where the
+    /// host could not give it (`vec![0; n]`). With the ceiling raised past the host, a 2^32 - 1 element v128 array
+    /// (~64 GB) is `GcHeapExhausted`, or, on a host that overcommits, granted as untouched zero pages: what is
+    /// tested is that the process survives. On 7444f14 it aborted this test binary where the host refused.
+    #[test]
+    fn a_gc_array_the_host_cannot_allocate_is_refused_not_an_abort() {
+        let unlimited = || ResourceLimits { max_gc_bytes: usize::MAX, ..ResourceLimits::default() };
+        let bytes = crate::wat::assemble(
+            br#"(module (type $a (array (mut v128)))
+                  (func (export "f") (result i32) (array.len (array.new_default $a (i32.const -1)))))"#,
+        )
+        .unwrap();
+        let mut store = Store::with_limits(unlimited());
+        let id = store.instantiate(decode(&bytes).unwrap(), Imports::default()).unwrap();
+        let f = func_index(&store, id, "f");
+        let r = store.invoke_index(id, f, &[]);
+        assert!(matches!(&r, Ok(v) if as_i32(v[0]) == -1) || r == Err(Trap::GcHeapExhausted), "{r:?}");
+
+        // A u32 length cannot ask for more than ~64 GB, which a host with a large page file grants (this test's
+        // first half passed on 7444f14 on win-x64). The builder itself, asked for what no host can reserve, must
+        // refuse by name: on 7444f14 both paths aborted the process ("memory allocation of … bytes failed").
+        let mut pools = Pools::default();
+        let v128 = StorageType::Val(crate::types::ValType::V128);
+        for init in [0 as Value, 1 as Value] {
+            let r = filled_array(&mut pools.wide_hosts, v128, usize::MAX / 32, init);
+            assert_eq!(r.err(), Some(Trap::GcHeapExhausted), "init {init}");
+        }
+    }
+
+    /// Letter C66, H3, the frame half (review B-F2): a frame the host cannot give is "call stack exhausted", not
+    /// an abort. Validation caps a body at 50,000 locals (~800 KB), which every test host gives, so the module
+    /// path cannot reach the refusal: this drives `reserve_frame` itself with a count no host can reserve, then
+    /// checks an ordinary frame gets the capacity `call_function` relies on (its `resize` then cannot allocate).
+    #[test]
+    fn a_frame_the_host_cannot_allocate_is_call_stack_exhausted() {
+        let (mut locals, mut vstack, mut labels) = (Vec::new(), Vec::new(), Vec::new());
+        assert_eq!(
+            reserve_frame(&mut locals, &mut vstack, &mut labels, usize::MAX / 32),
+            Err(Trap::CallStackExhausted)
+        );
+        reserve_frame(&mut locals, &mut vstack, &mut labels, 100).unwrap();
+        assert!(locals.capacity() >= 100 && vstack.capacity() >= FIRST_STACK_SLOTS && labels.capacity() >= FIRST_LABELS);
     }
 
     /// W16 item 5: each superinstruction pattern gives what its ops give one by one, and is in fact fused

@@ -684,9 +684,20 @@ fn ret(results: &mut [Value], code: i32) -> Result<(), Trap> {
     Ok(())
 }
 
-/// Read a guest path (pointer + length, not NUL-terminated).
-fn read_path(c: &Caller<'_>, ptr: u32, len: u32) -> Option<Vec<u8>> {
-    Some(c.read(MEM, u64::from(ptr), len as usize)?.to_vec())
+/// The longest guest path, in bytes, that a `path_*` call copies: 128 KiB, more than any host accepts (Windows
+/// takes 32,767 UTF-16 units, at most ~96 KiB of UTF-8; Linux and macOS far less), so no path a host could open is
+/// refused. Review of 5.1.2: the length was the guest's, and a 900 MB path cost the host ~6 GB, outside
+/// `--max-memory`, by its copy and its split into components; on a smaller host that is an abort.
+pub(crate) const PATH_MAX: usize = 128 * 1024;
+
+/// Read a guest path (pointer + length, not NUL-terminated): FAULT if it is not in guest memory, NAMETOOLONG if
+/// it is longer than [`PATH_MAX`], before anything is copied.
+fn read_path(c: &Caller<'_>, ptr: u32, len: u32) -> Result<Vec<u8>, i32> {
+    let path = c.read(MEM, u64::from(ptr), len as usize).ok_or(err::FAULT)?;
+    if path.len() > PATH_MAX {
+        return Err(err::NAMETOOLONG);
+    }
+    Ok(path.to_vec())
 }
 
 /// Look up a directory fd and confirm it carries `need`, then read the guest path.
@@ -711,9 +722,7 @@ fn resolve(
     if need != 0 && d.rights_base & need != need {
         return Err(err::NOTCAPABLE);
     }
-    let Some(path) = read_path(c, ptr, len) else {
-        return Err(err::FAULT);
-    };
+    let path = read_path(c, ptr, len)?;
     let sandbox = table.root(fd).ok_or(err::NOTCAPABLE)?;
     walk_beneath(&d.host, sandbox, &path, follow_final)
 }
@@ -979,6 +988,11 @@ pub fn fd_read_file(
     if f.rights_base & rights::FD_READ == 0 {
         return ret(results, err::NOTCAPABLE);
     }
+    // Every buffer is checked against guest memory BEFORE anything is read or the position moved (letter C66, H1):
+    // one the guest does not have is FAULT, and the file is not read at all.
+    if vecs.iter().any(|&(ptr, len)| c.write(MEM, u64::from(ptr), len as usize).is_none()) {
+        return ret(results, err::FAULT);
+    }
     // Positional I/O without a platform extension: save the cursor, move, restore. Doing it
     // by hand keeps this portable and dependency-free, and preview 1 is single-threaded here
     // so nothing can observe the intermediate position.
@@ -994,56 +1008,113 @@ pub fn fd_read_file(
         && let Err(e) = f.file.seek(SeekFrom::Start(off)) {
             return ret(results, errno_for(&e));
         }
-    let mut total: u32 = 0;
+    // The bytes go straight into guest memory: an iovec of `BOUNCE` bytes or more is read into itself, and a run of
+    // smaller ones shares one read through a `BOUNCE`-byte buffer (review of 5.1.2, B-F1: each iovec had its own
+    // host `Vec`, all kept to the end, so N iovecs over one guest buffer held N times it; H-F1: a `read` per iovec).
+    // As `readv`: the call ends at end of file or at the first short read; an error after some bytes is the count.
+    let mut total = 0usize;
     let mut failed = None;
-    let mut chunks: Vec<(u32, Vec<u8>)> = Vec::new();
+    let mut bounce: Vec<u8> = Vec::new();
+    let mut run: Vec<(u32, usize)> = Vec::new();
+    let mut asked = 0usize;
+    let mut go = true;
     for (ptr, len) in vecs {
-        // ⚠️ An EMPTY iovec is not end-of-file. `read` into a zero-length buffer returns `Ok(0)`,
-        // which this loop read as EOF and stopped — so `fd_read` reported 0 bytes on a perfectly
-        // readable file whenever the guest's first iovec happened to be empty. Skip it instead.
+        // The count is a WASI `size` (u32): what may be read stops there rather than wrap.
+        let len = (len as usize).min(u32::MAX as usize - asked);
+        asked += len;
         if len == 0 {
-            continue;
+            continue; // an EMPTY iovec is not end of file (it read as one before 2026-08)
         }
-        // The guest's buffer is checked BEFORE anything is allocated for it (letter C66, H1): a 4 GiB iovec
-        // from a one-page guest allocated 4 GiB here, and aborted the host when that failed. A buffer the
-        // guest does not have is FAULT, and nothing is read from the file.
-        if c.write(MEM, u64::from(ptr), len as usize).is_none() {
-            failed = Some(err::FAULT);
-            break;
-        }
-        let mut buf = alloc::vec![0u8; len as usize];
-        match f.file.read(&mut buf) {
-            Ok(0) => break,
-            Ok(k) => {
-                buf.truncate(k);
-                total = total.saturating_add(k as u32);
-                chunks.push((ptr, buf));
-                if k < len as usize {
-                    break;
-                }
-            }
-            Err(e) => {
-                failed = Some(errno_for(&e));
+        let run_bytes: usize = run.iter().map(|&(_, l)| l).sum();
+        if len >= BOUNCE || run_bytes + len > BOUNCE || run.len() == RUN_MAX {
+            go = read_run(&mut f.file, c, &mut run, &mut bounce, &mut total, &mut failed);
+            if !go {
                 break;
             }
         }
+        if len >= BOUNCE {
+            let Some(dst) = c.write(MEM, u64::from(ptr), len) else {
+                break; // checked above
+            };
+            go = io_step(f.file.read(dst), len, &mut total, &mut failed);
+            if !go {
+                break;
+            }
+        } else {
+            run.push((ptr, len));
+        }
+    }
+    if go {
+        read_run(&mut f.file, c, &mut run, &mut bounce, &mut total, &mut failed);
     }
     if let (Some(p), Some(_)) = (saved, at) {
         let _ = f.file.seek(SeekFrom::Start(p));
     }
     if let Some(e) = failed {
-        return ret(results, e);
+        return ret(results, errno_for(&e));
     }
-    for (ptr, buf) in chunks {
-        let Some(dst) = c.write(MEM, u64::from(ptr), buf.len()) else {
-            return ret(results, err::FAULT);
-        };
-        dst.copy_from_slice(&buf);
-    }
-    if write_u32(c, out, total).is_none() {
+    if write_u32(c, out, total as u32).is_none() {
         return ret(results, err::FAULT);
     }
     ret(results, err::SUCCESS)
+}
+
+/// File I/O moves a run of small iovecs through one buffer of this many bytes, so neither the host memory nor the
+/// number of host calls grows with the iovec count; an iovec this large or larger goes straight to guest memory.
+pub(crate) const BOUNCE: usize = 64 * 1024;
+/// …and a run holds at most this many iovecs, so its list stays small however short they are.
+const RUN_MAX: usize = 1024;
+
+/// One host `read` or `write` that was asked for `want` bytes: adds what moved to `total`. False when the call ends
+/// here, as `readv` / `writev` end: a short count or end of file, or an error, which is the call's errno only when
+/// nothing has moved yet (after some bytes, the count is the answer).
+fn io_step(r: std::io::Result<usize>, want: usize, total: &mut usize, failed: &mut Option<std::io::Error>) -> bool {
+    match r {
+        Ok(k) => {
+            *total += k;
+            k == want && k > 0
+        }
+        Err(e) => {
+            if *total == 0 {
+                *failed = Some(e);
+            }
+            false
+        }
+    }
+}
+
+/// Read a run of small iovecs with ONE `read` into `bounce`, then copy what arrived into each in order. Empties
+/// `run`; false when the call ends here (see [`io_step`]).
+fn read_run(
+    file: &mut std::fs::File,
+    c: &mut Caller<'_>,
+    run: &mut Vec<(u32, usize)>,
+    bounce: &mut Vec<u8>,
+    total: &mut usize,
+    failed: &mut Option<std::io::Error>,
+) -> bool {
+    use std::io::Read;
+    let want: usize = run.iter().map(|&(_, l)| l).sum();
+    if want == 0 {
+        return true;
+    }
+    bounce.clear();
+    bounce.resize(want, 0);
+    let before = *total;
+    let go = io_step(file.read(bounce), want, total, failed);
+    let mut got = &bounce[..*total - before];
+    for &(ptr, len) in run.iter() {
+        if got.is_empty() {
+            break;
+        }
+        let k = len.min(got.len());
+        if let Some(dst) = c.write(MEM, u64::from(ptr), k) {
+            dst.copy_from_slice(&got[..k]);
+        }
+        got = &got[k..];
+    }
+    run.clear();
+    go
 }
 
 /// `fd_write` / `fd_pwrite` on a real file.
@@ -1065,9 +1136,9 @@ pub fn fd_write_file(
         return ret(results, err::FAULT);
     };
     // Every iovec is checked against guest memory BEFORE anything is written, so a wild one is FAULT with the
-    // file untouched. The bytes are then written from guest memory one iovec at a time, as stdout and stderr
-    // are: they were gathered into one buffer first (letter C66, H4), so N iovecs over the same 1 MiB made the
-    // host allocate N MiB, outside every budget (100,000 of them asked for 100 GiB and aborted the process).
+    // file untouched. The bytes then go to the file through at most a `BOUNCE`-byte buffer: they were gathered
+    // into one buffer first (letter C66, H4), so N iovecs over the same 1 MiB made the host allocate N MiB,
+    // outside every budget (100,000 of them asked for 100 GiB and aborted the process).
     if vecs.iter().any(|&(ptr, len)| c.read(MEM, u64::from(ptr), len as usize).is_none()) {
         return ret(results, err::FAULT);
     }
@@ -1093,31 +1164,43 @@ pub fn fd_write_file(
         && let Err(e) = f.file.seek(SeekFrom::End(0)) {
             return ret(results, errno_for(&e));
         }
-    // One `write` an iovec, as `writev` reports: a short write or an error after some bytes ends the call with
-    // the count so far, and an error before any byte is the call's errno. The count is a WASI `size` (u32), so
-    // the call stops at u32::MAX bytes rather than report a wrapped number.
-    let mut total: usize = 0;
+    // An iovec of `BOUNCE` bytes or more is written straight from guest memory; a run of smaller ones is copied into
+    // one `BOUNCE`-byte buffer and written with one `write` (review of 5.1.2, H-F1: a `write` per iovec let 16 M
+    // one-byte iovecs hold one call for 22 s). As `writev`: a short write or an error after some bytes ends the
+    // call with the count so far; an error before any byte is the call's errno.
+    let mut total = 0usize;
     let mut failed = None;
+    let mut bounce: Vec<u8> = Vec::new();
+    let mut asked = 0usize;
+    let mut go = true;
     for (ptr, len) in vecs {
-        let room = (u32::MAX as usize).saturating_sub(total);
-        let len = (len as usize).min(room);
+        // The count is a WASI `size` (u32): what may be written stops there rather than wrap.
+        let len = (len as usize).min(u32::MAX as usize - asked);
+        asked += len;
+        if len == 0 {
+            continue;
+        }
         let Some(b) = c.read(MEM, u64::from(ptr), len) else {
-            break; // checked above; unreachable while this call holds the memory
+            break; // checked above
         };
-        match f.file.write(b) {
-            Ok(k) => {
-                total += k;
-                if k < len || total == u32::MAX as usize {
-                    break;
-                }
-            }
-            Err(e) => {
-                if total == 0 {
-                    failed = Some(e);
-                }
+        if len >= BOUNCE || bounce.len() + len > BOUNCE {
+            go = bounce.is_empty() || io_step(f.file.write(&bounce), bounce.len(), &mut total, &mut failed);
+            bounce.clear();
+            if !go {
                 break;
             }
         }
+        if len >= BOUNCE {
+            go = io_step(f.file.write(b), len, &mut total, &mut failed);
+            if !go {
+                break;
+            }
+        } else {
+            bounce.extend_from_slice(b);
+        }
+    }
+    if go && !bounce.is_empty() {
+        io_step(f.file.write(&bounce), bounce.len(), &mut total, &mut failed);
     }
     if let (Some(p), Some(_)) = (saved, at) {
         let _ = f.file.seek(SeekFrom::Start(p));
@@ -1522,8 +1605,9 @@ pub fn path_symlink(
     let (old_ptr, old_len) = (arg(args, 0) as u32, arg(args, 1) as u32);
     let fd = arg(args, 2);
     let (new_ptr, new_len) = (arg(args, 3) as u32, arg(args, 4) as u32);
-    let Some(target) = read_path(c, old_ptr, old_len) else {
-        return ret(results, err::FAULT);
+    let target = match read_path(c, old_ptr, old_len) {
+        Ok(t) => t,
+        Err(e) => return ret(results, e),
     };
     // Refuse to *plant* an escaping link, even though the walk would contain it at follow
     // time. See `escapes_relative` for why this is a separate obligation.

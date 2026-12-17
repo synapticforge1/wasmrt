@@ -1,6 +1,6 @@
 # open-work.md — the open items, and nothing else
 
-Every item still to do, one per entry. Last verified: 2026-12-17 (after `17d0f22`: C66 H3 / H4 fixed, unreleased). Done items leave this file for
+Every item still to do, one per entry. Last verified: 2026-12-17 (the 5.1.2 review's fixes, branch `review-5.1.2`). Done items leave this file for
 `archive/` (the file up to 2026-11-23, and items closed since: [archive/open-work-to-2026-11-23.md](archive/open-work-to-2026-11-23.md));
 where the project stands: [STATE.md](STATE.md); each release's record: [release.md](release.md).
 
@@ -70,5 +70,6 @@ below-floor notes; 5.1.1 (the same day) only the checked release script (release
   it. All answered; rsxtk closes the letter once it verifies the release. Addendum 2 (12-17, rsxtk on 5.1.1): S1, H2,
   H1 (memories) verified; H3 (tables, frames abort) and H4 (file writes gathered) fixed in the tree (owner, 12-17:
   "go ahead"), tests `a_table_the_host_cannot_allocate_is_refused_not_an_abort` and `file_write_streams.rs` fail
-  on 5.1.1; the table-entry accounting kept at 8 and written as contract v53 (owner). Unreleased; answer C66
+  on 5.1.1; the table-entry accounting kept at 8 and written as contract v53 (owner). The 5.1.2 review added
+  bounded file reads and stdio writes, fallible GC arrays and a 128 KiB path cap (branch `review-5.1.2`). Unreleased; answer C66
   with the version. Residual: a running frame's operand stack past its first 4 slots grows infallibly.

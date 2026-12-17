@@ -121,6 +121,9 @@ sections below are moved verbatim.
   iovecs [0, 4, 4] over `abcdefghij` wasmrt reads 4 (`abcd`), as wasmtime does; wazmrt reads 8. Both are valid
   WASI (a read may return less than asked). wasmrt's choice: a second read would block an interactive guest
   that already has its line (`wasi/mod.rs` `fd_read_live_stdin`). Relayed with the growth ceilings in letter C58.
+- 🆕 **2026-12-17 (review of 5.1.2): a guest path over 128 KiB is `NAMETOOLONG` (37) before it is copied** (`wasi/fs.rs`
+  `PATH_MAX`). Not checked against wazmrt, which may copy it and fail later with another errno; no host opens such a
+  path, so only the errno can differ. Tell wazmrt with the next contract mirror.
 - 🆕 **2026-12-02 (C62 follow-up, owner: "follow suit"): a subtype may GAIN a descriptor its supertype lacks — the
   spec suite's verdict, not wasm-tools'.** `proposals/custom-descriptors/descriptors.wast` asserts
   `(rec (type $A (sub (struct))) (type $B (sub $A (descriptor $B.desc) (struct))) (type $B.desc (sub (describes $B) (struct))))`

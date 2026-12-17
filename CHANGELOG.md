@@ -28,14 +28,29 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
   capacity of its operand stack and labels, are reserved fallibly; the call fails with "call stack exhausted", as
   one past the budget does. Past that first capacity, a running frame's operand stack still grows infallibly: its
   own validated code bounds it.
-- **`fd_write` / `fd_pwrite` to a file writes one iovec at a time** (C66, H4). It gathered every iovec into one
-  host buffer first, outside every budget: a one-page guest passing 100,000 iovecs of 1 MiB made the host ask for
-  100 GiB and abort. A wild iovec anywhere in the list is still `FAULT` with nothing written; a short write ends
-  the call with the count so far, as `writev` does.
+- **`fd_write` / `fd_pwrite` to a file no longer gathers every iovec into one host buffer** (C66, H4). That buffer
+  was outside every budget: a one-page guest passing 100,000 iovecs of 1 MiB made the host ask for 100 GiB and
+  abort. Small iovecs now go out together through one 64 KiB buffer, and a large one straight from guest memory, so
+  neither the host's memory nor its number of writes grows with the iovec count (16 M one-byte iovecs: 44 s on
+  5.1.1's per-iovec path in review, 0.35 s now). A wild iovec anywhere in the list is still `FAULT` with nothing
+  written; a short write ends the call with the count so far, as `writev` does.
+- **`fd_read` / `fd_pread` on a file no longer holds a host buffer per iovec** (review). Each iovec had its own,
+  all kept to the end of the call, so N iovecs over one guest buffer held N times it. Reads now take the same
+  bounded path as writes, and every iovec is checked before anything is read.
+- **A write to stdout or stderr is a few host writes, not one per iovec** (review). stderr is unbuffered, so each
+  iovec was a host write. Small iovecs now go out together. A wild iovec anywhere is now `FAULT` with nothing
+  written; before, the iovecs ahead of it were written first.
+- **A GC array or `random_get` the host cannot allocate no longer aborts the process** (review, the class of C66
+  H3). `array.new`, `array.new_default`, `array.new_data`, `array.new_elem` and `array.new_fixed` reserve fallibly
+  and fail with `GcHeapExhausted`; `random_get` fills guest memory directly, with no host buffer of its own.
+- **A guest path longer than 128 KiB is `NAMETOOLONG` before it is copied** (review). Its length was the guest's:
+  a 900 MB path cost the host about 6 GB outside `--max-memory`, by its copy and its split into components, and a
+  smaller host aborted. No host accepts a path that long (Windows takes 32,767 UTF-16 units), so no path that
+  could open is refused. Applies to every `path_*` call and to a symlink's target.
 
 ### Documented
 
-- **A table entry's 8 bytes against `--max-memory` are a fixed cost agreed with wazmrt** (contract v53). wasmrt
+- **A table entry's 8 bytes against `--max-memory` are a fixed cost agreed with wazmrt** (contract v43; v53 says it is notional). wasmrt
   stores an entry in 16, so a very large table holds up to twice what it is charged; with deep call stacks on top,
   an instance can hold about 3 × `--max-memory`.
 

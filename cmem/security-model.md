@@ -146,8 +146,12 @@ Both are **new capability wazmrt does not have**, and both are enforced where th
   refusal. 🔁 **Superseded (letter C66):** since 5.1.0 (H1) a memory is probed with a fallible reservation, so
   instantiation fails with `MemoryLimitExceeded` and `memory.grow` returns -1 (lazy zeroing kept: the probe is
   freed and `vec![0; n]` follows); in the tree after 5.1.1 (H3) a table likewise (`TableLimitExceeded` / -1), and a
-  call frame's locals plus the first 4 slots of its operand stack and labels (→ "call stack exhausted"); a file
-  write streams its iovecs (H4) instead of gathering them. Left, recorded: a host that overcommits can still fail
+  call frame's locals plus the first 4 slots of its operand stack and labels (→ "call stack exhausted"), and every
+  guest-sized GC array (→ `GcHeapExhausted`, review of 5.1.2); file reads and writes and stdio writes move small
+  iovecs through one 64 KiB buffer and large ones straight to or from guest memory (H4 and the review), so neither
+  host memory nor host calls grow with the iovec count; `random_get` fills guest memory directly; a guest path over 128 KiB is NAMETOOLONG before it is copied (review: a
+  900 MB path cost the host ~6 GB). Left, recorded: the iovec list itself is copied (8 bytes an entry, at most the
+  guest memory it lies in); a host that overcommits can still fail
   while the zeros are written; a running frame's operand stack past 4 slots grows infallibly (bounded by its
   validated code). Reachable only by raising a ceiling or a small host; the defaults fit. A guest's stdin is empty unless the embedder grants it
   (`WasiCtx::inherit_stdin`, C56; the CLI's `wasi` mode does, like stdout and stderr). The iteration

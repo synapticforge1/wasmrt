@@ -1,7 +1,7 @@
 # STATE: wasmrt
 
-Updated: 2026-12-17: C66 addendum 2 (rsxtk on 5.1.1): H3 (tables, frames) and H4 (file writes) fixed in the
-tree, unreleased; contract v53 (a table entry's 8 bytes are notional). Before: 5.1.1 released, tag `v5.1.1` on `ef636ea`
+Updated: 2026-12-17: the 5.1.2 review over `v5.1.1..7444f14`: fixes committed on the LOCAL branch `review-5.1.2`;
+re-review 2 EMPTY in all five; next, the full suite on win-x64 and linux-x64. Before: C66 H3 / H4 fixed, contract v53
 
 ## Version
 - Released: 5.1.1 on 2026-12-17 (UTC); tag `v5.1.1` on `ef636ea`, crates.io ×3, run `50147788520`; read back as a
@@ -28,8 +28,10 @@ tree, unreleased; contract v53 (a table entry's 8 bytes are notional). Before: 5
 ## Review
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md.
   Earlier reviews (W12, W13, 5.0.0, 5.0.2) are in release.md and review-issues.md.
-- NOT YET REVIEWED: `v5.1.1..HEAD` (12-17: W16 item 6's scope, H49's headers, C66 H3 / H4 in `1983a77`, contract
-  v53); the next release needs a complete "review" over it first (`release.ts` refuses without one)
+- The 5.1.2 review over `v5.1.1..7444f14` (W16 item 6's scope, H49's headers, C66 H3 / H4, contract v53), branch
+  `review-5.1.2`: B-F1, B-F2, H-F1, H-F2 (bounded file and stdio iovec paths; GC arrays and `random_get` fallible),
+  then HR-F1 (guest path capped at 128 KiB, NAMETOOLONG); re-review 2 EMPTY in all five. NOT COMPLETE: the full
+  suite on win-x64 and linux-x64 (test clone), then `Review complete:`; then merge to main (owner's word)
 - The 5.1.0 review over `v5.0.3..6b71169`: B1, B2, H1-H4, N1, F1 (contract v52), then R1 at release (release.md);
   full suite PASSED on both (gate 24 / 24, 685 and 687 / 0 / 1). `Review complete: 4f7401a`
 - The review of `4f7401a..6bf1543` (12-17; bump, surface, memory): four classes empty; hardening H1 (`release.ts`'s
@@ -38,9 +40,8 @@ tree, unreleased; contract v53 (a table entry's 8 bytes are notional). Before: 5
   24 / 24, 665 / 0 / 1). `Review complete: a837887`
 
 ## Next
-1. C66 H3 / H4 (owner, 12-17: "go ahead"): fixed in the tree with tests that fail on 5.1.1; next, a review and a PATCH
-   release, then answer C66 with the version. Below the floor (open-work.md): the `main.rs` comments on a closed
-   stdout; WSL `~/rt` to remove. rsxtk re-measures and closes C65
+1. C66 H3 / H4: reviewed (above); next the full suite on both, merge, a PATCH release, answer C66 with the version.
+   Below the floor (open-work.md): `main.rs` comments on a closed stdout; WSL `~/rt`. rsxtk closes C65
 2. W18, WASI preview 0 and 1 complete (open-work.md)
 3. Then W16 item 6's spike (owner, 12-17: after W18; go on at 1.5x or better; design-w16-register-machine.md §7);
    then W19's next levers (loaders.md). C64: wazmrt mirrors v48-v53, builds v49-v51, notes v52 and v53 (v53, 12-17: a table entry's 8 bytes are notional, record-only); then wasmrt closes it
