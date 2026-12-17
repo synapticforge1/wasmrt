@@ -19,6 +19,26 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ## [Unreleased]
 
+### Fixed
+
+- **A table the host cannot allocate no longer aborts the process** (letter C66, H3, found by rsxtk on 5.1.1). 5.1.0
+  made memories fallible but not tables: with ceilings above what the host has free, `table.grow` now returns -1
+  and instantiating the table fails with `TableLimitExceeded`; both aborted with "memory allocation of … failed".
+- **A call frame the host cannot allocate traps instead of aborting** (C66, H3). A frame's locals, and the first
+  capacity of its operand stack and labels, are reserved fallibly; the call fails with "call stack exhausted", as
+  one past the budget does. Past that first capacity, a running frame's operand stack still grows infallibly: its
+  own validated code bounds it.
+- **`fd_write` / `fd_pwrite` to a file writes one iovec at a time** (C66, H4). It gathered every iovec into one
+  host buffer first, outside every budget: a one-page guest passing 100,000 iovecs of 1 MiB made the host ask for
+  100 GiB and abort. A wild iovec anywhere in the list is still `FAULT` with nothing written; a short write ends
+  the call with the count so far, as `writev` does.
+
+### Documented
+
+- **A table entry's 8 bytes against `--max-memory` are a fixed cost agreed with wazmrt** (contract v53). wasmrt
+  stores an entry in 16, so a very large table holds up to twice what it is charged; with deep call stacks on top,
+  an instance can hold about 3 × `--max-memory`.
+
 ## [5.1.1] — 2026-12-17 — the release script checks its package list
 
 Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)

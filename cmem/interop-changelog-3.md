@@ -1,7 +1,27 @@
 <!-- Part of the wasmrt ⇄ wazmrt swappability contract (interop.md is its entry point and holds the CONTRACT VERSION).
      Split from the one file on 2026-11-25 by moving each section verbatim (owner: "perform the work on W3"). -->
-# interop — §6 Change log, v14 to v1 (continued)
+# interop — §6 Change log, v15 to v1 (continued)
 
+- **15** ⏳
+  - date: 2026-09-19
+  - change: 🔒 **OWNER NARROWS §2.4a THE SAME DAY IT WAS WRITTEN — after the module path, a SINGLE DASH is the
+    guest's.** Position 3 now splits by **dash count**: an unknown **`--flag`** errors; a **`-flag`** is guest argv and
+    needs no `--`, so `prog.wasm -la` runs. 🎯 **The reasoning is a closed enumeration, not a preference:** *every* host
+    flag legal after the path is double-dash (`--dir`, `--ro-dir`, `--env`, `--max-*`, `--pins`, `--verify`,
+    `--no-verify`, `--yes`, `--features`, `--allow-symlink`); the single-dash names `-h`/`-v` are first-argument-only
+    (§2.4); and the subcommand flags (`wast -v`, `wat -o`) live in modes with **no guest argv**. So a single-dash token
+    there **cannot be a host flag** — nothing to disambiguate. ⚠️ **The cost is recorded, not smoothed over:** a
+    mistyped `-dir /tmp` now reaches the guest silently. 🔒 **The owner was offered a "looks like a host flag" warning
+    for precisely that case and refused it**, which is the same decision as v14 arriving from the other direction — *a
+    near-miss list is itself a thing that would drift between two runtimes.* ✅ **The narrowing REMOVES work from wazmrt
+    rather than adding it:** passing `-la` to the guest is what wazmrt already does, and pre-narrowing v11 would have
+    had us break it. 🚨 **§1c HAPPENED AGAIN, DURING THIS PASS, AND IT IS THE REASON THIS ROW IS SEPARATE FROM v11.**
+    wasmrt's session recorded the narrowing in its copy while this session was folding the **pre-narrowing** text in as
+    v11 — two sessions, one hour, each correctly editing only its own copy (§1a held; nothing was destroyed this time).
+    🎓 **§1a fixed the destructive half of the collision and did nothing about the wasted half**, which is what §1c
+    predicted and what §5 #7 proposes to close. v11 is left standing and amended here rather than rewritten: **their
+    copy already records that wazmrt folded in the wide text as v11**, so editing v11 in place would make the two
+    histories disagree about what happened.
 - **14** ⏳
   - date: 2026-09-19
   - change: 🔒🔒 **OWNER: NO "LOOKS LIKE" — §2.4a-i.** *"improper cli options should throw an error. We should have no

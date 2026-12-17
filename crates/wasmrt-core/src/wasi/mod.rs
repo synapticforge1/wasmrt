@@ -1073,6 +1073,40 @@ mod tests {
         assert_eq!(i32_of(&r), 4, "1000 + errno: the wild read; 2000 + errno: the real one; else the bytes read");
     }
 
+    /// Letter C66, H4: a file write now goes one iovec at a time (the memory side is
+    /// `tests/file_write_streams.rs`). What must not change with it: a wild iovec ANYWHERE in the list is FAULT
+    /// with nothing written, not a write of the iovecs before it; and several iovecs land in order, counted.
+    #[test]
+    fn a_file_write_faults_before_writing_and_keeps_its_iovecs_in_order() {
+        let s = fs::Scratch::new("c66-h4");
+        let src = r#"(module
+          (import "wasi_snapshot_preview1" "path_open" (func $open (param i32 i32 i32 i32 i32 i64 i64 i32 i32) (result i32)))
+          (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+          (memory (export "memory") 1)
+          (data (i32.const 64) "f.txt")
+          (data (i32.const 128) "abcXYZ")
+          (func (export "_start") (result i32) (local $e i32)
+            (local.set $e (call $open (i32.const 3) (i32.const 0) (i32.const 64) (i32.const 5) (i32.const 1)
+              (i64.const 0x1FFFFFFF) (i64.const 0x1FFFFFFF) (i32.const 0) (i32.const 500)))
+            (if (local.get $e) (then (return (i32.sub (i32.const 0) (local.get $e)))))
+            ;; "XYZ", then a wild iovec: FAULT, and the good one before it is not written
+            (i32.store (i32.const 16) (i32.const 131)) (i32.store (i32.const 20) (i32.const 3))
+            (i32.store (i32.const 24) (i32.const 0xFFF0)) (i32.store (i32.const 28) (i32.const 64))
+            (local.set $e (call $write (i32.load (i32.const 500)) (i32.const 16) (i32.const 2) (i32.const 8)))
+            (if (i32.ne (local.get $e) (i32.const 21)) (then (return (i32.add (i32.const 1000) (local.get $e)))))
+            ;; "abc" then "XYZ" then "abc": nine bytes, in order
+            (i32.store (i32.const 16) (i32.const 128)) (i32.store (i32.const 20) (i32.const 3))
+            (i32.store (i32.const 24) (i32.const 131)) (i32.store (i32.const 28) (i32.const 3))
+            (i32.store (i32.const 32) (i32.const 128)) (i32.store (i32.const 36) (i32.const 3))
+            (local.set $e (call $write (i32.load (i32.const 500)) (i32.const 16) (i32.const 3) (i32.const 8)))
+            (if (local.get $e) (then (return (i32.add (i32.const 2000) (local.get $e)))))
+            (i32.load (i32.const 8))))"#;
+        let ctx = WasiCtx::deterministic([7; 32]).with_preopen(&s.0, "/sandbox", fs::rights::READ_WRITE).expect("preopen");
+        let (_, r) = run_wasi(src, ctx);
+        assert_eq!(i32_of(&r), 9, "1000 + errno: the wild write; 2000 + errno: the good one; else the count");
+        assert_eq!(std::fs::read(s.join("f.txt")).unwrap(), b"abcXYZabc");
+    }
+
     #[test]
     fn stdin_reads_then_reports_eof() {
         let src = r#"(module

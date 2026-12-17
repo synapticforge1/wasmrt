@@ -1064,13 +1064,12 @@ pub fn fd_write_file(
     let Some(vecs) = read_iovecs(c, iovs, n) else {
         return ret(results, err::FAULT);
     };
-    // Copy out of guest memory first: the borrow of `c` must end before the table borrow.
-    let mut data: Vec<u8> = Vec::new();
-    for (ptr, len) in vecs {
-        let Some(b) = c.read(MEM, u64::from(ptr), len as usize) else {
-            return ret(results, err::FAULT);
-        };
-        data.extend_from_slice(b);
+    // Every iovec is checked against guest memory BEFORE anything is written, so a wild one is FAULT with the
+    // file untouched. The bytes are then written from guest memory one iovec at a time, as stdout and stderr
+    // are: they were gathered into one buffer first (letter C66, H4), so N iovecs over the same 1 MiB made the
+    // host allocate N MiB, outside every budget (100,000 of them asked for 100 GiB and aborted the process).
+    if vecs.iter().any(|&(ptr, len)| c.read(MEM, u64::from(ptr), len as usize).is_none()) {
+        return ret(results, err::FAULT);
     }
     let Some(FdEntry::File(f)) = table.get_mut(fd) else {
         return ret(results, err::BADF);
@@ -1094,19 +1093,42 @@ pub fn fd_write_file(
         && let Err(e) = f.file.seek(SeekFrom::End(0)) {
             return ret(results, errno_for(&e));
         }
-    let written = f.file.write(&data);
+    // One `write` an iovec, as `writev` reports: a short write or an error after some bytes ends the call with
+    // the count so far, and an error before any byte is the call's errno. The count is a WASI `size` (u32), so
+    // the call stops at u32::MAX bytes rather than report a wrapped number.
+    let mut total: usize = 0;
+    let mut failed = None;
+    for (ptr, len) in vecs {
+        let room = (u32::MAX as usize).saturating_sub(total);
+        let len = (len as usize).min(room);
+        let Some(b) = c.read(MEM, u64::from(ptr), len) else {
+            break; // checked above; unreachable while this call holds the memory
+        };
+        match f.file.write(b) {
+            Ok(k) => {
+                total += k;
+                if k < len || total == u32::MAX as usize {
+                    break;
+                }
+            }
+            Err(e) => {
+                if total == 0 {
+                    failed = Some(e);
+                }
+                break;
+            }
+        }
+    }
     if let (Some(p), Some(_)) = (saved, at) {
         let _ = f.file.seek(SeekFrom::Start(p));
     }
-    match written {
-        Ok(k) => {
-            if write_u32(c, out, k as u32).is_none() {
-                return ret(results, err::FAULT);
-            }
-            ret(results, err::SUCCESS)
-        }
-        Err(e) => ret(results, errno_for(&e)),
+    if let Some(e) = failed {
+        return ret(results, errno_for(&e));
     }
+    if write_u32(c, out, total as u32).is_none() {
+        return ret(results, err::FAULT);
+    }
+    ret(results, err::SUCCESS)
 }
 
 pub fn fd_filestat_set_size(

@@ -13,7 +13,7 @@ below-floor notes; 5.1.1 (the same day) only the checked release script (release
 - **C64 — the contract's pen** (owner, 2026-12-04; owner: "proceed with Item 3"): v47 mirrored, measured and built;
   wazmrt's findings measured ((a) built, (b)-(d) met); v48 written (record-only). Against wasmtime 51, two rows
   differ: v47's exit 1 on failed output (wasmtime exits 0; kept, by design), and row 1's `n & 0xff`, which v49 aligned
-  with wasmtime (owner: 0..=125 is the status, else exit 1). Left: wazmrt mirrors v48-v52 (with the new part `interop-cli-position.md`), builds v49-v51 and notes v52 (a
+  with wasmtime (owner: 0..=125 is the status, else exit 1). Left: wazmrt mirrors v48-v53 (with the new part `interop-cli-position.md`), builds v49-v51 and notes v52 (a
   stream closed before start on unix: wasmrt cannot see it, documented; the 5.1.0 review's F1); wasmrt closes C64.
 
 - **After 5.1.0, below the floor:** the comments at `main.rs` 8-13 and 25 still read as if a closed stdout is
@@ -67,4 +67,8 @@ below-floor notes; 5.1.1 (the same day) only the checked release script (release
 - **C66 — rsxtk's S1 and H1** (owner, 2026-12-04: "review and fix the found items"): both fixed with tests that
   fail on 5.0.3 (`8d5eb38`); `security-model.md` corrected. H2, added later (frames' memory unbounded): fixed, frames
   waiting on calls charged against `max_memory_bytes` (contract v50), and the grow regression H1 had made fixed with
-  it. All answered; rsxtk closes the letter once it verifies the release.
+  it. All answered; rsxtk closes the letter once it verifies the release. Addendum 2 (12-17, rsxtk on 5.1.1): S1, H2,
+  H1 (memories) verified; H3 (tables, frames abort) and H4 (file writes gathered) fixed in the tree (owner, 12-17:
+  "go ahead"), tests `a_table_the_host_cannot_allocate_is_refused_not_an_abort` and `file_write_streams.rs` fail
+  on 5.1.1; the table-entry accounting kept at 8 and written as contract v53 (owner). Unreleased; answer C66
+  with the version. Residual: a running frame's operand stack past its first 4 slots grows infallibly.

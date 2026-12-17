@@ -133,7 +133,8 @@ Both are **new capability wazmrt does not have**, and both are enforced where th
   table elements are a TOTAL per instance, at growth as at instantiation (letter C57, 4.1.0: `memory.grow` /
   `table.grow` compared one object with the whole ceiling, so N memories could hold N times it; an imported
   object counts where it was defined). 🔁 Since 5.0.0 (letter H47) the memory ceiling is ONE byte budget for an
-  instance's memories and tables (8 bytes a table entry, `TABLE_ENTRY_BYTES`), the table-entry ceiling staying on
+  instance's memories and tables (8 bytes a table entry, `TABLE_ENTRY_BYTES`: a notional cost fixed with wazmrt,
+  contract v53; wasmrt stores 16, so with the frames an instance can hold about 3× the budget), the table-entry ceiling staying on
   top; the GC heap has its own byte ceiling (`max_gc_bytes`: 8 per object + declared widths, stored at
   exactly those widths since 5.0.2, W15; each object's fixed host record, about 24-40 bytes, is outside it), checked
   BEFORE a guest-sized array is allocated (a 2^30-element `array.new` asked the host for 16 GiB first). Nothing
@@ -142,8 +143,13 @@ Both are **new capability wazmrt does not have**, and both are enforced where th
   Rust doc, `wasmrt.h`, `--help`, README and CHANGELOG. A reason to collect comes to the owner as a new letter. ⚠️ **Recorded limit (owner, 2026-12-01, review H2 for 5.0.0):** a ceiling is not checked
   against the host — raised past the host's memory (`--max-memory 2048G`), a module declaring that much makes the
   host allocation fail and the process ABORT (rc 127, std's "memory allocation of N bytes failed"), not a named
-  refusal. Not fixed: `wasmrt-core` forbids `unsafe`, and the safe fix (`try_reserve`, then writing the zeros)
-  would touch every declared page and lose lazy zeroing. Reachable only by raising a ceiling; the defaults fit. A guest's stdin is empty unless the embedder grants it
+  refusal. 🔁 **Superseded (letter C66):** since 5.1.0 (H1) a memory is probed with a fallible reservation, so
+  instantiation fails with `MemoryLimitExceeded` and `memory.grow` returns -1 (lazy zeroing kept: the probe is
+  freed and `vec![0; n]` follows); in the tree after 5.1.1 (H3) a table likewise (`TableLimitExceeded` / -1), and a
+  call frame's locals plus the first 4 slots of its operand stack and labels (→ "call stack exhausted"); a file
+  write streams its iovecs (H4) instead of gathering them. Left, recorded: a host that overcommits can still fail
+  while the zeros are written; a running frame's operand stack past 4 slots grows infallibly (bounded by its
+  validated code). Reachable only by raising a ceiling or a small host; the defaults fit. A guest's stdin is empty unless the embedder grants it
   (`WasiCtx::inherit_stdin`, C56; the CLI's `wasi` mode does, like stdout and stderr). The iteration
   budget (loop back-edges + tail-call hops per top-level call) traps, never pauses; each store has its own.
   Call depth restarts at each top-level call; a C callback cannot re-enter its own store (refused,

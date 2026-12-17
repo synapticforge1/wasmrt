@@ -1,6 +1,10 @@
 # interop.md — the **wasmrt ⇄ wazmrt swappability contract**
 
-**CONTRACT VERSION: 52 — wasmrt LEADS (owner, 2026-12-04; letter C64; wazmrt led from 2026-08-19 to v47).** 🔒 **v52
+**CONTRACT VERSION: 53 — wasmrt LEADS (owner, 2026-12-04; letter C64; wazmrt led from 2026-08-19 to v47).** 🔒 **v53
+(2026-12-17): record-only — §2.2 `--max-memory` and §3.7: a table entry's 8 bytes are a NOTIONAL cost, the same on both
+whatever each stores (as the GC bytes are); wasmrt stores 16, so it can hold up to about 3× the budget, wazmrt 2×
+(letter C66, rsxtk's accounting note; owner: "set it at 8 bytes and properly note that in the contract")** ⏳ PENDING
+MIRROR. 🔒 **v52
 (2026-12-17): §2.3 output row — on unix a stdout / stderr closed BEFORE the runtime starts is allowed to read as
 `/dev/null` (exit 0) where the runtime cannot see it, and the runtime must say so in its help (owner: "we want
 errors known, and described to the user"); wasmrt built, wazmrt to note** ⏳ PENDING MIRROR. 🔒 **v51
@@ -86,9 +90,9 @@ column name (`version`, `#`, `flag`, `rule`, …) is not repeated, since each bu
 | §3 The security-check contract — §3.1 to §3.7 | [interop-security.md](interop-security.md) |
 | §3.7a The execution bound | [interop-execution-bound.md](interop-execution-bound.md) |
 | §4 The differential checks and §5 the owner decisions; the §2.2m annex (v43) | [interop-checks-decisions.md](interop-checks-decisions.md) |
-| §6 Change log, v52 to v29 | [interop-changelog-1.md](interop-changelog-1.md) |
-| §6 Change log, v28 to v15 (continued) | [interop-changelog-2.md](interop-changelog-2.md) |
-| §6 Change log, v14 to v1 (continued) | [interop-changelog-3.md](interop-changelog-3.md) |
+| §6 Change log, v53 to v30 | [interop-changelog-1.md](interop-changelog-1.md) |
+| §6 Change log, v29 to v16 (continued) | [interop-changelog-2.md](interop-changelog-2.md) |
+| §6 Change log, v15 to v1 (continued) | [interop-changelog-3.md](interop-changelog-3.md) |
 
 ---
 

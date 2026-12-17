@@ -1,7 +1,7 @@
 # STATE: wasmrt
 
-Updated: 2026-12-17: 5.1.1 released (no crate change; release.ts's checked package list): run `50147788520`, tag
-`v5.1.1` on `ef636ea`, read back as a user
+Updated: 2026-12-17: C66 addendum 2 (rsxtk on 5.1.1): H3 (tables, frames) and H4 (file writes) fixed in the
+tree, unreleased; contract v53 (a table entry's 8 bytes are notional). Before: 5.1.1 released, tag `v5.1.1` on `ef636ea`
 
 ## Version
 - Released: 5.1.1 on 2026-12-17 (UTC); tag `v5.1.1` on `ef636ea`, crates.io ×3, run `50147788520`; read back as a
@@ -36,11 +36,12 @@ Updated: 2026-12-17: 5.1.1 released (no crate change; release.ts's checked packa
   24 / 24, 665 / 0 / 1). `Review complete: a837887`
 
 ## Next
-1. After 5.1.0 (below the floor, open-work.md): the `main.rs` comments on a closed stdout; WSL `~/rt` to remove.
-   rsxtk re-measures and closes C65, C66 on 5.1.0
+1. C66 H3 / H4 (owner, 12-17: "go ahead"): fixed in the tree with tests that fail on 5.1.1; next, a review and a PATCH
+   release, then answer C66 with the version. Below the floor (open-work.md): the `main.rs` comments on a closed
+   stdout; WSL `~/rt` to remove. rsxtk re-measures and closes C65
 2. W18, WASI preview 0 and 1 complete (open-work.md)
 3. Then W16 item 6's spike (owner, 12-17: after W18; go on at 1.5x or better; design-w16-register-machine.md §7);
-   then W19's next levers (loaders.md). C64: wazmrt mirrors v48-v52, builds v49-v51, notes v52; then wasmrt closes it
+   then W19's next levers (loaders.md). C64: wazmrt mirrors v48-v53, builds v49-v51, notes v52 and v53 (v53, 12-17: a table entry's 8 bytes are notional, record-only); then wasmrt closes it
 4. W17, a Rust toolkit aligned with binaryang (design-w17-toolkit.md): scoped; P0 can start; P1 waits on binaryang's release tag (C67)
 5. Letter H47: wasmrt released steps 1-3 in 5.0.0; wazmrt's part is left (the workspace's sweep)
 

@@ -229,7 +229,7 @@ come from root.
 
 | ceiling | default | status |
 | --- | --- | --- |
-| max linear memory | **`1 << 30`** (1 GiB) | ✅ **AGREED** — verified in both, 2026-08-19; v42: summed at growth too; v43: tables join it |
+| max linear memory | **`1 << 30`** (1 GiB) | ✅ **AGREED** — verified in both, 2026-08-19; v42: summed at growth too; v43: tables join it; v53: an entry's 8 bytes are notional |
 | max table elements | **`1 << 27`** (128 M) | ✅ **AGREED** — verified in both, 2026-08-19; v42: summed at growth too |
 | max GC bytes (notional) | **`1 << 28`** (256 MiB) | 🆕 v43 — agreed 2026-12-01; both built, unreleased (§2.2 `--max-gc-bytes`) |
 | max call depth | **512** | ✅ **AGREED** — verified in both, 2026-08-19 |
@@ -249,6 +249,12 @@ the depth bounded them: rsxtk held 6.5 GB with 49,990 locals 16,383 deep, and 7.
 a million values pushed before each call; a host that could not give it aborted. The budget bounds memories and
 tables, and separately the frames, so an instance can hold up to about twice it. The running frame is not counted:
 its code bounds it. wasmrt built it (test `the_frames_waiting_on_calls_are_bounded_by_the_memory_budget`).
+
+🔒 **v53 (2026-12-17, letter C66, record-only):** "about twice it" above holds where a table entry is stored in the 8
+bytes it is charged (wazmrt). The 8 is NOTIONAL (§2.2 `--max-memory`): wasmrt stores an entry in 16, so its memories
+and tables can hold up to about 2× the budget and, with the frames, an instance up to about 3× it (rsxtk,
+`--max-memory 256`: 778 MB with a table at the entry cap and 15,000 frames of 950 locals). Every refusal still comes
+at the same point on both; only the memory held behind it differs.
 
 ### 3.7b Implementation limits — refused at DECODE 🆕 v44 (2026-12-01, letter C50 item 2)
 

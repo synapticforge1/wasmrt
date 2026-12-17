@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // headers.ts — every committed test, script, example and fixture source names its licence (workspace letter H49,
 // owner 2026-12-17: "yes"). A clone redistributes these files, so each opens with wasmrt's SPDX line in its own
 // comment syntax, within its first 10 lines. Shipped crate sources keep the older convention (the licence in NOTICE
@@ -9,7 +10,6 @@
 //   bun scripts/headers.ts --fix     add the line where it is missing (after a shebang), then check
 //   bun scripts/headers.ts --self-test
 //
-// SPDX-License-Identifier: MIT OR Apache-2.0
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

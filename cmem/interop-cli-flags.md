@@ -63,6 +63,11 @@
     before). Measured on wasmrt: `(memory 1) (table 1 funcref)` under `--max-memory 128K` — `table.grow 8191` → `1`
     (65,536 + 8,192 × 8 = 131,072 bytes, exactly the budget), `table.grow 8192` → `-1`. wasmrt: built, unreleased
     (its 5.0.0). wazmrt: ✅ built 2026-12-01, unreleased; the same 128K run gives the same two answers. ⚠️ The defaults (1 GiB; 2^27 entries = 1 GiB at 8 bytes) now share it.
+  - 🔒 **v53 (2026-12-17, letter C66; owner: "set it at 8 bytes and properly note that in the contract"): the 8 bytes
+    are NOTIONAL**, the same on both whatever each stores, as `--max-gc-bytes`' widths are. wazmrt stores 8 an entry,
+    so its memories and tables hold at most the budget; wasmrt stores 16, so a table holds up to twice its charge,
+    and memories and tables together up to about 2× the budget (rsxtk, `--max-memory 256`: a table at the entry cap
+    peaked at 522 MB). The budget is where a run is REFUSED, the same on both; it is not a cap on host memory.
 - `--max-table-elems <count>`
   - wazmrt: ✅
   - wasmrt: ✅ (measured 2026-10-24)

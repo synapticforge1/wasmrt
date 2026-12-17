@@ -1,9 +1,21 @@
 <!-- Part of the wasmrt ⇄ wazmrt swappability contract (interop.md is its entry point and holds the CONTRACT VERSION).
      Split from the one file on 2026-11-25 by moving each section verbatim (owner: "perform the work on W3"). -->
-# interop — §6 Change log, v52 to v29
+# interop — §6 Change log, v53 to v30
 
 ## 6. Change log
 
+- **53**
+  - date: 2026-12-17
+  - change: 🔒 **record-only — §2.2 `--max-memory` and §3.7: the 8 bytes a table entry costs (v43, letter H47) are
+    NOTIONAL**, fixed in the contract so one program meets the budget at the same point on both runtimes, whatever
+    each stores — the rule v43 already gave the GC bytes. No number changes. What it means in memory held: wazmrt
+    stores 8 bytes an entry (a `Value` is a u64), so its memories and tables hold at most the budget; wasmrt stores
+    16 (a `Value` is a u128), so a table at its charged limit holds up to twice its charge. With v50's frames on top,
+    an instance holds at most about 2× the budget on wazmrt and about 3× on wasmrt, plus allocator overhead. Found
+    by rsxtk (letter C66, addendum 2): under `--max-memory 256`, a table at the entry cap peaked at 522 MB on wasmrt,
+    and with 15,000 frames of 950 locals on top at 778 MB. The owner chose to keep 8 and say so (2026-12-17: "set
+    it at 8 bytes and properly note that in the contract with wazmrt"). Written by wasmrt (the pen); wazmrt to
+    mirror; nothing to build on either side.
 - **52**
   - date: 2026-12-17
   - change: 🔒 **§2.3, the output row: a stream closed before the runtime starts, on unix** (wasmrt's 5.1.0 review,
@@ -255,16 +267,3 @@
     v128)` ran under `mvp`); `opcode.freeBody` leaked `try_table`'s catch list. C ABI: `WAZMRT_FEATURE_*` 19–24 added;
     `wazmrt_config_all_features(false)` keeps floats ON, so it still means "WebAssembly 1.0". ⏳ **PENDING MIRROR** — and
     §2.2's wasmrt `--features` cell ("absent") is contradicted by measurement.
-- **29** ⏳
-  - date: 2026-09-21
-  - change: 🚨 **§3.1 `.wat` PIN PORTABILITY IS BROKEN ON PURPOSE, and the fix that breaks it is the right one.**
-    Workspace letter H13: both runtimes' module bodies diverged from **wasm-tools** in three legal-but-different ways —
-    **I12** one local group per local, **I13** module-level exports moved after inline ones, **I14** every signature
-    interned before any block type. 🎓 *They hid because the Z4 gate compared the runtimes to EACH OTHER: two
-    implementations agreeing is not two implementations being right.* wazmrt fixed all three in `1.0.2` (`9aee871d1`,
-    inversion-proven, 528/528 bodies equal wasm-tools'). Measured against wasmrt's 2026-09-20 build: `.wat` pins now
-    agree on **64/528**, down from 528. ⏳ **PENDING wasmrt's matching fix and this file's mirror.** ⚠️ **Two of the
-    letter's diagnoses were off, recorded so wasmrt fixes the CAUSE:** I13 is not "grouped by kind" — deferred `(export
-    …)` forms were appended after every inline export; I14 is not a tag — wasm-tools interns function by function
-    (`probes/i14-interleave.wat` shows it in two functions). 🔒 Owner: ships as `1.0.2`, *"since the consumers are not
-    involved yet"*.

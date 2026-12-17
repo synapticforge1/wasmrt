@@ -45,7 +45,8 @@ wasmtime's observable behaviour, and on a corpus of real WASI programs.
 > subtree). With no `--dir`, every path call returns `BADF` — there is no implicit working directory.
 > `--max-memory`, `--max-table-elems`, `--max-gc-bytes` and `--max-iterations` cap what it may consume
 > (`--max-memory` is one byte budget for all of a module's memories and tables together, 8 bytes a table
-> entry, when they grow as when it starts; since 5.1.0 it also bounds, separately, the bytes held by call
+> entry, when they grow as when it starts — where a run is refused, the same as wazmrt; wasmrt stores an entry in
+> 16 bytes, so a very large table holds up to twice what it is charged; since 5.1.0 it also bounds, separately, the bytes held by call
 > frames waiting on calls, so deep recursion with large frames traps sooner under a small budget; `--max-gc-bytes` bounds the bytes of the GC objects it ever
 > makes, 8 bytes each plus their fields' declared widths, which is how wasmrt stores them: none is
 > freed, as wasmrt has no collector), and

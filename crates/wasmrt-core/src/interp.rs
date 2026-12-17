@@ -2318,8 +2318,13 @@ impl Store {
                 }
                 None => NULL_REF,
             };
+            // Reserved fallibly (letter C66, H3): `vec![fill; min]` aborted the process when the host could not
+            // give it, as a memory did before H1. Refused with the table ceiling's own error, so no new `Trap`.
+            let mut entries: Vec<Value> = Vec::new();
+            entries.try_reserve_exact(min).map_err(|_| Trap::TableLimitExceeded)?;
+            entries.resize(min, fill);
             tables.push(Table {
-                entries: vec![fill; min],
+                entries,
                 max: tt.limits.max.and_then(|m| u32::try_from(m).ok()),
                 element: tt.element,
                 is64: tt.limits.is64,
@@ -3223,7 +3228,22 @@ fn call_function(
     };
     let ir: &[Instr] = &dec.ir;
 
+    // A frame the host cannot give is refused with the call-depth trap, as one past the budget is (letter C66,
+    // H3): `resize` alone aborted the process (49,990 locals a frame, 1,000 deep, under `ulimit -v`). The operand
+    // stack and labels get a first capacity here too, fallibly, so the first push of a frame cannot be the abort.
+    // ⚠️ Past that first capacity they grow by `push` in the dispatch loop, infallibly: bounded by the running
+    // frame's own validated code, and the frames waiting below it are charged (v50). Recorded as H1's residual is.
     let mut locals = store.take_values();
+    let mut vstack = store.take_values();
+    let mut labels = store.take_labels();
+    // The capacity test inline, the reservation out of line: a recycled frame has the room already, and three
+    // `try_reserve` calls on every call cost 7% of a call-bound `fib(34)`.
+    if locals.capacity() < body.num_locals as usize
+        || vstack.capacity() < FIRST_STACK_SLOTS
+        || labels.capacity() < FIRST_LABELS
+    {
+        reserve_frame(&mut locals, &mut vstack, &mut labels, body.num_locals as usize)?;
+    }
     locals.resize(body.num_locals as usize, 0 as Value);
     let n_args = args.len().min(locals.len());
     locals[..n_args].copy_from_slice(&args[..n_args]);
@@ -3234,14 +3254,12 @@ fn call_function(
         }
     }
 
-
-    let mut labels = store.take_labels();
     labels.push(plain_label(false, body.n_results, ir.len(), 0));
     let mut frame = Frame {
         body: dec,
         ir,
         locals,
-        vstack: store.take_values(),
+        vstack,
         labels,
     };
     let ctx = Ctx {
@@ -4184,12 +4202,14 @@ fn run(
                     let table = store.tables.get_mut(ti).ok_or(Trap::NoTable)?;
                     let limit = table.max.map_or(ceiling, |m| m as usize).min(ceiling);
                     match old.checked_add(delta).filter(|&n| n <= limit) {
-                        Some(new_len) => {
+                        // A grow the HOST cannot satisfy is refused like one past the ceiling (letter C66, H3,
+                        // as H1 did for `memory.grow`): `resize` alone aborted the process.
+                        Some(new_len) if table.entries.try_reserve(delta).is_ok() => {
                             table.entries.resize(new_len, init);
                             store.budget_grew(b, true, old, new_len);
                             frame.push_table_len(is64, old as u64 as i64);
                         }
-                        None => frame.push_table_len(is64, -1), // growth refused
+                        _ => frame.push_table_len(is64, -1), // refused: past a ceiling, or the host has no memory
                     }
                     pc += 1;
                 }
@@ -4860,6 +4880,23 @@ fn gc_admit(store: &Pools, bytes: usize) -> Result<()> {
         return Err(Trap::GcHeapExhausted);
     }
     Ok(())
+}
+
+/// The operand-stack slots and labels a frame reserves fallibly when it starts (letter C66, H3): 4 each, the
+/// capacity a `Vec` of 16- or 64-byte elements takes on its first push, so what a frame is charged while it waits
+/// on a call (v50, `held_bytes`) is what it was before.
+const FIRST_STACK_SLOTS: usize = 4;
+const FIRST_LABELS: usize = 4;
+
+/// A new frame's vectors, reserved fallibly ([`FIRST_STACK_SLOTS`]): "call stack exhausted" when the host cannot
+/// give them (letter C66, H3).
+#[cold]
+#[inline(never)]
+fn reserve_frame(locals: &mut Vec<Value>, vstack: &mut Vec<Value>, labels: &mut Vec<Label>, n_locals: usize) -> Result<()> {
+    let ok = locals.try_reserve(n_locals).is_ok()
+        && vstack.try_reserve(FIRST_STACK_SLOTS).is_ok()
+        && labels.try_reserve(FIRST_LABELS).is_ok();
+    if ok { Ok(()) } else { Err(Trap::CallStackExhausted) }
 }
 
 /// `n` zero bytes for a new linear memory, or [`Trap::MemoryLimitExceeded`] when the host cannot allocate them
@@ -10543,6 +10580,32 @@ mod backtrace_tests {
         let mut store = Store::with_limits(unlimited());
         let r = store.instantiate(decode(&bytes).unwrap(), Imports::default());
         assert!(matches!(r, Ok(_) | Err(Trap::MemoryLimitExceeded)), "{r:?}");
+    }
+
+    /// Letter C66, H3 (rsxtk): H1 made memories fallible but not tables. With ceilings above what the host can
+    /// give, `(table 400000000 funcref)` and a `table.grow` by 10^8 aborted the process under `ulimit -v`
+    /// (`memory allocation of … failed`, exit 134). A grow is now refused with -1, and an instantiation fails
+    /// with `TableLimitExceeded`. 2^40 entries (16 TiB of 16-byte slots): no test host can reserve them, and
+    /// on 5.1.1 each case aborts this test binary.
+    #[test]
+    fn a_table_the_host_cannot_allocate_is_refused_not_an_abort() {
+        let unlimited =
+            || ResourceLimits { max_memory_bytes: usize::MAX, max_table_elems: usize::MAX, ..ResourceLimits::default() };
+        let bytes = crate::wat::assemble(
+            br#"(module (table i64 1 funcref)
+                  (func (export "grow") (result i64) (table.grow (ref.null func) (i64.const 0x10000000000))))"#,
+        )
+        .unwrap();
+        let mut store = Store::with_limits(unlimited());
+        let id = store.instantiate(decode(&bytes).unwrap(), Imports::default()).unwrap();
+        let grow = func_index(&store, id, "grow");
+        let r = store.invoke_index(id, grow, &[]).unwrap();
+        assert_eq!(as_i64(r[0]), -1, "a grow the host cannot satisfy is refused");
+
+        let bytes = crate::wat::assemble(br#"(module (table i64 0x10000000000 funcref))"#).unwrap();
+        let mut store = Store::with_limits(unlimited());
+        let r = store.instantiate(decode(&bytes).unwrap(), Imports::default());
+        assert_eq!(r.err(), Some(Trap::TableLimitExceeded));
     }
 
     /// W16 item 5: each superinstruction pattern gives what its ops give one by one, and is in fact fused
