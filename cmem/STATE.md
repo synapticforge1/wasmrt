@@ -1,13 +1,13 @@
 # STATE: wasmrt
 
-Updated: 2026-12-17: 5.1.2 (owner: "release", patch) in progress: `review-5.1.2` merged to `main` (`03af21f`) and
-pruned; notes written; left: push them, re-review `8ea3086..HEAD`, bump, release.ts, CI, read back, answer C66
+Updated: 2026-12-17: 5.1.2 released (run `50180948052`, tag `v5.1.2` on `5096869`), read back as a user; C66
+answered with the version (workspace letter, uncommitted there)
 
 ## Version
-- Released: 5.1.1 on 2026-12-17 (UTC); tag `v5.1.1` on `ef636ea`, crates.io ×3, run `50147788520`; read back as a
-  user (`wasmrt 5.1.1 (abi 1)`); released surface `6d2ca29`
-- Previous: 5.1.0 on 2026-12-17 (tag on `4a4a7f6`). Working branch: `main`; pushed at `03af21f`. Next: 5.1.2
-  (release.md's entry)
+- Released: 5.1.2 on 2026-12-17 (UTC); tag `v5.1.2` on `5096869`, crates.io ×3, run `50180948052`; read back as a
+  user (`wasmrt 5.1.2 (abi 1)`); released surface `392f1b9`
+- Previous: 5.1.1 on 2026-12-17 (tag on `ef636ea`). Working branch: `main`; pushed (after 5.1.2: the surface
+  `392f1b9` and the release record)
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -21,7 +21,7 @@ pruned; notes written; left: push them, re-review `8ea3086..HEAD`, bump, release
   gate (review-process.md §1a); wazmrt adopted it too (letter C55, closed 2026-12-01)
 - Workspace letters: wasmrt closed C50, C51, C55, C58, C61 (2026-12-01), C52 (12-02) and C63 (12-04) as their creator.
   The workspace's edits from this project (H6's answer, C62's bullet, C63 closed, C64, the C65 and C66 answers, C67
-  to binaryang, C64 v50, the C68 answer, the 5.1.0 bullets in C64, C65, C66 and C68, H49's audit and its "done", the C66 addendum-2 answer (H3, H4, v53),
+  to binaryang, C64 v50, the C68 answer, the 5.1.0 bullets in C64, C65, C66 and C68, H49's audit and its "done", the C66 addendum-2 answer (H3, H4, v53) and its 5.1.2 bullet,
   12-17) are uncommitted there; the workspace session commits them
 - H49 (owner, 12-17: "yes"): every test, script, example and fixture source carries the SPDX line, checked by
   `scripts/headers.ts` in the gate; the behaviour corpus has a generated PROVENANCE.md (licensing.md)
@@ -40,7 +40,7 @@ pruned; notes written; left: push them, re-review `8ea3086..HEAD`, bump, release
   24 / 24, 665 / 0 / 1). `Review complete: a837887`
 
 ## Next
-1. 5.1.2 (C66 H3 / H4 and the review): re-review `8ea3086..HEAD`, then the release steps; then answer C66.
+1. C66: 5.1.2 released and answered; rsxtk verifies and closes it.
    Below the floor (open-work.md): `main.rs` comments on a closed stdout; WSL `~/rt`. rsxtk closes C65
 2. W18, WASI preview 0 and 1 complete (open-work.md)
 3. Then W16 item 6's spike (owner, 12-17: after W18; go on at 1.5x or better; design-w16-register-machine.md §7);

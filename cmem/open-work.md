@@ -1,6 +1,6 @@
 # open-work.md — the open items, and nothing else
 
-Every item still to do, one per entry. Last verified: 2026-12-17 (the 5.1.2 review's fixes, branch `review-5.1.2`). Done items leave this file for
+Every item still to do, one per entry. Last verified: 2026-12-17 (5.1.2 released). Done items leave this file for
 `archive/` (the file up to 2026-11-23, and items closed since: [archive/open-work-to-2026-11-23.md](archive/open-work-to-2026-11-23.md));
 where the project stands: [STATE.md](STATE.md); each release's record: [release.md](release.md).
 
@@ -8,7 +8,8 @@ where the project stands: [STATE.md](STATE.md); each release's record: [release.
 
 W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02), W14 and W15 in 5.0.2, Align in 5.0.3 (2026-12-04); all moved to the archive.
 5.1.0 (released 2026-12-17) carries W16 items 1-5, C66's fixes, contracts v47-v52 as built, `--preload` and the
-below-floor notes; 5.1.1 (the same day) only the checked release script (release.md).
+below-floor notes; 5.1.1 (the same day) only the checked release script; 5.1.2 (the same day) C66 H3 / H4 and
+the review's fixes (release.md).
 
 - **C64 — the contract's pen** (owner, 2026-12-04; owner: "proceed with Item 3"): v47 mirrored, measured and built;
   wazmrt's findings measured ((a) built, (b)-(d) met); v48 written (record-only). Against wasmtime 51, two rows
@@ -71,5 +72,5 @@ below-floor notes; 5.1.1 (the same day) only the checked release script (release
   H1 (memories) verified; H3 (tables, frames abort) and H4 (file writes gathered) fixed in the tree (owner, 12-17:
   "go ahead"), tests `a_table_the_host_cannot_allocate_is_refused_not_an_abort` and `file_write_streams.rs` fail
   on 5.1.1; the table-entry accounting kept at 8 and written as contract v53 (owner). The 5.1.2 review added
-  bounded file reads and stdio writes, fallible GC arrays and a 128 KiB path cap (branch `review-5.1.2`). Unreleased; answer C66
-  with the version. Residual: a running frame's operand stack past its first 4 slots grows infallibly.
+  bounded file reads and stdio writes, fallible GC arrays and a 128 KiB path cap. RELEASED in 5.1.2 (12-17);
+  answered in C66 with the version; rsxtk verifies and closes. Residual: a running frame's operand stack past its first 4 slots grows infallibly.

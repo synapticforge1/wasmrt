@@ -56,6 +56,12 @@ Other platforms: not yet tested.
   `sum(1e8)` 1,656 → 1,609, `fib(30)` 156 → 141: level (a first wall-clock run showed `fib` 176 → 314 ms; the same
   v5.1.1 source rebuilt read 325, then every build read ~175: the host, not the code). Standalone: the CLI runs with
   `PATH` cut to the system folders; imports KERNEL32, ntdll, bcryptprimitives and `api-ms-win-*` only.
+- **The run** (the notes `4170f98` re-reviewed to EMPTY, `Review complete: 4170f98`; the bump `5096869`, pushed by
+  `release.ts` after `gate --release` 29 / 29): workflow run `50180948052`, success. Tag `v5.1.2` (annotated,
+  `74a3182`, by `github-actions[bot]`) on `5096869`, read back; the Release page by `github-actions[bot]` from the
+  CHANGELOG section (no assets); crates.io 5.1.2 for the three crates, none yanked.
+- **As a user (U10):** `cargo +stable install wasmrt --version 5.1.2 --locked` into a scratch folder: `wasmrt --version`
+  → `wasmrt 5.1.2 (abi 1)`; a WASI guest prints `hi`, exit 0. Released surface recorded (`392f1b9`).
 
 ### 5.1.1 — 2026-12-17 — the release script checks its package list
 
