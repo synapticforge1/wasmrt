@@ -231,10 +231,10 @@ come from root.
 | --- | --- | --- |
 | max linear memory | **`1 << 30`** (1 GiB) | ✅ **AGREED** — verified in both, 2026-08-19; v42: summed at growth too; v43: tables join it; v53: an entry's 8 bytes are notional |
 | max table elements | **`1 << 27`** (128 M) | ✅ **AGREED** — verified in both, 2026-08-19; v42: summed at growth too |
-| max GC bytes (notional) | **`1 << 28`** (256 MiB) | 🆕 v43 — agreed 2026-12-01; both built, unreleased (§2.2 `--max-gc-bytes`) |
+| max GC bytes (notional) | **`1 << 28`** (256 MiB) | 🆕 v43 — agreed 2026-12-01; wasmrt released in 5.0.0 (§2.2 `--max-gc-bytes`) |
 | max call depth | **512** | ✅ **AGREED** — verified in both, 2026-08-19 |
-| bytes held by frames waiting on calls | **the `--max-memory` budget** | 🆕 v50 — wasmrt built, unreleased; wazmrt to build |
-| an execution bound (non-termination) | **`1 << 30` iterations** per top-level call | ⚠️⚠️ **DIVERGENT AND LIVE — wazmrt shipped it 2026-08-19, wasmrt has nothing. See §3.7a.** |
+| bytes held by frames waiting on calls | **the `--max-memory` budget** | 🆕 v50 — wasmrt released in 5.1.0; wazmrt to build |
+| an execution bound (non-termination) | **`1 << 30` iterations** per top-level call | ✅ both: wazmrt since 2026-08-19, wasmrt since T9i (`--max-iterations`); §3.7a closed |
 
 🔒 **v42 (2026-12-01, letter C58):** both memory and table ceilings are a TOTAL per instance, at growth as at
 instantiation: a grow sums the memories (tables) of the instance that DEFINED the one growing, so an imported memory

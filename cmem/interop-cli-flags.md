@@ -104,7 +104,7 @@
     status (§2.3). The ceilings apply to the whole run.
   - position: a host flag (§2.4a), so after the guest's first argument it is an error, the thirteenth exact name
   - the same as wasmtime 51.0.0's `--preload <NAME=MODULE_PATH>` on the measured cases (C68, v51's change)
-  - wasmrt: built 2026-12-17, unreleased. wazmrt: to build
+  - wasmrt: released in 5.1.0 (2026-12-17). wazmrt: to build
 - `--features <list>`
   - wazmrt: 🔒🆕 **v39 (2026-10-24): the VALUE-TYPE rule is D2 2.2.0's `typeRules`** (wasm-tools 1.262's rule; owner:
     "wasm-tools' rule"). **wazmrt reads it from its definitions copy.** Every rule group needs ANY one of its features

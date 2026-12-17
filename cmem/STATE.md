@@ -28,16 +28,13 @@ answered with the version (workspace letter, uncommitted there)
 ## Review
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md.
   Earlier reviews (W12, W13, 5.0.0, 5.0.2) are in release.md and review-issues.md.
-- The 5.1.2 review over `v5.1.1..7444f14` (W16 item 6's scope, H49's headers, C66 H3 / H4, contract v53), branch
-  `review-5.1.2`: B-F1, B-F2, H-F1, H-F2 (bounded file and stdio iovec paths; GC arrays and `random_get` fallible),
-  then HR-F1 (guest path capped at 128 KiB, NAMETOOLONG); re-review 2 EMPTY in all five; full suite PASSED on both
-  (gate 25 / 25, 694 and 696 / 0 / 1, S2, S1 / S3 patch, Miri). `Review complete: 8ea3086`; merged to `main` (`03af21f`)
+- The 5.1.2 review over `v5.1.1..7444f14` (W16 item 6's scope, H49's headers, C66 H3 / H4, contract v53): B-F1,
+  B-F2, H-F1, H-F2, then HR-F1 (the path cap); re-review 2 EMPTY; full suite PASSED on both (gate 25 / 25, 694 and
+  696 / 0 / 1). The doc example and the notes re-reviewed EMPTY: `Review complete: 4170f98`; released as 5.1.2
 - The 5.1.0 review over `v5.0.3..6b71169`: B1, B2, H1-H4, N1, F1 (contract v52), then R1 at release (release.md);
   full suite PASSED on both (gate 24 / 24, 685 and 687 / 0 / 1). `Review complete: 4f7401a`
 - The review of `4f7401a..6bf1543` (12-17; bump, surface, memory): four classes empty; hardening H1 (`release.ts`'s
   package list by hand) fixed: it is compared with `cargo metadata`; re-review EMPTY (review-issues.md)
-- The 5.0.3 review over `v5.0.2..a837887` (the alignment flag): EMPTY in all five; full suite PASSED on both (gate
-  24 / 24, 665 / 0 / 1). `Review complete: a837887`
 
 ## Next
 1. C66: 5.1.2 released and answered; rsxtk verifies and closes it.

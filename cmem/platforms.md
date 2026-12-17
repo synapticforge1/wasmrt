@@ -1,6 +1,6 @@
 # platforms.md — wasmrt's support matrix and platform notes
 
-Last verified: 2026-11-30. The workspace rules are `../workspace/cmem/platforms.md` (IDs, status
+Last verified: 2026-12-17. The workspace rules are `../workspace/cmem/platforms.md` (IDs, status
 values, roles, the Tested on rule, add-platform); `review-process.md` § 12 (letter H37 (g)). wasmrt
 is **tier 3, the full matrix** (native by nature). Machine names stay in `local/`.
 
@@ -12,7 +12,7 @@ is **tier 3, the full matrix** (native by nature). Machine names stay in `local/
 | `win-arm64` | `pending` | `aarch64-pc-windows-gnullvm` | — (arm64 Mac, not yet) |
 | `mac-x64` | `pending` | `x86_64-apple-darwin` | — (Intel Mac, not yet) |
 | `mac-arm64` | `pending` | `aarch64-apple-darwin` | — (arm64 Mac, not yet) |
-| `linux-x64` | `tested` | `x86_64-unknown-linux-gnu` | dev machine's WSL (Ubuntu 26.04.1 LTS), first 2026-11-19, last 2026-11-30 (4.1.0) |
+| `linux-x64` | `tested` | `x86_64-unknown-linux-gnu` | dev machine's WSL (Ubuntu 26.04.1 LTS), first 2026-11-19, last 2026-12-17 (5.1.2) |
 | `linux-arm64` | `pending` | `aarch64-unknown-linux-gnu` | — (arm64 Mac, not yet) |
 
 `tested`, not `shipped`: wasmrt publishes SOURCE crates to crates.io (`wasmrt-core`, `wasmrt-capi`,
