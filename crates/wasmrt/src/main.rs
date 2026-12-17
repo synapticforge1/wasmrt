@@ -24,7 +24,7 @@ macro_rules! println {
 ///
 /// Three failures, each a run that "succeeded" before: the stream was CLOSED when the process started (`>&-`;
 /// std writes into nothing and says it worked), the reader of a pipe is GONE (`| head -1`), or the write itself
-/// failed (a full disk). The CLI's own output and a WASI guest's fd 1 / fd 2 ([`Stream`], handed to the guest's
+/// failed (a full disk). The CLI's own output and a WASI guest's fd 1 / fd 2 ([`out::Stream`], handed to the guest's
 /// context) all pass through here, so either side's failure fails the run.
 mod out {
     use std::io::Write;
