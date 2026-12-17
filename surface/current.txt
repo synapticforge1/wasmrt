@@ -133,6 +133,7 @@ cli	--max-memory <size>
 cli	--max-table-elems <count>
 cli	--no-verify, --yes
 cli	--pins <path>
+cli	--preload NAME=PATH
 cli	--ro-dir <host>[:<guest>]
 cli	--verify off|warn|enforce
 cli	wasmrt -h | --help
@@ -1520,6 +1521,7 @@ rust:wasmrt-core	pub const wasmrt_core::wasi::errno::NOTCAPABLE: i32
 rust:wasmrt-core	pub const wasmrt_core::wasi::errno::NOTDIR: i32
 rust:wasmrt-core	pub const wasmrt_core::wasi::errno::NOTEMPTY: i32
 rust:wasmrt-core	pub const wasmrt_core::wasi::errno::PERM: i32
+rust:wasmrt-core	pub const wasmrt_core::wasi::errno::PIPE: i32
 rust:wasmrt-core	pub const wasmrt_core::wasi::errno::SPIPE: i32
 rust:wasmrt-core	pub const wasmrt_core::wasi::errno::SUCCESS: i32
 rust:wasmrt-core	pub const wasmrt_core::wasi::fs::LOOKUP_SYMLINK_FOLLOW: u32
@@ -1625,6 +1627,7 @@ rust:wasmrt-core	pub fn wasmrt_core::interp::Imports::with_instance_table(self, 
 rust:wasmrt-core	pub fn wasmrt_core::interp::Imports::with_instance_tag(self, wasmrt_core::interp::InstanceId, u32) -> wasmrt_core::interp::Imports
 rust:wasmrt-core	pub fn wasmrt_core::interp::Instance::backtrace(&self) -> &[wasmrt_core::interp::TrapFrame]
 rust:wasmrt-core	pub fn wasmrt_core::interp::Instance::frame_name(&self, &wasmrt_core::interp::TrapFrame) -> core::option::Option<&[u8]>
+rust:wasmrt-core	pub fn wasmrt_core::interp::Instance::from_store(wasmrt_core::interp::Store, wasmrt_core::interp::InstanceId) -> core::option::Option<wasmrt_core::interp::Instance>
 rust:wasmrt-core	pub fn wasmrt_core::interp::Instance::invoke(&mut self, &str, &[wasmrt_core::interp::Value]) -> wasmrt_core::interp::Result<alloc::vec::Vec<wasmrt_core::interp::Value>>
 rust:wasmrt-core	pub fn wasmrt_core::interp::Instance::invoke_index(&mut self, u32, &[wasmrt_core::interp::Value]) -> wasmrt_core::interp::Result<alloc::vec::Vec<wasmrt_core::interp::Value>>
 rust:wasmrt-core	pub fn wasmrt_core::interp::Instance::module(&self) -> &wasmrt_core::module::Module
@@ -1962,7 +1965,9 @@ rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::stdout(&self) -> core::optio
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::with_args<I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::AsRef<[u8]>>(self, I) -> wasmrt_core::wasi::WasiCtx
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::with_env<I, K, V>(self, I) -> wasmrt_core::wasi::WasiCtx where I: core::iter::traits::collect::IntoIterator<Item = (K, V)>, K: core::convert::AsRef<[u8]>, V: core::convert::AsRef<[u8]>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::with_preopen(self, &std::path::Path, &str, u64) -> core::result::Result<wasmrt_core::wasi::WasiCtx, i32>
+rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::with_stderr_writer(self, wasmrt_core::wasi::OutputWriter) -> wasmrt_core::wasi::WasiCtx
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::with_stdin(self, impl core::convert::AsRef<[u8]>) -> wasmrt_core::wasi::WasiCtx
+rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::with_stdout_writer(self, wasmrt_core::wasi::OutputWriter) -> wasmrt_core::wasi::WasiCtx
 rust:wasmrt-core	pub fn wasmrt_core::wasi::add_to_linker(&mut wasmrt_core::linker::Linker, &wasmrt_core::wasi::SharedCtx)
 rust:wasmrt-core	pub fn wasmrt_core::wasi::define_namespaces(&mut wasmrt_core::linker::Linker, &wasmrt_core::wasi::SharedCtx)
 rust:wasmrt-core	pub fn wasmrt_core::wasi::fs::FdEntry::filetype(&self) -> u8
@@ -2102,6 +2107,7 @@ rust:wasmrt-core	pub type wasmrt_core::interp::Value = u128
 rust:wasmrt-core	pub type wasmrt_core::pin::Digest = [u8; 32]
 rust:wasmrt-core	pub type wasmrt_core::types::DecodeResult<T> = core::result::Result<T, wasmrt_core::types::DecodeError>
 rust:wasmrt-core	pub type wasmrt_core::validate::ValidateResult<T> = core::result::Result<T, wasmrt_core::validate::ValidateError>
+rust:wasmrt-core	pub type wasmrt_core::wasi::OutputWriter = alloc::boxed::Box<(dyn core::io::write::Write + core::marker::Send + core::marker::Sync + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::RefUnwindSafe)>
 rust:wasmrt-core	pub type wasmrt_core::wasi::SharedCtx = alloc::rcs::rc::Rc<core::cell::RefCell<wasmrt_core::wasi::WasiCtx>>
 rust:wasmrt-core	pub wasmrt_core::features::Feature::BulkMemory
 rust:wasmrt-core	pub wasmrt_core::features::Feature::CustomDescriptors
