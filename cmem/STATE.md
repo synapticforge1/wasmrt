@@ -6,8 +6,8 @@ told
 ## Version
 - Released: 5.1.0 on 2026-12-17 (UTC); tag `v5.1.0` on `4a4a7f6`, crates.io ×3, run `50137132348`; read back as a
   user (`wasmrt 5.1.0 (abi 1)`); released surface `e6e8301`
-- Previous: 5.0.3 on 2026-12-04. Working branch: `main`; origin at `4a4a7f6` (the surface and memory commits after it
-  are unpushed)
+- Previous: 5.0.3 on 2026-12-04. Working branch: `main`; pushed; origin = `main` (after 5.1.0: the surface
+  `e6e8301` and the release record `47e3424`)
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -24,10 +24,9 @@ told
   uncommitted there; the workspace session commits them
 ## Review
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md.
-  Earlier reviews (W12, W13, 5.0.0) are in release.md and review-issues.md.
-- The 5.0.2 review over `v5.0.1..379398c` (owner, 2026-12-04: "release"): B1, B2, H1 fixed (`8a3eb4f`), re-review
-  EMPTY, full suite green; S1 (release step 1a) led to the GC slots and W14 (owner), reviewed `8a3eb4f..6f3d463`: EMPTY
-  in all five; full suite PASSED on win-x64 and linux-x64 (gate 24 / 24, 665 / 0 / 1 both). `Review complete: 6f3d463`
+  Earlier reviews (W12, W13, 5.0.0, 5.0.2) are in release.md and review-issues.md.
+- The 5.1.0 review over `v5.0.3..6b71169`: B1, B2, H1-H4, N1, F1 (contract v52), then R1 at release (release.md);
+  full suite PASSED on both (gate 24 / 24, 685 and 687 / 0 / 1). `Review complete: 4f7401a`
 - The 5.0.3 review over `v5.0.2..a837887` (the alignment flag): EMPTY in all five; full suite PASSED on both (gate
   24 / 24, 665 / 0 / 1). `Review complete: a837887`
 
