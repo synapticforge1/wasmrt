@@ -49,6 +49,12 @@ wasmtime's observable behaviour, and on a corpus of real WASI programs.
 > freed, as wasmrt has no collector), and
 > `--features <list>` restricts which proposals it may use.
 >
+> **Output that cannot be written fails the run** (since 5.1.0): a closed stdout, a pipe whose reader is gone
+> (`| head -1`) or a full disk ends the run with exit 1 and the reason on stderr, whether the CLI or the guest wrote
+> it; a run that already failed keeps its own status. One case cannot be seen: on Linux and other unix, a stdout or
+> stderr closed *before* wasmrt starts (`>&-`) is given `/dev/null` by Rust's start-up, so that output is discarded
+> and the run exits 0, as in wasmtime. On Windows it is detected.
+>
 > **A runaway guest is stopped rather than hanging the host**: one loop back-edge or one tail-call hop
 > is one iteration, and a top-level call gets `1<<30` of them by default (`--max-iterations`, `0` to
 > disable). It bounds non-termination — it does not claim to detect an infinite loop.

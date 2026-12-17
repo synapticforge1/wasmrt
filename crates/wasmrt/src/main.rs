@@ -58,31 +58,13 @@ mod out {
         [gone(std::io::stdout().as_raw_handle()), gone(std::io::stderr().as_raw_handle())]
     }
 
-    /// On unix a closed stream cannot be seen from `main`: before it, std's start-up (`sanitize_standard_fds`)
-    /// reopens a closed fd 0, 1 or 2 onto `/dev/null`, READ-WRITE (2026-12-17, the 5.1.0 review's linux run:
-    /// `>&-` exited 0). Safe Rust cannot run before that, so on Linux the stand-in is recognized after it, from
-    /// `/proc`: an fd that is `/dev/null` opened read-write. A shell's `>/dev/null` opens it write-only, so it
-    /// stays a success. `daemon(3)` and start-stop-daemon put a read-write `/dev/null` on all three, so a run
-    /// whose fds 0, 1 and 2 are all one is taken as started that way, not closed (a run started with all three
-    /// closed reads the same, and is not caught). Misread: a deliberate `1<>/dev/null` counts as closed. Without
-    /// `/proc`, nothing counts as closed: a run never fails for want of it.
-    #[cfg(target_os = "linux")]
-    fn closed_at_start() -> [bool; 2] {
-        let stand_in = |fd: u8| -> Option<bool> {
-            let target = std::fs::read_link(format!("/proc/self/fd/{fd}")).ok()?;
-            if target != std::path::Path::new("/dev/null") {
-                return Some(false);
-            }
-            let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{fd}")).ok()?;
-            let flags = info.lines().find_map(|l| l.strip_prefix("flags:"))?.trim();
-            Some(u32::from_str_radix(flags, 8).ok()? & 0o3 == 0o2) // the access mode is O_RDWR
-        };
-        let [i, o, e] = [0, 1, 2].map(|fd| stand_in(fd).unwrap_or(false));
-        if i && o && e { [false, false] } else { [o, e] }
-    }
-
-    /// Other unix: std's stand-in is not told apart (no `/proc`), so a closed stream reads as `/dev/null`.
-    #[cfg(not(any(windows, target_os = "linux")))]
+    /// On unix a stream closed at start cannot be seen (contract v52, owner 2026-12-17): before `main`, std's
+    /// start-up (`sanitize_standard_fds`) reopens a closed fd 0, 1 or 2 onto `/dev/null`, read-write, so the
+    /// output goes there and the run exits 0, as in wasmtime. Safe Rust cannot run before that, and what it
+    /// leaves is identical to the read-write `/dev/null` a launcher gives on purpose (Python's
+    /// `subprocess.DEVNULL`, libuv's `ignore`): telling them apart after the fact failed healthy runs (the
+    /// 5.1.0 review, re-review 3). A pipe whose reader is gone, and any other failed write, still fail the run.
+    #[cfg(not(windows))]
     fn closed_at_start() -> [bool; 2] {
         [false, false]
     }
@@ -2173,7 +2155,12 @@ fn print_help() {
          a `--flag` of its own: wasmrt prog.wasm -- --help\n\n\
          A host flag written AFTER the guest's first argument would never apply, so it is an\n\
          error (`prog.wasm install --yes`, exit 1); write `prog.wasm install -- --yes` to give\n\
-         the guest its own --yes.",
+         the guest its own --yes.\n\n\
+         OUTPUT: a write that fails (a closed stdout or stderr, a pipe whose reader is gone,\n\
+         a full disk) fails the run: exit 1, the reason on stderr; a run that already failed\n\
+         keeps its status. On Linux and other unix a stdout or stderr closed BEFORE wasmrt\n\
+         starts (`>&-`) cannot be seen: Rust's start-up gives it /dev/null, so that\n\
+         output is discarded and the run exits 0, as in wasmtime.",
         wasmrt_core::VERSION
     );
 }

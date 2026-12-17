@@ -9,12 +9,12 @@ A fixed defect's lasting lesson: its cause, its fix and the test that pins it. L
 
 ## Fixed since 2.0.2 (through 5.1.0)
 
-- **F1 (5.1.0, the full suite on linux-x64):** `>&-` exited 0 on Linux: std's start-up (`sanitize_standard_fds`)
-  reopens a closed fd 0/1/2 onto `/dev/null` read-write BEFORE `main`, so a check in `main` never sees it closed.
-  Unsafe code (an `.init_array` hook) was refused by the owner; fixed in safe Rust from `/proc`: an fd that is
-  `/dev/null` opened read-write is std's stand-in, unless all three are (`daemon(3)`). Misread: `1<>/dev/null`;
-  not caught: all three closed; other unix not detected. Lesson: a unix-only test must run on unix before release.
-  Tests: `a_closed_stdout_fails_the_run_and_a_failed_run_keeps_its_status`, `output_sent_to_dev_null_on_purpose_is_a_success`.
+- **F1 (5.1.0, the full suite on linux-x64):** the unix test expected `>&-` to exit 1; it exited 0. Rust's start-up
+  (`sanitize_standard_fds`) reopens a closed fd 0/1/2 onto `/dev/null` read-write BEFORE `main`. Unsafe code (an
+  `.init_array` hook) was refused by the owner; a safe check from `/proc` failed healthy runs (Python's
+  `subprocess.DEVNULL` is the same read-write `/dev/null`). Decided (owner, contract v52: "we want errors known, and
+  described to the user"): not detected on unix, and said so in `--help`, the README and the CHANGELOG. Lesson: a
+  unix-only test must run on unix before its claim ships. Test: `on_unix_a_stdout_closed_at_start_is_dev_null_as_documented`.
 - **H1 (5.1.0):** a one-line edit made `scripts/gate.ts` a parse error (backticks inside a template literal); it was
   never run after. Lesson: a script edit is checked by running the script.
 

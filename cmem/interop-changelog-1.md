@@ -1,9 +1,20 @@
 <!-- Part of the wasmrt ⇄ wazmrt swappability contract (interop.md is its entry point and holds the CONTRACT VERSION).
      Split from the one file on 2026-11-25 by moving each section verbatim (owner: "perform the work on W3"). -->
-# interop — §6 Change log, v51 to v29
+# interop — §6 Change log, v52 to v29
 
 ## 6. Change log
 
+- **52**
+  - date: 2026-12-17
+  - change: 🔒 **§2.3, the output row: a stream closed before the runtime starts, on unix** (wasmrt's 5.1.0 review,
+    its first linux run; owner: "we want errors known, and described to the user"). Rust's start-up reopens a
+    closed fd 0/1/2 onto a read-write `/dev/null` before `main`, so wasmrt cannot see `>&-` on unix; a check after
+    start-up cannot tell it from the `/dev/null` a launcher gives on purpose (Python's `subprocess.DEVNULL`) and
+    failed healthy runs. So: where a runtime cannot see it, that one case reads as `/dev/null` (output discarded,
+    exit 0) and the runtime's `--help` says so. Every failure it CAN see still fails the run: a lost reader, a
+    failed write, a closed stream on Windows. Measured the same day (`>&-` / `| head -1`): wasmtime 51, wasmer 7.6,
+    bun and deno exit 0 in both on both OSes; wazmrt exits 1 in both on Windows (Zig keeps the fd closed, so wazmrt
+    may keep failing it: stricter is allowed). Written by wasmrt; wazmrt to note it.
 - **51**
   - date: 2026-12-17
   - change: 🔒 **§2.2: `--preload NAME=PATH`, repeatable** (letter C68, from ProgrammingLanguageExamples; owner: "add

@@ -1,6 +1,7 @@
 //! 🔒 Contract v47, §2.3: **output that could not be written is a FAILURE** (exit 1, named on stderr), and a
 //! run that already failed keeps its status. Before: a WASI guest whose stdout lost its reader (`| head -1`) or
-//! was closed (`>&-`) exited 0, and the CLI's own `println!` would have panicked (exit 101).
+//! was closed (`>&-`) exited 0, and the CLI's own `println!` would have panicked (exit 101). Contract v52: on unix a
+//! stdout closed BEFORE wasmrt starts is `/dev/null` (Rust's start-up), so that one case exits 0, as documented.
 //! Also wazmrt's finding (a), letter C64: a `proc_exit` in the module's START function ends the run with its
 //! status (it was "instantiation failed", exit 1). wasmtime 51 exits 7 there too.
 
@@ -61,38 +62,39 @@ fn a_proc_exit_in_the_start_function_is_the_run_s_status() {
     assert_eq!(out.status.code(), Some(7), "stderr: {}", String::from_utf8_lossy(&out.stderr));
 }
 
-/// A closed stdout cannot be made with `Command` (it has no "closed" option), so this goes through `sh`:
-/// unix only. On Windows it is measured by hand (`wasmrt m.wat >&-` in Git Bash: exit 1).
+/// 🔒 Contract v52 (owner, 2026-12-17: "we want errors known, and described to the user"): on unix a stdout
+/// closed BEFORE wasmrt starts cannot be seen. Rust's start-up puts `/dev/null` on it, so the output is discarded
+/// and the run exits 0, as in wasmtime; `--help` says so. Pinned here so a change to it is a decision, not a drift.
+/// (A closed stdout cannot be made with `Command`, so this goes through `sh`. On Windows it is detected: exit 1,
+/// measured by hand, `wasmrt m.wat >&-` in Git Bash.)
 #[cfg(unix)]
 #[test]
-fn a_closed_stdout_fails_the_run_and_a_failed_run_keeps_its_status() {
-    let p = write_temp("many2.wat", MANY);
+fn on_unix_a_stdout_closed_at_start_is_dev_null_as_documented() {
     let exe = env!("CARGO_BIN_EXE_wasmrt");
+    let p = write_temp("many2.wat", MANY);
     let out = Command::new("sh").arg("-c").arg(format!("'{exe}' '{}' >&-", p.display())).output().expect("sh");
-    assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("stdout is closed"));
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     let out = Command::new("sh").arg("-c").arg(format!("'{exe}' --version >&-")).output().expect("sh");
-    assert_eq!(out.status.code(), Some(1), "the CLI's own output too");
-    // proc_exit(3) after a failed write keeps 3.
+    assert_eq!(out.status.code(), Some(0), "the CLI's own output the same");
+    // The guest's write succeeds (errno 0): it exits with fd_write's errno.
     let q = write_temp(
-        "exit3.wat",
+        "errno.wat",
         r#"(module
           (import "wasi_snapshot_preview1" "fd_write" (func $w (param i32 i32 i32 i32) (result i32)))
           (import "wasi_snapshot_preview1" "proc_exit" (func $x (param i32)))
           (memory (export "memory") 1)
+          (data (i32.const 64) "hi\n")
           (func (export "_start")
-            (i32.store (i32.const 4) (i32.const 1))
-            (drop (call $w (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 8)))
-            (call $x (i32.const 3))))"#,
+            (i32.store (i32.const 0) (i32.const 64)) (i32.store (i32.const 4) (i32.const 3))
+            (call $x (call $w (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 8)))))"#,
     );
     let out = Command::new("sh").arg("-c").arg(format!("'{exe}' '{}' >&-", q.display())).output().expect("sh");
-    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(out.status.code(), Some(0));
 }
 
-/// The other side of the closed-stdout check on Linux, where std has already put `/dev/null` on a closed fd
-/// before `main` (review 5.1.0): output sent to `/dev/null` on purpose is a success, by a shell's `>/dev/null`
-/// (write-only) and by a daemon's `/dev/null` on all three fds (read-write, as `daemon(3)` opens it).
-#[cfg(target_os = "linux")]
+/// Output sent to `/dev/null` on purpose is a success: a shell's `>/dev/null` (write-only), a read-write
+/// `/dev/null` on all three fds (as `daemon(3)` opens it), and a closed stderr nobody writes to.
+#[cfg(unix)]
 #[test]
 fn output_sent_to_dev_null_on_purpose_is_a_success() {
     let p = write_temp("many3.wat", MANY);

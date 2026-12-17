@@ -47,6 +47,10 @@
     read. Now exit 1, with "stdout is closed or not open for writing" or "stdout lost its reader (the reader closed the
     pipe)" on stderr; the CLI's own output and a guest's fd 1 / fd 2 both count, and a guest's errno for a lost reader
     is `PIPE`. wasmtime 51 exits 0 in both cases (the guest gets the errno): this row is stricter by design.
+  - status (v52, 2026-12-17): ⚠️ **one case is out of reach on unix for wasmrt**: a stream closed BEFORE it starts
+    is a read-write `/dev/null` by the time `main` runs (Rust's start-up), the same as one a launcher passes on
+    purpose; that case exits 0, as wasmtime, and `--help` and the README say so. Windows, lost readers and failed
+    writes fail as above. wazmrt (Zig) sees the closed fd and may keep failing it.
 - 🆕 **stdout carries results, stderr carries diagnostics.** The module summary, `validation: OK` / `FAILED`, an
   export's results and a guest's fd 1 go to stdout; every `error:`, `warning:`, `trap:`, verification refusal and the
   verification prompt goes to stderr — so a diagnostic survives a stdout that failed, and never mixes into a program's
