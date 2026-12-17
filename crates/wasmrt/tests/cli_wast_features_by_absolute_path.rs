@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! **A `.wast` file's feature set does not depend on the working directory** (review I2, 2026-11-23).
 //!
 //! `wast::features_for_script` gives a spec-suite file the standard plus its own proposal, and any

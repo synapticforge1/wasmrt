@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // body-parity.ts — wasmrt's assembler output against an OUTSIDE READER, byte for byte.
 //
 //   bun scripts/body-parity.ts [--wasmrt <exe>] [corpus-root]      # default root: ../wasmtk/tests

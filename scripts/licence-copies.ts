@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // licence-copies.ts — every published crate carries the licence set, byte-equal to the root's
 // (review L1, 2026-11-19). Cargo packages only what is inside a crate's own folder, so the root's
 // LICENSE-MIT, LICENSE-APACHE, NOTICE and third_party/ never reached crates.io: MIT's notice

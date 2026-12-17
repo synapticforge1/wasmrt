@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The proposal-gate sweep: for EVERY proposal wasmrt gates, a module that uses it, judged with
 // that proposal disabled — by wasmrt and by wasm-tools, which must both refuse it.
 //

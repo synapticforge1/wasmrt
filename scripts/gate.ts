@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // gate.ts — THE gate, one list, run LOCALLY: by hand before a push, and by `scripts/release.ts` before
 // it pushes a release. 🔒 Workspace review standard (letter H37 § 10; owner, 2026-11-17): "every gate,
 // the test suites included, runs locally and is not repeated on GitHub — CI only publishes". It runs
@@ -65,6 +66,7 @@ const steps: Step[] = [
   ["bump self-test", bun, ["scripts/check-bump.ts"]],
   ["previous-tests cleanup self-test", bun, ["scripts/check-prev-tag-tests.ts"]],
   ["licence copies in every crate", bun, ["scripts/licence-copies.ts"]],
+  ["SPDX line in every test, script, example and fixture source (H49)", bun, ["scripts/headers.ts"]],
   ["shared definitions", bun, ["scripts/definitions.ts", "--check"]],
   ["build (release)", "cargo", ["build", "--workspace", "--release", "--locked"]],
   // The binaries just built name no path of this machine (review note P1; owner, 2026-12-04).

@@ -1,3 +1,4 @@
+;; SPDX-License-Identifier: MIT OR Apache-2.0
 ;; An imported tag shares the exporter's tag IDENTITY, and §4.5.9 matches it on the DEFINED TYPE,
 ;; not on the signature.
 ;;

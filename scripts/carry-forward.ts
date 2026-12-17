@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // carry-forward.ts — has a release's ACCEPTED behaviour been carried forward? (workspace letter H23)
 //
 //   bun scripts/carry-forward.ts [--corpus <dir>] <ref> <ref> [<ref>…]

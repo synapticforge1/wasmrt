@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! Runs every `.wast` regression script in the repo's `tests/` directory under `cargo test`.
 //!
 //! ⚠️ **This exists because a gate with no trigger is a preference, not a gate.** The two

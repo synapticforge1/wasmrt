@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // privacy-gate.ts — the privacy and credential scan, a GATE run locally (workspace review standard,
 // letter H37 § 10: "the privacy and credential scan … run as scripts"; work item (b)). Adapted
 // 2026-11-19 from LeptonPad's `scripts/check-privacy.ts` (same author; itself from binaryang's) to

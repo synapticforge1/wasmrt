@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The crates.io half of a release (workspace letter H33, slot U8; 🔒 the owner's decision D2,
 // 2026-11-10: "it should be per the release flow not on my machine" — wasmrt publishes from CI only,
 // through crates.io trusted publishing, with no stored token). The `publish` job of

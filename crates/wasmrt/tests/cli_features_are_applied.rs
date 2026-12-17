@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! `--features` must NARROW what every path accepts — not just the WASI one.
 //!
 //! Found by a validator review on 2026-09-20 while trying to measure the proposal gates from the

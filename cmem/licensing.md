@@ -73,6 +73,15 @@ states the fact):
 
 **The SPDX convention is now fully satisfied — there are no remaining gaps.**
 
+🔒 **Since 2026-12-17 (workspace letter H49; owner: "yes"): every committed test, script, example and fixture
+source carries the SPDX line** in its first 10 lines, in its own comment syntax, because a clone redistributes it:
+`scripts/`, `tests/` (top level), `crates/*/{tests,examples,benches}/`, `crates/*/js/`, `bench/`, `examples/`.
+`scripts/headers.ts` checks it in the gate (`--fix` adds the line after a shebang). Shipped crate sources keep the
+rule above (the licence in `NOTICE` and `Cargo.toml`). Exempt: `tests/behaviour/`, generated; its `PROVENANCE.md`
+(written and checked by `scripts/behaviour-corpus.ts`) names the source, the builder and the licence. A test whose
+cases or expected output come from an upstream test names that file and version, and copied third-party data gets
+a provenance note beside it (none today: the spec suite is read from wasmtk's checkout, not committed).
+
 ## Why dual, and compatibility
 
 Dual `MIT OR Apache-2.0` lets any-language consumers pick the license that fits, and it is compatible

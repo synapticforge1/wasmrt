@@ -1,3 +1,4 @@
+;; SPDX-License-Identifier: MIT OR Apache-2.0
 ;; A VALUE TYPE inside a function body — a block result and a typed `select` result — read through ONE
 ;; reader (`opcode::read_value_type_from`). Regression test for three defects fixed 2026-09-19, each measured
 ;; against wasm-tools over every one-byte encoding 0x40..0x7f (and this file checked on wasmtime 48):

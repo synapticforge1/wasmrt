@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // check-privacy-gate.ts — self-test of scripts/privacy-gate.ts (H37 (b)). Every rule is shown to FIRE
 // on a planted sample and to stay quiet on its look-alike. Samples are assembled at run time so this
 // file itself passes the gate.  bun scripts/check-privacy-gate.ts

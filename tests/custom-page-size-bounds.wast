@@ -1,3 +1,4 @@
+;; SPDX-License-Identifier: MIT OR Apache-2.0
 ;; custom-page-sizes — BYTE-GRANULAR bounds, on every access path.
 ;;
 ;; Track P's required check (roadmap, "Track P"): a memory of 1-byte pages must refuse an

@@ -1,3 +1,4 @@
+;; SPDX-License-Identifier: MIT OR Apache-2.0
 ;; S1 — the externref bridge. The reason `any.convert_extern` / `extern.convert_any` were held
 ;; back is recorded here as an executable claim rather than a comment: **a host reference and a
 ;; GC heap index shared one numeric space.** An `externref` crosses the C ABI as a raw integer,

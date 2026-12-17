@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! **The exit status is the verdict** — `interop.md` §2.3: success → 0, host-side failure (bad
 //! arguments, unreadable file, invalid module) → non-zero, AGREED in both copies of the contract.
 //!

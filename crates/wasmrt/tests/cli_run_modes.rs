@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! **The bare-path run modes and the flags that go with them** — `interop.md` §2.1/§2.2, the
 //! ADDITIVE target: wasmrt accepts the sibling runtime's spelling as well as its own, so a command
 //! line written for either drives both. Measured against wazmrt 1.0.1 before each was written.

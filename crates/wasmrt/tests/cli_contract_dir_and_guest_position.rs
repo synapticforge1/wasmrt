@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! Two contract rows wasmrt was found breaching when it mirrored `interop.md` v11–v31 (2026-10-23),
 //! each measured against wazmrt on the same command lines before the fix.
 //!

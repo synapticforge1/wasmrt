@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! **A host flag must never be silently donated to the guest.**
 //!
 //! An integration test because the defect is in argument handling, which no core-level test can

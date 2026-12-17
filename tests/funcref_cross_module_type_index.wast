@@ -1,3 +1,4 @@
+;; SPDX-License-Identifier: MIT OR Apache-2.0
 ;; The funcref mirror of `gc_cross_module_type_index.wast`.
 ;;
 ;; The GC report noted that `ref_matches` had already learned "a reference's type lives in its owning

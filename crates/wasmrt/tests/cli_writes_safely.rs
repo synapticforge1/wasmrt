@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! **The CLI never destroys a file it was given** (review H2 / H3, 2026-11-24).
 //!
 //! `wasmrt pin --db` treated a pin DB it could not read as UTF-8 as EMPTY and overwrote it with only the new lines,

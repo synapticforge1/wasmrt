@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // versions.ts — the version arithmetic a release depends on, PURE (no network, no git), so it can be
 // tested exhaustively (`bun scripts/check-versions.ts`). `bump.ts` gathers the facts (tags, what
 // crates.io lists) and asks this file; `bump.ts <level>` and `bump.ts --verify-tag` both use

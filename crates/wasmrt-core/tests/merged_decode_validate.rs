@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! **One pass, the same verdicts** (owner, 2026-11-24: "merge the decoding with validation").
 //!
 //! `module::decode_validated` reads a module's structure, validates every section outside the code,

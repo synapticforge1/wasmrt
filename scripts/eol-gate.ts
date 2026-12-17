@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Line-ending gate: no tracked text file may contain a CR, in the working tree or in the index.
 //
 // 🔒 Why this exists. `.gitattributes` says `* text=auto eol=lf`, which is a rule git enforces on

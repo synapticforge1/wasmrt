@@ -1,3 +1,4 @@
+;; SPDX-License-Identifier: MIT OR Apache-2.0
 ;; DECODER STRICTNESS — the bytes a decoder must refuse, and two it must NOT.
 ;;
 ;; Regression file for eight decoder defects found and fixed 2026-09-19. Every module below was

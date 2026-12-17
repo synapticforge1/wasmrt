@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! wasmrt interpreter microbenchmark — the Rust counterpart of wazmrt's `bench/bench.zig`.
 //!
 //! Run: `cargo run --release -p wasmrt-core --example bench`

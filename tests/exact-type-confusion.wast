@@ -1,3 +1,4 @@
+;; SPDX-License-Identifier: MIT OR Apache-2.0
 ;; custom-descriptors D1 — the SOUNDNESS CHECKPOINT: exact types must never admit a subtype.
 ;;
 ;; The roadmap's requirement, verbatim: "every cast arm needs a targeted WRONG-ANSWER test, not an

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! A WASI command reads its stdin (letter C56, rsxtk, 2026-11-30; 4.1.0). Before, the guest's stdin was
 //! an empty buffer the CLI never filled, so `echo hi | wasmrt wasi echo.wat` printed nothing, exit 0,
 //! where wasmtime and wazmrt print `hi`. Driven through the real CLI: the host's stdin is the subject.

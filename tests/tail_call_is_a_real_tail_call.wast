@@ -1,3 +1,4 @@
+;; SPDX-License-Identifier: MIT OR Apache-2.0
 ;; ⚠️ **The test the whole tail-call proposal exists for.**
 ;;
 ;; Conformance cannot check this. Every assertion in `return_call.wast`, `return_call_indirect.wast`

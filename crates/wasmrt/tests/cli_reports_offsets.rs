@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! **A refusal names the byte, as wasmtime does** (review I1 and its siblings, 2026-11-23).
 //!
 //! wasmtime 51 and wasm-tools 1.263, measured on the same bytes: `call_indirect`'s table index

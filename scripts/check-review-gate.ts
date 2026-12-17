@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // check-review-gate.ts — self-test of scripts/review-gate.ts (H37 (d)): the issues-file line, and
 // which changes after the reviewed commit the review did not read.  bun scripts/check-review-gate.ts
 import process from "node:process";

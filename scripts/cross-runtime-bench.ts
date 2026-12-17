@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // cross-runtime-bench.ts — wasmrt against wasmtime, Bun and Deno on the SAME machine, SAME bytes.
 //
 //   bun scripts/cross-runtime-bench.ts [--wasmrt <exe>] [--rounds N] [--json <file>]

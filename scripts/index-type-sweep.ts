@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The 64-bit axis, swept instruction by instruction — at validation AND at run time.
 //
 // Every instruction that addresses a table or a memory takes THAT table's/memory's index type.

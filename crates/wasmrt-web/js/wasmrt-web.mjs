@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // EXPERIMENTAL (W19): the JavaScript side of wasmrt-web. Runs in a browser, Deno or Bun: nothing here is host-specific.
 //
 // - makeWasi(): a minimal WASI preview 1 for a wasm module, as a browser needs (it has none). stdout and stderr

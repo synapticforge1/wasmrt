@@ -1,3 +1,4 @@
+;; SPDX-License-Identifier: MIT OR Apache-2.0
 ;; §3.3.5: `local.get` of a non-defaultable local requires that local to be SET — and
 ;; `unreachable` does not set anything. wasmrt exempted unreachable code from the check, so this
 ;; module validated; wasm-tools 1.259 and wasmtime 48 both refuse it, at the same offset, with

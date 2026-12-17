@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // surface.ts — wasmrt's PUBLIC SURFACE, generated from the sources, and the FLOOR it sets on a bump
 // (workspace letter H6; `../workspace/cmem/layout-and-packaging.md` § "The compatibility gate").
 //

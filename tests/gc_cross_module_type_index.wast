@@ -1,3 +1,4 @@
+;; SPDX-License-Identifier: MIT OR Apache-2.0
 ;; A's ONLY type is index 0: a struct of i32.
 (module $A
   (type $a0 (struct (field i32)))

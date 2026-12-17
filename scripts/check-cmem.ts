@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // check-cmem.ts — size gate for a project's cmem folder.
 // Run from the repository root:  bun scripts/check-cmem.ts [cmem-dir] [--summary]
 // Exit code 0 when every limit holds, 1 otherwise. No dependencies.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // check-prev-tag-tests.ts — self-test of `removeScratch` and `releasedAs` in scripts/prev-tag-tests.ts (I9, I7,
 // 2026-11-19): the scratch folder is removed with retries for a transient lock, and a cleanup that
 // still fails warns instead of throwing over the tests' result.  bun scripts/check-prev-tag-tests.ts

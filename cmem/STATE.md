@@ -20,9 +20,11 @@ Updated: 2026-12-17: 5.1.1 released (no crate change; release.ts's checked packa
 - Review rule (🔒 owner, 2026-11-30): the first check of every review rebuilds the C ABI from HEAD and runs its
   gate (review-process.md §1a); wazmrt adopted it too (letter C55, closed 2026-12-01)
 - Workspace letters: wasmrt closed C50, C51, C55, C58, C61 (2026-12-01), C52 (12-02) and C63 (12-04) as their creator.
-  The workspace's edits from this project (H6's answer, C62's bullet, C63 closed, C64, the C65 and C66 answers, C67 to binaryang, C64 v50, the C68 answer, the 5.1.0 bullets in C64, C65, C66 and C68,
-  H49's audit, 12-17) are
-  uncommitted there; the workspace session commits them
+  The workspace's edits from this project (H6's answer, C62's bullet, C63 closed, C64, the C65 and C66 answers, C67
+  to binaryang, C64 v50, the C68 answer, the 5.1.0 bullets in C64, C65, C66 and C68, H49's audit and its "done",
+  12-17) are uncommitted there; the workspace session commits them
+- H49 (owner, 12-17: "yes"): every test, script, example and fixture source carries the SPDX line, checked by
+  `scripts/headers.ts` in the gate; the behaviour corpus has a generated PROVENANCE.md (licensing.md)
 ## Review
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md.
   Earlier reviews (W12, W13, 5.0.0, 5.0.2) are in release.md and review-issues.md.
@@ -36,7 +38,7 @@ Updated: 2026-12-17: 5.1.1 released (no crate change; release.ts's checked packa
 ## Next
 1. After 5.1.0 (below the floor, open-work.md): the `main.rs` comments on a closed stdout; WSL `~/rt` to remove.
    rsxtk re-measures and closes C65, C66 on 5.1.0
-2. W16 item 6, a register machine: a design for the owner first. C64: wazmrt mirrors v48-v52 (adding
+2. W16 item 6, a register machine: scoped (design-w16-register-machine.md), the owner decides. C64: wazmrt mirrors v48-v52 (adding
    `interop-cli-position.md`), builds v49-v51 and notes v52; then wasmrt closes C64
 3. W18, WASI preview 0 and 1 complete (open-work.md); then W19: its runner is built and measured (loaders.md)
 4. W17, a Rust toolkit aligned with binaryang (design-w17-toolkit.md): scoped; P0 can start; P1 waits on binaryang's release tag (C67)
@@ -47,8 +49,8 @@ Updated: 2026-12-17: 5.1.1 released (no crate change; release.ts's checked packa
   "actions created by GitHub" left off: release.yml has no `uses:`), read-only workflow token, no Actions pull
   requests, Dependabot on, secret scanning with push protection on, crates.io as listed. The tag rule covers `v*`;
   and lets Actions create one: in force before 5.0.3 (owner, 12-17), whose `tag` job made `v5.0.3` (`github-actions[bot]`)
-- H49 (tests' attribution, audited 12-17): per-file headers on tests and scripts, and an audit of them, are the
-  owner's call (wasmrt's convention: the license in NOTICE; 144 of 151 such sources have no SPDX line)
+- W16 item 6, the register machine: scoped as a design (owner, 12-17: "scope the design"), for the owner's
+  decision (design-w16-register-machine.md)
 
 ## Read next
 - open-work.md: the open list

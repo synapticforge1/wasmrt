@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // review-gate.ts — the release's first step (workspace review standard, letter H37 (d);
 // review-process.md § 9: "the release tooling runs the review set as its first step"). The review is
 // agent work and cannot run inside a script, so the release checks its RESULT: the gitignored

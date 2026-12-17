@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // check-bump.ts — self-test of `commitBump` in scripts/bump.ts (review H1, 2026-11-19): a bump that
 // fails after Cargo.toml is written puts Cargo.toml and Cargo.lock back byte for byte, and a bump
 // that succeeds leaves the new manifest.  bun scripts/check-bump.ts

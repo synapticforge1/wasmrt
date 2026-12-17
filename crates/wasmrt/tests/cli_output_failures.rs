@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! 🔒 Contract v47, §2.3: **output that could not be written is a FAILURE** (exit 1, named on stderr), and a
 //! run that already failed keeps its status. Before: a WASI guest whose stdout lost its reader (`| head -1`) or
 //! was closed (`>&-`) exited 0, and the CLI's own `println!` would have panicked (exit 101). Contract v52: on unix a

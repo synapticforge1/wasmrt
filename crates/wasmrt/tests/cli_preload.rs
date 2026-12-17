@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! 🔒 Contract v51 (2026-12-17; letter C68, owner: "add the '--preload name=path' feature"): `--preload NAME=PATH`
 //! instantiates PATH before the main module, and the main module imports its exports from NAME, as
 //! `wasmtime run --preload` does (wasmtime 51 measured on the same modules: 42 from the call, status 42 from the

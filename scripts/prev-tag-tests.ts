@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // prev-tag-tests.ts — the PREVIOUS release's tests against THIS tree (workspace letter H33, slot U3:
 // "for a patch or a minor runs the PREVIOUS release's tests against this tree").
 //

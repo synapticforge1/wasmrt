@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! **Every CLI path that executes must validate first.**
 //!
 //! This is an integration test rather than a unit test because the defect it guards lived in the

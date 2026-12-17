@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Self-test of scripts/github-release.ts against a mock GitHub REST API (`node:http`): each case
 // sets the mock's state, runs the script as a subprocess with GITHUB_API_URL pointing at the mock,
 // and asserts the exit code, how many writes (POSTs) were sent, and a fragment of the output. A check

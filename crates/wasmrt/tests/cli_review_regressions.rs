@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! Regressions found by code review on 2026-09-19, the day the code was written — each was
 //! **silent**: the command succeeded while doing something other than what was asked.
 //!

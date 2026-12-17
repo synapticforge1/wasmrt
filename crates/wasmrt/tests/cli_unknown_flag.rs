@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! 🔒 **`interop.md` §2.4a — the UNKNOWN-FLAG rule (owner, 2026-09-19).** A flag-shaped argument in a
 //! host-flag position that the command does not recognise is an error: stderr says `unknown flag` and
 //! names it, and the exit status is 1. Guest positions — after `--`, or after the first non-flag

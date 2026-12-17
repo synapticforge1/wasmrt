@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // behaviour-s2.ts — S2 of the behaviour carry-forward (workspace letter H23): does code still RUN
 // correctly? Per-file pass / fail / skip of `wasmrt wast` over wasmtk's vendored spec testsuite,
 // against a committed snapshot PINNED to a wasmtk commit and a file-list hash.

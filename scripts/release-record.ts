@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // release-record.ts — what a release must have WRITTEN before it may be tagged (workspace letters
 // H33 and H37; release-process.md § 5, U1 and U11; workspace platforms.md, the "Tested on" rule).
 //

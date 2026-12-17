@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Differential validation against `wasm-tools`, at scale, in both directions.
 //
 //   sweep A — REFUSE-VALID: `wasm-tools smith` generates a module that is valid BY CONSTRUCTION,

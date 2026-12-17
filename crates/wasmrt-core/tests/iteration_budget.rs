@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! 🔒 **The execution bound** (T9i; `cmem/interop.md` §3.7a — owner, 2026-08-19: *"We do not want
 //! an infinite loop on purpose or by accident … an error message to the user with a break on
 //! occurrence."*).

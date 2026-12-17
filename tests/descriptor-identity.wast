@@ -1,3 +1,4 @@
+;; SPDX-License-Identifier: MIT OR Apache-2.0
 ;; custom-descriptors D2 — a `describes`/`descriptor` link is part of a type's IDENTITY.
 ;;
 ;; `$ad` below is a struct that DESCRIBES `$a`; `$q` is a plain struct of the same shape. They are

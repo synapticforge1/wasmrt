@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // definitions.ts — wasmrt's GENERATED copy of the workspace's shared definitions (letter H10).
 //
 //   bun scripts/definitions.ts                    verify the pinned source, write the Rust copy

@@ -1,3 +1,4 @@
+;; SPDX-License-Identifier: MIT OR Apache-2.0
 ;; §4.4.5: a declared local's default is `t.default`, and a REFERENCE type's default is
 ;; `ref.null` — not zero. Locals were zero-filled, so an uninitialized `(ref null $t)` local read
 ;; as **GC heap object 0**.

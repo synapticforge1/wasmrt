@@ -1,3 +1,4 @@
+;; SPDX-License-Identifier: MIT OR Apache-2.0
 ;; 64-bit tables: every index and count operand is the TABLE's index type — at validation AND
 ;; at run time.
 ;;

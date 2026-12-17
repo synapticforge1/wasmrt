@@ -1,3 +1,4 @@
+;; SPDX-License-Identifier: MIT OR Apache-2.0
 ;; A global is a store ADDRESS. Importing one binds the address, so a `global.set` through the
 ;; import is visible to the exporter and to every other importer of the same global.
 ;;

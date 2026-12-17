@@ -1,3 +1,4 @@
+;; SPDX-License-Identifier: MIT OR Apache-2.0
 ;; custom-descriptors D3/D4 — the SOUNDNESS CHECKPOINT for the `*_desc` instructions.
 ;;
 ;; A desc-eq cast succeeds by descriptor IDENTITY: the value's stored descriptor must BE the given

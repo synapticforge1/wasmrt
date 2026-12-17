@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // target-dir.ts — where cargo ACTUALLY builds, for the gate scripts' default binary paths.
 //
 // ⚠️ The gates used to default to `<repo>/target/release/wasmrt.exe`. cargo honours

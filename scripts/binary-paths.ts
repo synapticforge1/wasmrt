@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // binary-paths.ts — the built CLI and C-ABI library name no path of this machine (review note P1 of 5.0.0; owner,
 // 2026-12-04: "fix the paths issue unless it is just relative and not specific"). std's panic locations must read
 // `/rustc/<commit>/library/...`, not the local rust-src copy under the home directory; `.cargo/config.toml`'s

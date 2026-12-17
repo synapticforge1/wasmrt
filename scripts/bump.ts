@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // bump.ts — the ONLY way wasmrt's version moves, and it refuses a bump below the floor
 // (workspace letter H6; `../workspace/cmem/layout-and-packaging.md` § "The compatibility gate"; `cmem/releasing.md`).
 //

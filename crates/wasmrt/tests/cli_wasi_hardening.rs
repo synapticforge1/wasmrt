@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! WASI findings from the 2026-09-19 subsystem review, driven through the real CLI and a real
 //! guest — the only place the OS's own behaviour (following a symlink, aborting on a huge
 //! allocation) is actually observable.

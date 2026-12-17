@@ -1,3 +1,4 @@
+;; SPDX-License-Identifier: MIT OR Apache-2.0
 ;; An imported TABLE links, and `call_indirect` through it dispatches into the reference's OWNER.
 ;;
 ;; This is the property T9a#4's decision gate was waiting on, and the one the whole `funcref`

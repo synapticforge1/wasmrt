@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! **Every CLI path that loads a module accepts `.wat` text, not just `.wasm` binaries.**
 //!
 //! `wasmrt run prog.wat` used to fail with *"not a WebAssembly binary (bad magic)"* while the

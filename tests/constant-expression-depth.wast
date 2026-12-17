@@ -1,3 +1,4 @@
+;; SPDX-License-Identifier: MIT OR Apache-2.0
 ;; A constant expression's operand stack was capped at EIGHT values — a number, not a rule.
 ;;
 ;; Every module here is valid (wasm-tools 1.259 and wasmtime 48 both accept them) and every one

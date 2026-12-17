@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! The behaviour JUDGE (workspace letter H23, stage S1): which module each feature configuration
 //! ACCEPTS. It decodes and validates; it never runs anything.
 //!

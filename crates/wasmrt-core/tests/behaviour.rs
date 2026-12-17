@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! S1 of the behaviour carry-forward (workspace letter H23): **what a consumer can RELY ON**, which a
 //! surface diff cannot see. A release that starts REFUSING a module the last one accepted changes no
 //! API, yet breaks a working consumer.

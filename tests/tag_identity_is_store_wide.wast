@@ -1,3 +1,4 @@
+;; SPDX-License-Identifier: MIT OR Apache-2.0
 ;; An exception's TAG is an identity, not a number. `Exception.tag` held the module-local tag
 ;; index, so tag 0 of one module matched tag 0 of another and a `catch $mine` caught an exception
 ;; thrown by somebody ELSE's tag — the same class as the funcref and GC-object index defects, and

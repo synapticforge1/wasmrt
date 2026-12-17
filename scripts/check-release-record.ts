@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Self-test of scripts/release-record.ts: each case writes a CHANGELOG.md or a release.md, runs the
 // script as a subprocess, and asserts the exit code and a fragment of the output. Inverted by mutants
 // (cmem/releasing.md § Tooling). The heading, section and fence cases are the hostile wordings review

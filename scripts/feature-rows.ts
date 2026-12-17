@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // feature-rows.ts — one minimal module per proposal wasmrt gates, shared by the gates that need it.
 //
 // `scripts/feature-gate-sweep.ts` judges each row with its proposal DISABLED (both engines must

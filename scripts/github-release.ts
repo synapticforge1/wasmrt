@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The GitHub half of a release, through GitHub's REST API — never `gh` (workspace letters H30, H32,
 // H33). The `release` workflow (`.github/workflows/release.yml`) runs on every push of `main`:
 //

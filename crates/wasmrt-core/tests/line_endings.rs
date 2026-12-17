@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! Every text file in the repository is LF, and `cargo test` is what says so.
 //!
 //! 🔒 **The rule is git's own.** `gitattributes(5)`: *"When a matching file is added to the index,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Self-test of scripts/crates-io.ts against a mock crates.io + GitHub OIDC endpoint (`node:http`) and
 // a fake cargo that "publishes" into the mock: each case sets the mock's state, runs the script as a
 // subprocess, and asserts the exit code, what was published in what order, and a fragment of the

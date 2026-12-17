@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // release.ts — release the bumped version: check everything, then push `main` ONLY (workspace letter
 // H33, slot U4; 🔒 the owner's order, 2026-11-10: "CI to check first, then push the tag, and then
 // create the release page from the tag, then publish the package to the registry").

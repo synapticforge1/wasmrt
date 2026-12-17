@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Self-test of scripts/versions.ts — pure, so every case runs in-process. The burned-version cases are
 // review round 2's: the bump and the gate disagreed after a burned 2.0.2.
 //

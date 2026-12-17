@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! 🔒 **The pin gate** (T9e; `cmem/security-model.md`, `cmem/interop.md` §3).
 //!
 //! The DB format, the mode ladder, the `decide` precedence and the fail-closed rules are a
