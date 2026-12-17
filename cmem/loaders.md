@@ -172,3 +172,33 @@ Three substrates today; **all 10 loaders are eventual targets, phased by effort:
 | 2 | **dotnet, py** | thin bindings over `wasmrt.h` (replace the Wasmtime-NuGet / wasmtime-py packages). |
 | 3 | **go** (was wazero), **jvm** (was Chicory) | FFI `wasmrt.h` via cgo / JNI-or-Panama. |
 | 4 | **js, dart** | run guests through **wasmrt compiled to wasm32** (wasm-in-wasm) — the embed-inside-a-wasm-host vision; heaviest, last. |
+
+🆕 **Measured 2026-12-17 (owner asked whether wasmrt-in-wasm could stand in for WASI preview 2 / 3):** the `wasmrt`
+CLI builds UNCHANGED for `wasm32-wasip1` (`cargo build -p wasmrt --target wasm32-wasip1`): 1,006,008 B. Run under
+wasmtime 51, it runs guests correctly, and a Rust guest's file write passes through both WASI layers. Median of 3,
+whole process: `sum(1e7)` wasmtime direct 41 ms, wasmrt native 198, wasmrt.wasm on wasmtime 1,230; Rust `fib(30)`
+42 / 122 / 566. So one layer of wasm costs wasmrt about 5-6× here, including wasmtime compiling the 1 MB runtime
+on every run. Not measured in a browser.
+
+🆕 **The lean runner, `crates/wasmrt-web` (W19; owner, 2026-12-17: "create that added crate and test it"):** a
+`cdylib` for `wasm32-wasip1` with 11 exports (`wr_*`, one exchange buffer; no raw-pointer code) and a JS binding
+with a minimal WASI shim (`js/wasmrt-web.mjs`). **561,358 B against the full build's 1,006,008 (−44%), with no
+feature flags in core:** LTO already drops the assembler, the `.wast` runner, `pin` and the CLI when nothing reaches
+them (none of their strings remain). Measured in-process on Deno 2.9.9 (V8) and Bun 1.4.5 (JavaScriptCore), runner
+loaded once, median of 5:
+
+| | Deno | Bun |
+| --- | --- | --- |
+| runner load (compile + instantiate) | 1.4 ms | 5.4 ms |
+| runner memory at rest | 1,088 KiB | 1,088 KiB |
+| `sum(1e7)`: host engine direct / wasmrt-web / full CLI build | 2.5 / 298 / 310 ms | 2.5 / 255 / 255 ms |
+| `fib(30)` (Rust, WASI): direct / wasmrt-web / full CLI | 1.4 / 202 / 206 ms | 2.0 / 156 / 172 ms |
+| memory after `fib(30)`: direct / wasmrt-web / full CLI | 1,088 / 2,688 / 2,752 KiB | the same |
+
+Read: (1) the lean build is no faster than the full one (same interpreter); it is smaller. (2) In a JS engine the
+runner is only 1.3-1.6× slower than NATIVE wasmrt (198 ms, 122 ms): the 5-6× on wasmtime above was mostly
+wasmtime recompiling the 1 MB runtime per process. (3) Against the browser running the guest itself, it is about
+100× slower on compute: the case for the runner is what it adds (WASI, linking, isolation), not speed. (4) Memory:
+1 MiB at rest is mostly Rust's default 1 MiB wasm stack; a guest costs about its own memory plus 0.5 MiB.
+Correct on both engines: guest memory in and out, WASI output through two layers, the same answers as direct.
+Not yet in a browser page; not in any gate; `publish = false`.

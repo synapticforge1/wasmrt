@@ -24,6 +24,34 @@ W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02), W14 and W15 in 5.0.2, Al
   38% slower), P1 (assembler: binaryang's sections; contract v51), P2 (printer), P3-P6 (the optimizer, by -O level).
   C67 answered (binaryang, 12-04: all agreed); P1 waits on binaryang's release and section specification,
   whose tag it will send. P0 can start now.
+- **W18 — complete WASI preview 0 and preview 1** (owner, 2026-12-17: "after we have included all of the preview 0
+  and 1 features"). Not started. Preview 1 (36 of 46 calls work): `poll_oneoff` (clock waits first, then fds),
+  `fd_filestat_set_times` and `path_filestat_set_times` (now `NOSYS`), `fd_fdstat_set_rights` (narrowing only),
+  `proc_raise` and `fd_allocate` as wasmtime answers them, sockets on host-opened listeners (a CLI flag and
+  `sock_accept`/`recv`/`send`/`shutdown`). Preview 0 (`wasi_unstable` gets preview 1's layout today): a front end for
+  `fd_seek`'s whence order, filestat's 32-bit link count, and the clock subscription's extra field; first a real
+  preview 0 guest to confirm those. A MINOR and a contract version.
+- **W19 — later, after W18: wasmrt in wasm for browsers** (owner, 2026-12-17: "flesh this idea out further later
+  on … This would be a real benefit for browsers specifically"). wasmrt compiled to wasm hosts preview 0/1 guests
+  and links module to module, giving browsers part of what preview 2 / 3 offer: a shared module-to-module conversion
+  layer from `.wit` (agreed with the loaders' SPEC §4), and blocking calls suspended through JSPI or asyncify.
+  Measured: loaders.md, phase 4 (the CLI builds unchanged for `wasm32-wasip1`, 1.0 MB; 5-6× slower than native).
+  Before it is practical (owner, 2026-12-17: "future optimizations for size, speed and memory usage later for this
+  idea to be practical for browsers and elsewhere"), each measured on the wasm build, not the native one:
+  size (the lean runner: 561,358 B; next `wasm-opt -Oz` from W17), speed (1.3-1.6× native wasmrt in V8 and JSC;
+  W16 item 6, the register machine), memory (1,088 KiB at rest, mostly the default 1 MiB wasm stack; a guest adds
+  about its own memory plus 0.5 MiB).
+  **Built 2026-12-17 (owner: "lets create that added crate and test what it can do"): `crates/wasmrt-web`**, step 1
+  of the shape below, experimental and unpublished: 561 KB (−44%, by LTO alone), 1.3-1.6× native wasmrt on V8
+  and JSC, 1 MiB at rest (loaders.md, phase 4). Next levers: the wasm stack size (most of the 1 MiB), the WASI
+  backend split (step 3), a browser page, and the register machine for speed.
+  Proposed shape (2026-12-17, not decided): one engine, a separate lean build. (1) A runner crate, e.g.
+  `crates/wasmrt-web`, exporting only load / instantiate / call / memory to a JS host. (2) Cargo features in
+  `wasmrt-core`, which has only `std` today: the assembler (`wat.rs`, `sexpr.rs`) and `.wast` runner, about 28% of
+  core's lines, and optionally whole proposals for a lean variant. (3) WASI behind one backend interface, so the
+  runner calls JS (virtual files, clocks, random) instead of `std::fs`. (4) A small allocator; memory grown on
+  demand. (5) Size vs speed variants measured (core is `opt-level = 3` today). Not a second engine: it would have
+  to pass the spec suite, the contract and the reviews again, and would drift.
 - **C65 / W16 — interpreter speed** (owner, 2026-12-04: "figure out where the extra slow down occurs, then
   recommend"; then "I want all items that increase the speed"): [design-w16-interpreter-speed.md](design-w16-interpreter-speed.md).
   Items 1-5 built and measured (§5), `8d5eb38`, unreleased: `sum` −26%, load/store −35%, sort + map −31% vs 5.0.3; CLI +16.7%.

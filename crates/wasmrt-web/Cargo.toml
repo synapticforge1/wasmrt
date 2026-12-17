@@ -1,0 +1,21 @@
+[package]
+name = "wasmrt-web"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "EXPERIMENTAL (W19): wasmrt as a lean wasm runner for a JavaScript host. Not released."
+# Not part of any release until the owner decides W19's shape (cmem/open-work.md).
+publish = false
+
+[lib]
+# cdylib ONLY: with an rlib among the outputs, LTO keeps dead code (wasmrt-capi's Cargo.toml, measured 2026-09-19).
+crate-type = ["cdylib"]
+
+[dependencies]
+wasmrt-core = { workspace = true }
+
+[lints]
+workspace = true

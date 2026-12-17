@@ -1,11 +1,12 @@
 # wasmrt — a fast, small, idiomatic-Rust WebAssembly runtime.
-# Workspace of three crates (see cmem/architecture.md):
+# Workspace of four crates (see cmem/architecture.md):
 #   wasmrt-core  — the runtime library, no_std-friendly + wasm32-freestanding-clean
 #   wasmrt-capi  — the wasmrt.h C ABI (cdylib + staticlib) over core
 #   wasmrt       — the `wasmrt` command-line binary (published as `wasmrt`)
+#   wasmrt-web   — EXPERIMENTAL (W19): a lean wasm runner for JS hosts; `publish = false`
 [workspace]
 resolver = "3"
-members = ["crates/wasmrt-core", "crates/wasmrt-capi", "crates/wasmrt"]
+members = ["crates/wasmrt-core", "crates/wasmrt-capi", "crates/wasmrt", "crates/wasmrt-web"]
 
 [workspace.package]
 version = "5.0.3"

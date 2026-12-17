@@ -6,7 +6,8 @@ but this file defines the process that keeps them current).
 
 ## Crates & names (owner decision: CLI takes the bare `wasmrt` name)
 
-Three crates, **one shared version** (`workspace.package.version`), released together:
+Three crates, **one shared version** (`workspace.package.version`), released together (`wasmrt-web`, W19, is a
+workspace member with `publish = false`: the publish dry run skips it, and no release step names it):
 
 | Published name | Dir | Kind | Install |
 | --- | --- | --- | --- |
