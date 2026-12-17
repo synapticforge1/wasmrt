@@ -20,7 +20,8 @@ told
 - Review rule (🔒 owner, 2026-11-30): the first check of every review rebuilds the C ABI from HEAD and runs its
   gate (review-process.md §1a); wazmrt adopted it too (letter C55, closed 2026-12-01)
 - Workspace letters: wasmrt closed C50, C51, C55, C58, C61 (2026-12-01), C52 (12-02) and C63 (12-04) as their creator.
-  The workspace's edits from this project (H6's answer, C62's bullet, C63 closed, C64, the C65 and C66 answers, C67 to binaryang, C64 v50, the C68 answer, the 5.1.0 bullets in C64 and C68, 12-17) are
+  The workspace's edits from this project (H6's answer, C62's bullet, C63 closed, C64, the C65 and C66 answers, C67 to binaryang, C64 v50, the C68 answer, the 5.1.0 bullets in C64, C65, C66 and C68,
+  H49's audit, 12-17) are
   uncommitted there; the workspace session commits them
 ## Review
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md.
@@ -44,6 +45,8 @@ told
   "actions created by GitHub" left off: release.yml has no `uses:`), read-only workflow token, no Actions pull
   requests, Dependabot on, secret scanning with push protection on, crates.io as listed. The tag rule covers `v*`;
   and lets Actions create one: in force before 5.0.3 (owner, 12-17), whose `tag` job made `v5.0.3` (`github-actions[bot]`)
+- H49 (tests' attribution, audited 12-17): per-file headers on tests and scripts, and an audit of them, are the
+  owner's call (wasmrt's convention: the license in NOTICE; 144 of 151 such sources have no SPDX line)
 
 ## Read next
 - open-work.md: the open list
