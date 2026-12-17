@@ -19,6 +19,21 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ## [Unreleased]
 
+## [5.1.0] — 2026-12-17 — a faster interpreter, `--preload`, and output that cannot be written fails the run
+
+Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)
+Tested on: Ubuntu 26.04.1 LTS under WSL (`linux-x64`)
+Other platforms: not yet tested.
+
+A minor release. The interpreter runs hot loops 14–35% faster; `--preload NAME=PATH` links one module's exports
+into another, as `wasmtime run --preload` does; output that cannot be written, a `proc_exit` status outside 0 to 125,
+and a `proc_exit` in a start function now give the run's true status; and four of rsxtk's findings are fixed (a
+directory fd re-pointed out of its preopen, and three ways a guest could exhaust the host's memory). Additions only
+to the public API (`surface.ts`): no module that 5.0.3 accepted is refused (the behaviour corpus and wasmtk's corpus),
+the spec testsuite passes 64,603 / 0 / 0 over 288 files on both platforms above, and 5.0.3's integration tests pass
+against this release (90 / 0). The repository also holds `wasmrt-web`, an experimental lean runner for JavaScript
+hosts; it is not published.
+
 ### Added
 
 - **`WasiCtx::with_stdout_writer` / `with_stderr_writer`**: send a guest's fd 1 / fd 2 to the embedder's own writer,
@@ -81,9 +96,11 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
   the stack; and `local.get` followed by `local.get` or a constant and a non-trapping i32/i64 arithmetic or compare
   op (and optionally `local.set` or `br_if`) runs as one superinstruction. Trap offsets and the iteration budget's
   back-edge count are unchanged, and pinned by tests.
-- **Builds from this repository are larger** for that speed: `wasmrt` 1,046,528 → 1,221,120 bytes (+16.7%),
-  `wasmrt_capi` 685,056 → 801,280 (+17.0%), win-x64 (owner, 2026-12-04: "opt-level 3 does that for sure for a minor
-  cost in size").
+- **Builds from this repository are larger**, mostly for that speed (owner, 2026-12-04: "opt-level 3 does that for
+  sure for a minor cost in size"); the CLI also carries `--preload` and the output checks. win-x64: `wasmrt` 1,046,528
+  → 1,238,528 bytes (+18.3%), `wasmrt_capi.dll` 685,056 → 804,352 (+17.4%); linux-x64: `wasmrt` 1,119,632 → 1,297,992
+  (+15.9%), `libwasmrt_capi.so` 740,592 → 851,832 (+15.0%). Re-measured at release on win-x64 (wall time, median of
+  9 interleaved runs against 5.0.3): a `sum` loop −28%, a Rust `fib(30)` −16%.
 
 ## [5.0.3] — 2026-12-04 — smaller builds: the 64-byte function alignment dropped
 

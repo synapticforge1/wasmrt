@@ -210,6 +210,10 @@ compares, `block` / `loop` / `end` / `br` / `br_if`, linear memory, GC get/set �
 `continue`ing; every other op falls to the big match. The arms were moved, not copied. W15: a GC object's fields are
 bytes at their declared widths, read and written through per-instance slots, `InstanceData::gc_slots`;
 design-w14-dispatch.md, design-w15-gc-storage.md.)*
+🆕 *(5.1.0, W16: loads and stores join the hot arms; a branch that carries no values only cuts the stack; a
+`local.get` pair or `local.get` + constant feeding a non-trapping i32/i64 op (optionally `local.set` or `br_if`)
+runs as one superinstruction, trap offsets unchanged; frames waiting on calls charged against `max_memory_bytes`;
+a `Store` holds several linked instances, `Instance::from_store`. design-w16-interpreter-speed.md.)*
 
 ### 🔒 The call path: recursion for calls, a LOOP for tail calls (T9f, 2026-08-14)
 

@@ -1,15 +1,13 @@
 # STATE: wasmrt
 
-Updated: 2026-12-17: `--preload` built (contract v51, C68) and pushed; W19 runner links modules; R4 dropped;
-next release 5.1.0, not yet reviewed
+Updated: 2026-12-17: 5.1.0 reviewed (`Review complete: 509e4bb`, both platforms green), notes written; releasing
+(bump, release.ts, CI, read-back) once the owner's network update ends
 
 ## Version
 - Released: 5.0.3 on 2026-12-04 (UTC); tag `v5.0.3` on `be05819`, crates.io ×3, run `47416258149`; read back as a
   user (`wasmrt 5.0.3 (abi 1)`); released surface `3fd1dcb`
-- Previous: 5.0.2 on 2026-12-04. Working branch: `main`, pushed to `31e1901`. Unreleased since `v5.0.3`: `85d2840`
-  (below-floor notes), `8d5eb38` (W16 1-5, C66), `6de6ed5` (C64), `53a6bee` and `cf59754` (settings, Dependabot),
-  `b721dd5` (H2, v50), the W19 runner with a docs-link fix, `9883516` (OutputWriter), `4a6825e` (`--preload`, v51),
-  `1265880` (surface re-baselined); the rest memory only
+- Previous: 5.0.2 on 2026-12-04. Working branch: `main`, at the review's fixes `509e4bb` (B1, B2, H1-H4, N1, F1 /
+  contract v52) and the notes; origin at `6b71169`. Next: 5.1.0 (release.md's entry; the run's read-backs after CI)
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -34,16 +32,11 @@ next release 5.1.0, not yet reviewed
   24 / 24, 665 / 0 / 1). `Review complete: a837887`
 
 ## Next
-1. Release 5.1.0 (floor MINOR: `with_stdout_writer`, `with_stderr_writer`, `errno::PIPE`), on the owner's "release":
-   the five-class review over `v5.0.3..HEAD`, then both platforms (the linux run is the first of the unix-only
-   closed-stdout test, `cli_output_failures.rs`). It carries: the below-floor notes; W16 items 1-5 (−14 to −35% vs
-   5.0.3, +17% size; design-w16 §5); C66 S1 (dir-fd escape by rename) and H1 (allocation aborts); contract v47 built,
-   finding (a), and v49's `proc_exit` status as wasmtime's; C66 H2 (frames charged against `max_memory_bytes`,
-   contract v50), the grow fix (`b721dd5`), the docs-link fix, `--preload` (v51), and `OutputWriter` (the writers
-   had made `WasiCtx` lose Send / Sync / unwind-safety; `surface.ts` found it, now pinned by a test). rsxtk
-   re-measures and closes C65, C66 on it
-2. W16 item 6, a register machine: a design for the owner first. C64: wazmrt mirrors v48-v49 (adding
-   `interop-cli-position.md`) and builds v49 and v50; then wasmrt closes C64
+1. Release 5.1.0 (owner: "release"; floor MINOR): reviewed and recorded (release.md); left: push the notes, the
+   notes re-review, `bump.ts minor`, `release.ts` (needs the network), CI, read back, `surface.ts --release-from`,
+   then name the release in C68 and C64 (v52 for wazmrt). rsxtk re-measures and closes C65, C66 on it
+2. W16 item 6, a register machine: a design for the owner first. C64: wazmrt mirrors v48-v52 (adding
+   `interop-cli-position.md`), builds v49-v51 and notes v52; then wasmrt closes C64
 3. W18, WASI preview 0 and 1 complete (open-work.md); then W19: its runner is built and measured (loaders.md)
 4. W17, a Rust toolkit aligned with binaryang (design-w17-toolkit.md): scoped; P0 can start; P1 waits on binaryang's release tag (C67)
 5. Letter H47: wasmrt released steps 1-3 in 5.0.0; wazmrt's part is left (the workspace's sweep)

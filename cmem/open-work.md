@@ -6,18 +6,17 @@ where the project stands: [STATE.md](STATE.md); each release's record: [release.
 
 ## Open
 
-W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02), W14 and W15 in 5.0.2, Align in 5.0.3 (2026-12-04); all moved to the archive.
+W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02), W14 and W15 in 5.0.2, Align in 5.0.3 (2026-12-04); all moved to the archive. 5.1.0 (2026-12-17) carries W16
+items 1-5, C66's fixes, contracts v47-v52 as built, `--preload` and the below-floor notes (release.md).
 
 - **C64 — the contract's pen** (owner, 2026-12-04; owner: "proceed with Item 3"): v47 mirrored, measured and built;
   wazmrt's findings measured ((a) built, (b)-(d) met); v48 written (record-only). Against wasmtime 51, two rows
   differ: v47's exit 1 on failed output (wasmtime exits 0; kept, by design), and row 1's `n & 0xff`, which v49 aligned
-  with wasmtime (owner: 0..=125 is the status, else exit 1). Left: wazmrt mirrors v48 and v49 and builds v49 (with the new part `interop-cli-position.md`); wasmrt closes C64.
-  The unix-only closed-stdout test (`cli_output_failures.rs`) has not run yet: the release's linux-x64 suite runs it.
+  with wasmtime (owner: 0..=125 is the status, else exit 1). Left: wazmrt mirrors v48-v52 (with the new part `interop-cli-position.md`), builds v49-v51 and notes v52 (a
+  stream closed before start on unix: wasmrt cannot see it, documented; the 5.1.0 review's F1); wasmrt closes C64.
 
-- **Notes — the below-floor review notes: DONE 2026-12-04, unreleased** (owner: "lets do the below floor items"):
-  I2, I5-I8, I10 were fixed in `b560f42` (2026-11-23) and are now closed; I3 re-measured and closed; N1 fixed; N2 (new:
-  failed script runs left temp folders) fixed in `c-gate.ts`, `behaviour-corpus.ts`, `differential-fuzz.ts`. I4 was
-  already resolved (binaryang v2.1.0 adopted wasmrt's gate on 2026-10-24); closed 2026-12-04 by measuring. Ships in the next release.
+- **After 5.1.0, below the floor:** the comments at `main.rs` 8-13 and 25 still read as if a closed stdout is
+  always seen (the 5.1.0 review's re-review 4); the downloaded Linux runtimes in WSL `~/rt` (F1's comparison) to remove.
 - **W17 — a Rust toolkit aligned with binaryang** (owner, 2026-12-04: "route B", "align the wat->wasm, wasm->wat,
   and the optimizer with binaryang as built but in rust"; then the port over bun): SCOPED, nothing built.
   [design-w17-toolkit.md](design-w17-toolkit.md) §5 has phases P0 (fuse the `if`-shaped loop; optimized `sum` ran
@@ -57,10 +56,10 @@ W9, W11, W12, W13 and R1 shipped in 5.0.0 (2026-12-02), W14 and W15 in 5.0.2, Al
   **`--preload NAME=PATH` BUILT 2026-12-17** (owner: "yes add the '--preload name=path' feature so we can utilize
   the wasmrt-web for loading modules"): CLI flag, contract v51 (§2.2 row, §2.4a's thirteenth name), tests
   `cli_preload.rs`, wasmtime 51 agrees; `wasmrt-web` links the same way (`wr_define`, one store, `wr_reset`).
-  Unreleased: ships in 5.1.0; then wasmrt names the release in C68. wazmrt builds v51 (C64).
+  In 5.1.0; wasmrt names the release in C68 once it is read back. wazmrt builds v51 (C64).
 - **C65 / W16 — interpreter speed** (owner, 2026-12-04: "figure out where the extra slow down occurs, then
   recommend"; then "I want all items that increase the speed"): [design-w16-interpreter-speed.md](design-w16-interpreter-speed.md).
-  Items 1-5 built and measured (§5), `8d5eb38`, unreleased: `sum` −26%, load/store −35%, sort + map −31% vs 5.0.3; CLI +16.7%.
+  Items 1-5 built and measured (§5), `8d5eb38`, in 5.1.0: `sum` −26%, load/store −35%, sort + map −31% vs 5.0.3.
   Next: item 6, the register machine, as a design for the owner. C65 answered.
 - **C66 — rsxtk's S1 and H1** (owner, 2026-12-04: "review and fix the found items"): both fixed with tests that
   fail on 5.0.3 (`8d5eb38`); `security-model.md` corrected. H2, added later (frames' memory unbounded): fixed, frames

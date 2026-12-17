@@ -48,6 +48,11 @@ plus the size and speed numbers that decide inclusion. Detail:
   B2); 5.0.1's tests 90 / 0; S2, S1 / S3 floors patch vs v5.0.1; gate 24 / 24 both (+ `binary-paths.ts`).
   🔁 5.0.3 (2026-12-04, `a837887`, the alignment flag dropped): **665 / 0 / 1 ignored** on both; 5.0.2's tests 90 / 0;
   S2, S1 / S3 floors patch vs v5.0.2; gate 24 / 24 both.
+  🔁 5.1.0 (2026-12-17, `509e4bb`): **685 / 0 / 1 ignored** on win-x64, **687 / 0 / 1** on linux-x64 (unix-only:
+  `on_unix_a_stdout_closed_at_start_is_dev_null_as_documented`, `output_sent_to_dev_null_on_purpose_is_a_success`;
+  new: `cli_preload.rs` (6), `cli_output_failures.rs`, the W16 trap-offset and superinstruction tests, C66's
+  dir-fd, fd_read and frame-charge tests, `wasmrt-web`'s 4 handle and bounds tests); 5.0.3's tests 90 / 0; S2,
+  S1 / S3 floors patch vs v5.0.3; gate 24 / 24 both.
 - 🔒 Every review starts by rebuilding the C ABI and running its gate (review-process.md §1a, owner 2026-11-30).
 - Self-tests: privacy gate 33, review gate 30, bump 14, previous-tests cleanup 9, release record 40, release page 55,
   crates.io 53, versions 23; `licence-copies.ts` checks 6 files in each of 3 crates. Counts in the dated sections
