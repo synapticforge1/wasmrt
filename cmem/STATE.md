@@ -1,13 +1,13 @@
 # STATE: wasmrt
 
-Updated: 2026-12-17: 5.1.1 (no crate change; release.ts's checked package list) reviewed (`Review complete: c5e706d`,
-both platforms green) and its notes written; left: push the notes, their re-review, bump, release.ts, CI, read back
+Updated: 2026-12-17: 5.1.1 released (no crate change; release.ts's checked package list): run `50147788520`, tag
+`v5.1.1` on `ef636ea`, read back as a user
 
 ## Version
-- Released: 5.1.0 on 2026-12-17 (UTC); tag `v5.1.0` on `4a4a7f6`, crates.io ×3, run `50137132348`; read back as a
-  user (`wasmrt 5.1.0 (abi 1)`); released surface `e6e8301`
-- Previous: 5.0.3 on 2026-12-04. Working branch: `main`; pushed; origin = `main` (after 5.1.0: the surface
-  `e6e8301` and the release record `47e3424`). Next: 5.1.1 (release.md's entry)
+- Released: 5.1.1 on 2026-12-17 (UTC); tag `v5.1.1` on `ef636ea`, crates.io ×3, run `50147788520`; read back as a
+  user (`wasmrt 5.1.1 (abi 1)`); released surface `6d2ca29`
+- Previous: 5.1.0 on 2026-12-17 (tag on `4a4a7f6`). Working branch: `main`; origin at `ef636ea` (the surface and
+  memory commits after it are unpushed)
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)

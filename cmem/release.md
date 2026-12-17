@@ -48,6 +48,12 @@ Other platforms: not yet tested.
 - **Checklist:** floor PATCH by the API and by behaviour. Size: unchanged from `v5.1.0` built the same way (win-x64
   CLI 1,238,528 B, DLL 804,352 B; linux-x64 CLI 1,297,992 B, `.so` 851,848 B: 5.1.0's entry has 851,832, measured
   at `509e4bb` before its bump; the tag rebuilt in the same target gives 851,848). Speed: no code change.
+- **The run** (the notes `ebdc901` re-reviewed to EMPTY, `Review complete: ebdc901`; the bump `ef636ea`, pushed by
+  `release.ts` after its new package-list check and `gate --release` 28 / 28): workflow run `50147788520`, success.
+  Tag `v5.1.1` (annotated, `7d41e5c`, by `github-actions[bot]`) on `ef636ea`, read back; the Release page by
+  `github-actions[bot]` from the CHANGELOG section (no assets); crates.io 5.1.1 for the three crates, none yanked.
+- **As a user (U10):** `cargo +stable install wasmrt --version 5.1.1 --locked` into a scratch folder: `wasmrt --version`
+  → `wasmrt 5.1.1 (abi 1)`; a WASI guest prints `hi`, exit 0. Released surface recorded (`6d2ca29`).
 
 ### 5.1.0 — 2026-12-17 — a faster interpreter, `--preload`, and output that cannot be written fails the run
 
