@@ -89,6 +89,23 @@ fn a_closed_stdout_fails_the_run_and_a_failed_run_keeps_its_status() {
     assert_eq!(out.status.code(), Some(3));
 }
 
+/// The other side of the closed-stdout check on Linux, where std has already put `/dev/null` on a closed fd
+/// before `main` (review 5.1.0): output sent to `/dev/null` on purpose is a success, by a shell's `>/dev/null`
+/// (write-only) and by a daemon's `/dev/null` on all three fds (read-write, as `daemon(3)` opens it).
+#[cfg(target_os = "linux")]
+#[test]
+fn output_sent_to_dev_null_on_purpose_is_a_success() {
+    let p = write_temp("many3.wat", MANY);
+    let exe = env!("CARGO_BIN_EXE_wasmrt");
+    for redirect in [">/dev/null", "<>/dev/null >&0 2>&0"] {
+        let out =
+            Command::new("sh").arg("-c").arg(format!("'{exe}' '{}' {redirect}", p.display())).output().expect("sh");
+        assert_eq!(out.status.code(), Some(0), "{redirect}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    let out = Command::new("sh").arg("-c").arg(format!("'{exe}' '{}' 2>&-", p.display())).output().expect("sh");
+    assert_eq!(out.status.code(), Some(0), "a closed stderr nobody writes to fails nothing");
+}
+
 /// 🔒 Contract v49, §2.3 row 1 (owner, 2026-12-04: "I want the proc_exit(256) to align with wasmtime"): a
 /// `proc_exit` status is the process's when it is 0..=125; any other is an error, exit 1, as in wasmtime 51
 /// (measured: 125 → 125, 126 / 255 / 256 / -1 → 1). It was `n & 0xff`: 256 exited 0, a failure read as success.

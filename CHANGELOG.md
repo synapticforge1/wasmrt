@@ -53,7 +53,10 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 - **Output that could not be written fails the run** (contract v47, §2.3). A closed stdout (`>&-`) or a pipe whose
   reader is gone (`| head -1`) exited 0 and said nothing, whether the output was the CLI's own or a WASI guest's.
   The run now exits 1 and names the reason on stderr ("stdout is closed or not open for writing", "stdout lost its
-  reader"); a run that had already failed keeps its own status. wasmtime 51 exits 0 in both cases: the contract is
+  reader"); a run that had already failed keeps its own status. On Linux, where Rust's start-up puts `/dev/null` on a closed
+  stream before the CLI runs, a closed stream is recognized as that read-write `/dev/null`; a `/dev/null` given on
+  purpose (`>/dev/null`, or a daemon's on all three streams) stays a success. Other unix systems do not detect a
+  closed stream (the output is discarded). wasmtime 51 exits 0 in both cases: the contract is
   stricter by design.
 - **A `proc_exit` status outside 0 to 125 is an error, as in wasmtime** (contract v49; owner: "I want the
   proc_exit(256) to align with wasmtime"). The CLI exits 1 and names it on stderr; `proc_exit(256)` exited 0

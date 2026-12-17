@@ -42,42 +42,49 @@ mod out {
         record(fd, if e.kind() == std::io::ErrorKind::BrokenPipe { 2 } else { 3 });
     }
 
-    /// Note which of stdout and stderr the process was started without. Called first in `main`, before the
-    /// CLI opens any file: on unix a closed fd 1 is the next `open`'s, so it is taken here by `/dev/null`, and
-    /// the module the CLI reads next cannot land on it.
+    /// Note which of stdout and stderr the process was started without. Called first in `main`.
     pub fn init() {
-        for (i, fd) in [1u8, 2].into_iter().enumerate() {
-            let closed = is_closed(fd);
-            CLOSED[i].store(closed, Ordering::Relaxed);
-        }
-        #[cfg(unix)]
-        for _ in 0..3 {
-            if !(is_closed(1) || is_closed(2)) {
-                break;
-            }
-            match std::fs::OpenOptions::new().write(true).open("/dev/null") {
-                Ok(f) => std::mem::forget(f), // held for the process's life, as the stream it stands in for
-                Err(_) => break,
-            }
+        let closed = closed_at_start();
+        for (flag, c) in CLOSED.iter().zip(closed) {
+            flag.store(c, Ordering::Relaxed);
         }
     }
 
     #[cfg(windows)]
-    fn is_closed(fd: u8) -> bool {
+    fn closed_at_start() -> [bool; 2] {
         use std::os::windows::io::AsRawHandle;
-        let h = if fd == 1 { std::io::stdout().as_raw_handle() } else { std::io::stderr().as_raw_handle() };
         // A process started without the stream has no handle: null, or INVALID_HANDLE_VALUE.
-        h.is_null() || h as isize == -1
+        let gone = |h: std::os::windows::io::RawHandle| h.is_null() || h as isize == -1;
+        [gone(std::io::stdout().as_raw_handle()), gone(std::io::stderr().as_raw_handle())]
     }
 
-    #[cfg(unix)]
-    fn is_closed(fd: u8) -> bool {
-        std::fs::metadata(if fd == 1 { "/dev/fd/1" } else { "/dev/fd/2" }).is_err()
+    /// On unix a closed stream cannot be seen from `main`: before it, std's start-up (`sanitize_standard_fds`)
+    /// reopens a closed fd 0, 1 or 2 onto `/dev/null`, READ-WRITE (2026-12-17, the 5.1.0 review's linux run:
+    /// `>&-` exited 0). Safe Rust cannot run before that, so on Linux the stand-in is recognized after it, from
+    /// `/proc`: an fd that is `/dev/null` opened read-write. A shell's `>/dev/null` opens it write-only, so it
+    /// stays a success. `daemon(3)` and start-stop-daemon put a read-write `/dev/null` on all three, so a run
+    /// whose fds 0, 1 and 2 are all one is taken as started that way, not closed (a run started with all three
+    /// closed reads the same, and is not caught). Misread: a deliberate `1<>/dev/null` counts as closed. Without
+    /// `/proc`, nothing counts as closed: a run never fails for want of it.
+    #[cfg(target_os = "linux")]
+    fn closed_at_start() -> [bool; 2] {
+        let stand_in = |fd: u8| -> Option<bool> {
+            let target = std::fs::read_link(format!("/proc/self/fd/{fd}")).ok()?;
+            if target != std::path::Path::new("/dev/null") {
+                return Some(false);
+            }
+            let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{fd}")).ok()?;
+            let flags = info.lines().find_map(|l| l.strip_prefix("flags:"))?.trim();
+            Some(u32::from_str_radix(flags, 8).ok()? & 0o3 == 0o2) // the access mode is O_RDWR
+        };
+        let [i, o, e] = [0, 1, 2].map(|fd| stand_in(fd).unwrap_or(false));
+        if i && o && e { [false, false] } else { [o, e] }
     }
 
-    #[cfg(not(any(unix, windows)))]
-    fn is_closed(_: u8) -> bool {
-        false
+    /// Other unix: std's stand-in is not told apart (no `/proc`), so a closed stream reads as `/dev/null`.
+    #[cfg(not(any(windows, target_os = "linux")))]
+    fn closed_at_start() -> [bool; 2] {
+        [false, false]
     }
 
     /// fd 1 or fd 2 of the process, failing where std would pretend.

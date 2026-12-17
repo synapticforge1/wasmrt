@@ -7,7 +7,16 @@ A fixed defect's lasting lesson: its cause, its fix and the test that pins it. L
   [archive/known-issues-to-2.0.2.md](archive/known-issues-to-2.0.2.md), verbatim; search it by ID.
 - The port's intentional divergences: [divergences.md](divergences.md).
 
-## Fixed since 2.0.2 (through 5.0.2)
+## Fixed since 2.0.2 (through 5.1.0)
+
+- **F1 (5.1.0, the full suite on linux-x64):** `>&-` exited 0 on Linux: std's start-up (`sanitize_standard_fds`)
+  reopens a closed fd 0/1/2 onto `/dev/null` read-write BEFORE `main`, so a check in `main` never sees it closed.
+  Unsafe code (an `.init_array` hook) was refused by the owner; fixed in safe Rust from `/proc`: an fd that is
+  `/dev/null` opened read-write is std's stand-in, unless all three are (`daemon(3)`). Misread: `1<>/dev/null`;
+  not caught: all three closed; other unix not detected. Lesson: a unix-only test must run on unix before release.
+  Tests: `a_closed_stdout_fails_the_run_and_a_failed_run_keeps_its_status`, `output_sent_to_dev_null_on_purpose_is_a_success`.
+- **H1 (5.1.0):** a one-line edit made `scripts/gate.ts` a parse error (backticks inside a template literal); it was
+  never run after. Lesson: a script edit is checked by running the script.
 
 - **B2 (5.0.2):** a test sized in elements stopped testing when the element shrank: under W15 the "huge" `i8` array
   was 4 GiB and allocated in a second, so the test passed with the pre-check removed. Fixed: a `v128` array (64 GiB).
