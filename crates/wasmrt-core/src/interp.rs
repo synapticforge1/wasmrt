@@ -342,6 +342,8 @@ pub struct ResourceLimits {
     /// instantiation and at every `memory.grow` / `table.grow`. Until 5.0.0 it counted memories only.
     /// It counts what instantiation and the guest's grows gave; a resize the embedder makes itself through
     /// [`Store::memory_mut`] is not counted (since 5.0.0; 4.1.0 counted it at the guest's next grow).
+    /// Since 5.1.0 it is also the ceiling, counted separately, of the bytes held by frames waiting on calls
+    /// (letter C66, H2): a call that would pass it traps with [`Trap::CallStackExhausted`].
     pub max_memory_bytes: usize,
     /// Total table entries an instance may hold, summed across its tables — an extra ceiling on top of
     /// the byte budget, kept so a command line that sets it still means what it meant.

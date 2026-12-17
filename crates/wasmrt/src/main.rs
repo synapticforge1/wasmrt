@@ -2142,7 +2142,8 @@ fn print_help() {
            sees ONLY these, none of the host's; a repeated KEY\n                                \
            replaces the earlier one)\n    \
            --max-memory <size>         byte budget for the memories and tables together,\n                                \
-           8 bytes a table entry (e.g. 512M, 2G)\n    \
+           8 bytes a table entry (e.g. 512M, 2G); also the\n                                \
+           bytes held by frames waiting on calls\n    \
            --max-table-elems <count>   table-entry ceiling\n    \
            --max-gc-bytes <size>       bytes of GC objects EVER made (8 per object + their\n                                \
            fields' declared widths, as stored; none is freed:\n                                \

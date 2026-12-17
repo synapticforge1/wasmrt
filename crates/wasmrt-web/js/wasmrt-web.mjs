@@ -101,8 +101,11 @@ export function makeWasi({ args = [], files = new Map() } = {}) {
     fd_seek(fd, off, whence, ptr) {
       const f = open.get(fd);
       if (!f) return fd <= 2 ? E.SPIPE : E.BADF;
+      if (whence > 2) return E.INVAL;
       const base = whence === 0 ? 0 : whence === 1 ? f.pos : f.data.length;
-      f.pos = base + Number(off);
+      const pos = base + Number(off);
+      if (pos < 0) return E.INVAL; // a position before the start is INVAL, as in WASI; f.pos is unchanged
+      f.pos = pos;
       dv().setBigUint64(ptr, BigInt(f.pos), true);
       return E.SUCCESS;
     },
