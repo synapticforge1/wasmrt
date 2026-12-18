@@ -6,8 +6,8 @@ Updated: 2026-12-17: after 5.1.2, toward 5.2.0 (a MINOR: the surface gained 20 i
 ## Version
 - Released: 5.1.2 on 2026-12-17 (UTC); tag `v5.1.2` on `5096869`, crates.io ×3, run `50180948052`; read back as a
   user (`wasmrt 5.1.2 (abi 1)`); released surface `392f1b9`
-- Previous: 5.1.1 on 2026-12-17 (tag on `ef636ea`). Working branch: `main`; pushed (after 5.1.2: the surface
-  `392f1b9` and the release record)
+- Previous: 5.1.1 on 2026-12-17 (tag on `ef636ea`). Working branch: `main`; pushed at `d359d13`
+  (12-17: `a82560f` C71, W18, the spike, the headroom fix; `d359d13` the surface, 20 new), read back
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -27,12 +27,11 @@ Updated: 2026-12-17: after 5.1.2, toward 5.2.0 (a MINOR: the surface gained 20 i
   `scripts/headers.ts` in the gate; the behaviour corpus has a generated PROVENANCE.md (licensing.md)
 ## Review
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md.
-  Earlier reviews (W12, W13, 5.0.0, 5.0.2) are in release.md and review-issues.md.
+  `v5.1.2..d359d13` (C71, W18, the spike) is NOT reviewed yet; the release review covers it.
+  Earlier reviews (W12, W13, 5.0.0, 5.0.2, 5.1.0) are in release.md and review-issues.md.
 - The 5.1.2 review over `v5.1.1..7444f14` (W16 item 6's scope, H49's headers, C66 H3 / H4, contract v53): B-F1,
   B-F2, H-F1, H-F2, then HR-F1 (the path cap); re-review 2 EMPTY; full suite PASSED on both (gate 25 / 25, 694 and
   696 / 0 / 1). The doc example and the notes re-reviewed EMPTY: `Review complete: 4170f98`; released as 5.1.2
-- The 5.1.0 review over `v5.0.3..6b71169`: B1, B2, H1-H4, N1, F1 (contract v52), then R1 at release (release.md);
-  full suite PASSED on both (gate 24 / 24, 685 and 687 / 0 / 1). `Review complete: 4f7401a`
 - The review of `4f7401a..6bf1543` (12-17; bump, surface, memory): four classes empty; hardening H1 (`release.ts`'s
   package list by hand) fixed: it is compared with `cargo metadata`; re-review EMPTY (review-issues.md)
 

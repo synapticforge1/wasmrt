@@ -199,6 +199,10 @@ Switch dispatch over a **pre-decoded IR**, untyped **128-bit** value slots (`Val
 proves types). The slot was `u64` through v0.6.4; widened at the SIMD slice (v0.6.5) so a `v128` occupies
 one slot (scalars/refs use the low 64) — wazmrt instead uses two `u64` slots + width tables. Keep
 the IR a clean seam so a register-machine pass (Option B) is layerable later if benchmarks demand it.
+🆕 *(2026-12-17, W16 item 6 phase 0: it is. `regs.rs` lowers a body it covers, on its first call, to slot ops
+over the locals plus one slot per operand height (`Decoded::lowered`); `call_function` runs it there, anything
+else on the stack loop. 2.3-2.9x on the loops; phases 1-3 in open-work.md and design-w16-register-machine.md.
+The stack loop's C71 H5 check runs only before an op that can push more than it pops: `room!` in `run`.)*
 **Not a JIT/AOT** — a native codegen backend violates smallest-binary *and* can't run on the
 `wasm32`-freestanding self-embed target. 🆕 *(2026-10-23, owner: the long-run target is wasmtime, so
 the perf ladder is now the plan. A JIT stays out unless the owner decides otherwise once the A.5 and B

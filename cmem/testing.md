@@ -157,7 +157,7 @@ divergence rather than chasing it.
 - **Diff the OUTPUT (N passed / N failed), not exit codes** — a build that exits 0 while silently
   dropping passes is a regression.
 - Benchmark against a **same-session baseline** (`git stash` A/B/A); never compare Mops/s across days
-  (~8% run-to-run spread). See `bench/README.md`.
+  (~8% run-to-run spread). See `bench/README.md`; engine against engine (CPU time, best and median): `scripts/speed.ts`.
 - Each feature slice adds unit tests + a hand-written `.wast` (or corpus gate) + verified zero
   regressions across all build surfaces (`cargo test` / native / wasm, + c-smoke where relevant).
 - Track binary **size** per artifact as a first-class metric (criterion (c)).
