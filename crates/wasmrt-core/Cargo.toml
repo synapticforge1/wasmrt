@@ -3,7 +3,10 @@ name = "wasmrt-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+# Letter C71, C3: `tables.rs` (shipped) and `definitions.rs` (tests) are Apache-2.0 only, generated from wabt's data
+# (NOTICE, third_party/LICENSES.md); the rest of the crate is MIT OR Apache-2.0. The expression says both, so a
+# licence tool that reads only this field sees it.
+license = "(MIT OR Apache-2.0) AND Apache-2.0"
 authors.workspace = true
 repository.workspace = true
 description = "wasmrt runtime core (no_std-friendly): decode, validate, and interpret WebAssembly."

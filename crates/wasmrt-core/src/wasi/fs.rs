@@ -431,6 +431,11 @@ pub fn errno_for(e: &std::io::Error) -> i32 {
         K::DirectoryNotEmpty => errno::NOTEMPTY,
         // EPIPE, as POSIX reports it (contract v47: the guest sees its write fail; it was IO).
         K::BrokenPipe => errno::PIPE,
+        // Sockets (W18): a non-blocking call that would wait, and a peer that is gone.
+        K::WouldBlock => errno::AGAIN,
+        K::NotConnected => errno::NOTCONN,
+        K::ConnectionReset => 15,
+        K::ConnectionAborted => 13,
         _ => errno::IO,
     }
 }
@@ -503,6 +508,10 @@ pub struct FdTable {
     /// contained against this, never against the fd's own path, which a rename can re-point (C66, S1).
     /// Parallel to `slots`, and kept here rather than in [`DirFd`] so that public struct is unchanged.
     roots: Vec<Option<PathBuf>>,
+    /// The sockets (W18), parallel to `slots`: a socket fd's slot there is `None` and its entry is here, so the
+    /// public [`FdEntry`] gains no variant (adding one would break every `match` on it). Every call that can reach
+    /// a socket asks [`FdTable::sock`] first.
+    socks: Vec<Option<super::sock::Sock>>,
 }
 
 impl FdTable {
@@ -516,6 +525,7 @@ impl FdTable {
                 Some(FdEntry::Stderr)
             ],
             roots: alloc::vec![None, None, None],
+            socks: Vec::new(),
         }
     }
 
@@ -542,20 +552,34 @@ impl FdTable {
 
     /// Install an entry whose containment is `root` (see [`FdTable::roots`]).
     fn insert_beneath(&mut self, e: FdEntry, root: Option<PathBuf>) -> i32 {
-        let slot = self.slots.iter().position(Option::is_none);
-        let i = match slot {
-            Some(i) => {
-                self.slots[i] = Some(e);
-                i
-            }
-            None => {
-                self.slots.push(Some(e));
-                self.slots.len() - 1
-            }
-        };
-        self.roots.resize(self.slots.len(), None);
+        let i = self.free_slot();
+        self.slots[i] = Some(e);
         self.roots[i] = root;
         i as i32
+    }
+
+    /// The lowest fd neither a file, a directory nor a socket holds, made to exist in every parallel table.
+    fn free_slot(&mut self) -> usize {
+        let taken = |i: usize, s: &Option<FdEntry>| s.is_some() || self.socks.get(i).is_some_and(Option::is_some);
+        let i = (0..self.slots.len()).find(|&i| !taken(i, &self.slots[i])).unwrap_or(self.slots.len());
+        if i == self.slots.len() {
+            self.slots.push(None);
+        }
+        self.roots.resize(self.slots.len(), None);
+        self.socks.resize_with(self.slots.len(), || None);
+        i
+    }
+
+    /// Install a socket at the lowest free fd (W18).
+    pub(crate) fn insert_sock(&mut self, s: super::sock::Sock) -> i32 {
+        let i = self.free_slot();
+        self.socks[i] = Some(s);
+        i as i32
+    }
+
+    /// The socket at `fd`, if it is one (W18).
+    pub(crate) fn sock(&mut self, fd: i32) -> Option<&mut super::sock::Sock> {
+        usize::try_from(fd).ok().and_then(|i| self.socks.get_mut(i))?.as_mut()
     }
 
     /// The sandbox root a directory fd is contained against (see [`FdTable::roots`]).
@@ -565,6 +589,11 @@ impl FdTable {
 
     /// Close an fd. Returns whether it was open.
     pub fn close(&mut self, fd: i32) -> bool {
+        if let Some(s) = usize::try_from(fd).ok().and_then(|i| self.socks.get_mut(i))
+            && s.take().is_some()
+        {
+            return true;
+        }
         match usize::try_from(fd).ok().and_then(|i| self.slots.get_mut(i)) {
             Some(s @ Some(_)) => {
                 *s = None;
@@ -603,7 +632,8 @@ impl FdTable {
         let (Ok(f), Ok(t)) = (usize::try_from(from), usize::try_from(to)) else {
             return false;
         };
-        if f >= self.slots.len() || self.slots[f].is_none() {
+        let is_sock = self.socks.get(f).is_some_and(Option::is_some);
+        if f >= self.slots.len() || (self.slots[f].is_none() && !is_sock) {
             return false;
         }
         // ⚠️ A ceiling, because `t` is the guest's number: `fd_renumber(3, 2147483646)` asked for
@@ -617,8 +647,10 @@ impl FdTable {
             self.slots.resize_with(t + 1, || None);
         }
         self.roots.resize(self.slots.len(), None);
+        self.socks.resize_with(self.slots.len(), || None);
         self.slots[t] = self.slots[f].take();
         self.roots[t] = self.roots[f].take();
+        self.socks[t] = self.socks[f].take();
         true
     }
 
@@ -666,7 +698,7 @@ pub fn is_normalized(p: &Path) -> bool {
 // rights bit, then walk the path. Rights before resolution matters — a guest must not be
 // able to probe what exists under a directory it holds without the matching right.
 
-use super::{arg, errno as err, read_iovecs, write_u32, write_u64, MEM};
+use super::{arg, errno as err, read_iovecs, slot_ok, write_u32, write_u64, MEM};
 use crate::interp::{Caller, Trap, Value};
 
 /// Size of the preview-1 `filestat` struct.
@@ -753,21 +785,39 @@ fn filetype_of(m: &std::fs::Metadata) -> u8 {
     }
 }
 
-/// Serialize a `filestat` into guest memory.
-fn write_filestat(c: &mut Caller<'_>, buf: u32, m: &std::fs::Metadata) -> Result<(), i32> {
-    let Some(dst) = c.write(MEM, u64::from(buf), FILESTAT_LEN) else {
-        return Err(err::FAULT);
-    };
-    dst.fill(0);
+/// Serialize a `filestat` into guest memory, in preview 1's layout or, with `p0`, preview 0's (W18).
+fn write_filestat(c: &mut Caller<'_>, buf: u32, m: &std::fs::Metadata, p0: bool) -> Result<(), i32> {
+    let mut s = [0u8; FILESTAT_LEN];
     // dev(0..8) and ino(8..16) stay zero: preview 1 permits it, and a real inode number is
     // not portably reachable without a platform extension.
-    dst[16] = filetype_of(m);
-    dst[24..32].copy_from_slice(&1u64.to_le_bytes()); // nlink
-    dst[32..40].copy_from_slice(&m.len().to_le_bytes());
-    dst[40..48].copy_from_slice(&nanos_of(m.accessed()).to_le_bytes());
-    dst[48..56].copy_from_slice(&nanos_of(m.modified()).to_le_bytes());
-    dst[56..64].copy_from_slice(&nanos_of(m.created()).to_le_bytes());
+    s[16] = filetype_of(m);
+    s[24..32].copy_from_slice(&1u64.to_le_bytes()); // nlink
+    s[32..40].copy_from_slice(&m.len().to_le_bytes());
+    s[40..48].copy_from_slice(&nanos_of(m.accessed()).to_le_bytes());
+    s[48..56].copy_from_slice(&nanos_of(m.modified()).to_le_bytes());
+    s[56..64].copy_from_slice(&nanos_of(m.created()).to_le_bytes());
+    put_filestat(c, buf, &s, p0)
+}
+
+/// Copy a preview-1 `filestat` to the guest, re-laid as preview 0's 56 bytes when `p0`.
+fn put_filestat(c: &mut Caller<'_>, buf: u32, s: &[u8; FILESTAT_LEN], p0: bool) -> Result<(), i32> {
+    let p0s;
+    let bytes: &[u8] = if p0 {
+        p0s = super::poll::p1_filestat_to_p0(s);
+        &p0s
+    } else {
+        s
+    };
+    let dst = c.write(MEM, u64::from(buf), bytes.len()).ok_or(err::FAULT)?;
+    dst.copy_from_slice(bytes);
     Ok(())
+}
+
+/// A `filestat` with only a file type: a stream (2, a character device) or a socket (6).
+pub(crate) fn write_type_filestat(c: &mut Caller<'_>, buf: u32, filetype: u8, p0: bool) -> Result<(), i32> {
+    let mut s = [0u8; FILESTAT_LEN];
+    s[16] = filetype;
+    put_filestat(c, buf, &s, p0)
 }
 
 // --- fd_* on the table --------------------------------------------------------
@@ -865,6 +915,17 @@ pub fn fd_filestat_get(
     args: &[Value],
     results: &mut [Value],
 ) -> Result<(), Trap> {
+    fd_filestat_get_as(table, c, args, results, false)
+}
+
+/// [`fd_filestat_get`], in preview 0's layout when `p0` (W18).
+pub(crate) fn fd_filestat_get_as(
+    table: &FdTable,
+    c: &mut Caller<'_>,
+    args: &[Value],
+    results: &mut [Value],
+    p0: bool,
+) -> Result<(), Trap> {
     let (fd, buf) = (arg(args, 0), arg(args, 1) as u32);
     let meta = match table.get(fd) {
         Some(FdEntry::File(f)) => {
@@ -882,26 +943,17 @@ pub fn fd_filestat_get(
                 Err(e) => return ret(results, e),
             }
         }
-        Some(_) => return write_char_filestat(c, buf, results),
+        // stdio has no file behind it: a character device of length 0.
+        Some(_) => return ret(results, write_type_filestat(c, buf, 2, p0).err().unwrap_or(err::SUCCESS)),
         None => return ret(results, err::BADF),
     };
     match meta {
-        Ok(m) => match write_filestat(c, buf, &m) {
+        Ok(m) => match write_filestat(c, buf, &m, p0) {
             Ok(()) => ret(results, err::SUCCESS),
             Err(e) => ret(results, e),
         },
         Err(e) => ret(results, errno_for(&e)),
     }
-}
-
-/// stdio has no file behind it; report a character device of length 0.
-fn write_char_filestat(c: &mut Caller<'_>, buf: u32, results: &mut [Value]) -> Result<(), Trap> {
-    let Some(dst) = c.write(MEM, u64::from(buf), FILESTAT_LEN) else {
-        return ret(results, err::FAULT);
-    };
-    dst.fill(0);
-    dst[16] = 2; // character_device
-    ret(results, err::SUCCESS)
 }
 
 pub fn fd_seek(
@@ -914,6 +966,10 @@ pub fn fd_seek(
     let fd = arg(args, 0);
     let offset = args.get(1).map_or(0, |&v| crate::interp::as_i64(v));
     let (whence, out) = (arg(args, 2) as u8, arg(args, 3) as u32);
+    // The new offset's slot is checked before the seek moves anything (C71, C2's sibling).
+    if !slot_ok(c, out, 8) {
+        return ret(results, err::FAULT);
+    }
     let Some(FdEntry::File(f)) = table.get_mut(fd) else {
         // Seeking a directory or a stream is not a thing in preview 1.
         return ret(results, err::SPIPE);
@@ -990,7 +1046,8 @@ pub fn fd_read_file(
     }
     // Every buffer is checked against guest memory BEFORE anything is read or the position moved (letter C66, H1):
     // one the guest does not have is FAULT, and the file is not read at all.
-    if vecs.iter().any(|&(ptr, len)| c.write(MEM, u64::from(ptr), len as usize).is_none()) {
+    // The count's slot too (C71, C2): a wild one was found only after the read.
+    if !slot_ok(c, out, 4) || vecs.iter().any(|&(ptr, len)| c.write(MEM, u64::from(ptr), len as usize).is_none()) {
         return ret(results, err::FAULT);
     }
     // Positional I/O without a platform extension: save the cursor, move, restore. Doing it
@@ -1139,7 +1196,8 @@ pub fn fd_write_file(
     // file untouched. The bytes then go to the file through at most a `BOUNCE`-byte buffer: they were gathered
     // into one buffer first (letter C66, H4), so N iovecs over the same 1 MiB made the host allocate N MiB,
     // outside every budget (100,000 of them asked for 100 GiB and aborted the process).
-    if vecs.iter().any(|&(ptr, len)| c.read(MEM, u64::from(ptr), len as usize).is_none()) {
+    // The count's slot too (C71, C2): a wild one was found only after the bytes were written.
+    if !slot_ok(c, out, 4) || vecs.iter().any(|&(ptr, len)| c.read(MEM, u64::from(ptr), len as usize).is_none()) {
         return ret(results, err::FAULT);
     }
     let Some(FdEntry::File(f)) = table.get_mut(fd) else {
@@ -1233,6 +1291,127 @@ pub fn fd_filestat_set_size(
     }
 }
 
+/// `fstflags`: which times a set-times call sets, and whether to "now" (W18).
+pub mod fstflags {
+    pub const ATIM: u16 = 1 << 0;
+    pub const ATIM_NOW: u16 = 1 << 1;
+    pub const MTIM: u16 = 1 << 2;
+    pub const MTIM_NOW: u16 = 1 << 3;
+}
+
+/// The times a set-times call asks for. A time and "now" for the same field, or an unknown flag, is INVAL, as
+/// wasmtime 51 answers it; a field with neither flag is left as it is.
+fn file_times(atim: u64, mtim: u64, flags: u16) -> Result<std::fs::FileTimes, i32> {
+    use fstflags::{ATIM, ATIM_NOW, MTIM, MTIM_NOW};
+    if flags & !0xF != 0 || flags & (ATIM | ATIM_NOW) == ATIM | ATIM_NOW || flags & (MTIM | MTIM_NOW) == MTIM | MTIM_NOW {
+        return Err(err::INVAL);
+    }
+    let at = |n: u64| std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_nanos(n)).ok_or(err::INVAL);
+    let now = std::time::SystemTime::now();
+    let mut t = std::fs::FileTimes::new();
+    if flags & ATIM != 0 {
+        t = t.set_accessed(at(atim)?);
+    } else if flags & ATIM_NOW != 0 {
+        t = t.set_accessed(now);
+    }
+    if flags & MTIM != 0 {
+        t = t.set_modified(at(mtim)?);
+    } else if flags & MTIM_NOW != 0 {
+        t = t.set_modified(now);
+    }
+    Ok(t)
+}
+
+/// Set the times of the file or directory at `host`, a path the resolver has already contained. With `follow`
+/// false and a symlink there, the LINK's times: Windows opens the reparse point itself; std has no `lutimes` on
+/// unix, so there it is NOTSUP rather than the target's times (W18).
+fn set_times_at(host: &Path, follow: bool, t: std::fs::FileTimes) -> Result<(), i32> {
+    #[cfg(windows)]
+    let f = {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Only the right to change attributes, so a read-only file and a directory both open; BACKUP_SEMANTICS is
+        // what lets a directory be opened at all.
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        let reparse = if follow { 0 } else { FILE_FLAG_OPEN_REPARSE_POINT };
+        std::fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | reparse)
+            .open(host)
+    };
+    #[cfg(not(windows))]
+    let f = {
+        if !follow && std::fs::symlink_metadata(host).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(err::NOTSUP);
+        }
+        std::fs::File::open(host)
+    };
+    f.and_then(|f| f.set_times(t)).map_err(|e| errno_for(&e))
+}
+
+fn arg_u64(args: &[Value], i: usize) -> u64 {
+    args.get(i).map_or(0, |&v| crate::interp::as_i64(v)) as u64
+}
+
+/// `fd_filestat_set_times(fd, atim, mtim, fstflags)` (W18). A stream is BADF, as wasmtime answers it.
+pub fn fd_filestat_set_times(table: &FdTable, args: &[Value], results: &mut [Value]) -> Result<(), Trap> {
+    let fd = arg(args, 0);
+    let (atim, mtim, flags) = (arg_u64(args, 1), arg_u64(args, 2), arg(args, 3) as u16);
+    let r = match table.get(fd) {
+        Some(e @ (FdEntry::File(_) | FdEntry::Dir(_))) if e.rights_base() & rights::FD_FILESTAT_SET_TIMES == 0 => {
+            Err(err::NOTCAPABLE)
+        }
+        Some(FdEntry::File(f)) => file_times(atim, mtim, flags).and_then(|t| {
+            set_file_times(f, t)
+        }),
+        Some(FdEntry::Dir(d)) => file_times(atim, mtim, flags)
+            .and_then(|t| contained_dir(table, fd, d).and_then(|p| set_times_at(p, true, t))),
+        Some(_) | None => Err(err::BADF),
+    };
+    ret(results, r.err().unwrap_or(err::SUCCESS))
+}
+
+/// An open file's times, through its handle. On Windows a handle opened only to read cannot change them, so a
+/// file the guest opened read-only answers ACCES there (W18); unix needs no right on the handle for this.
+fn set_file_times(f: &FileFd, t: std::fs::FileTimes) -> Result<(), i32> {
+    f.file.set_times(t).map_err(|e| errno_for(&e))
+}
+
+/// `path_filestat_set_times(fd, lookupflags, path, path_len, atim, mtim, fstflags)` (W18).
+pub fn path_filestat_set_times(
+    table: &FdTable,
+    c: &mut Caller<'_>,
+    args: &[Value],
+    results: &mut [Value],
+) -> Result<(), Trap> {
+    let (fd, follow) = (arg(args, 0), arg(args, 1) as u32 & LOOKUP_SYMLINK_FOLLOW != 0);
+    let (ptr, len) = (arg(args, 2) as u32, arg(args, 3) as u32);
+    let (atim, mtim, flags) = (arg_u64(args, 4), arg_u64(args, 5), arg(args, 6) as u16);
+    let r = resolve(table, c, fd, rights::PATH_FILESTAT_SET_TIMES, ptr, len, follow)
+        .and_then(|w| file_times(atim, mtim, flags).and_then(|t| set_times_at(&w.path(), follow, t)));
+    ret(results, r.err().unwrap_or(err::SUCCESS))
+}
+
+/// `fd_fdstat_set_rights(fd, base, inheriting)` (W18): rights may only be NARROWED, as preview 1 defines it; asking
+/// for one the fd does not hold is NOTCAPABLE. A stream's rights are fixed: NOTSUP (wasmtime 51 answers NOTSUP for
+/// every fd, as it no longer keeps rights).
+pub fn fd_fdstat_set_rights(table: &mut FdTable, args: &[Value], results: &mut [Value]) -> Result<(), Trap> {
+    let fd = arg(args, 0);
+    let (base, inh) = (arg_u64(args, 1), arg_u64(args, 2));
+    let (b, i) = match table.get_mut(fd) {
+        Some(FdEntry::File(f)) => (&mut f.rights_base, &mut f.rights_inheriting),
+        Some(FdEntry::Dir(d)) => (&mut d.rights_base, &mut d.rights_inheriting),
+        Some(_) => return ret(results, err::NOTSUP),
+        None => return ret(results, err::BADF),
+    };
+    if base & !*b != 0 || inh & !*i != 0 {
+        return ret(results, err::NOTCAPABLE);
+    }
+    (*b, *i) = (base, inh);
+    ret(results, err::SUCCESS)
+}
+
 pub fn fd_readdir(
     table: &FdTable,
     c: &mut Caller<'_>,
@@ -1319,6 +1498,11 @@ pub fn path_open(
     let want_inh = args.get(6).map_or(0, |&v| crate::interp::as_i64(v)) as u64;
     let fdflag = arg(args, 7) as u16;
     let out = arg(args, 8) as u32;
+    // The new fd's slot is checked before anything is opened, created or truncated (C71, C2's sibling): a wild one
+    // was found after the open, which left the file changed and an fd in the table the guest never learned.
+    if !slot_ok(c, out, 4) {
+        return ret(results, err::FAULT);
+    }
 
     let follow = dirflags & LOOKUP_SYMLINK_FOLLOW != 0;
     let w = match resolve(
@@ -1438,7 +1622,25 @@ pub fn path_open(
         .create(creat && writable)
         .create_new(creat && excl && writable)
         .truncate(trunc && writable);
-    match opts.open(&host) {
+    // A read-only handle on Windows cannot change the file's times, as one can on unix, so a file opened to read
+    // with the right to set times also asks for that attribute access (W18); where the host refuses it, the
+    // plain read-only open is made, and `fd_filestat_set_times` then answers ACCES.
+    #[cfg(windows)]
+    let opened = {
+        use std::os::windows::fs::OpenOptionsExt;
+        const GENERIC_READ: u32 = 0x8000_0000;
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+        if !writable && base & rights::FD_FILESTAT_SET_TIMES != 0 {
+            let mut attr = std::fs::OpenOptions::new();
+            attr.access_mode(GENERIC_READ | FILE_WRITE_ATTRIBUTES);
+            attr.open(&host).or_else(|_| opts.open(&host))
+        } else {
+            opts.open(&host)
+        }
+    };
+    #[cfg(not(windows))]
+    let opened = opts.open(&host);
+    match opened {
         Ok(file) => {
             let e = FdEntry::File(FileFd {
                 file,
@@ -1533,6 +1735,17 @@ pub fn path_filestat_get(
     args: &[Value],
     results: &mut [Value],
 ) -> Result<(), Trap> {
+    path_filestat_get_as(table, c, args, results, false)
+}
+
+/// [`path_filestat_get`], in preview 0's layout when `p0` (W18).
+pub(crate) fn path_filestat_get_as(
+    table: &FdTable,
+    c: &mut Caller<'_>,
+    args: &[Value],
+    results: &mut [Value],
+    p0: bool,
+) -> Result<(), Trap> {
     let fd = arg(args, 0);
     let flags = arg(args, 1) as u32;
     let (ptr, len, buf) = (arg(args, 2) as u32, arg(args, 3) as u32, arg(args, 4) as u32);
@@ -1556,7 +1769,7 @@ pub fn path_filestat_get(
         std::fs::symlink_metadata(&p)
     };
     match meta {
-        Ok(m) => match write_filestat(c, buf, &m) {
+        Ok(m) => match write_filestat(c, buf, &m, p0) {
             Ok(()) => ret(results, err::SUCCESS),
             Err(e) => ret(results, e),
         },

@@ -1,6 +1,9 @@
 # interop.md — the **wasmrt ⇄ wazmrt swappability contract**
 
-**CONTRACT VERSION: 53 — wasmrt LEADS (owner, 2026-12-04; letter C64; wazmrt led from 2026-08-19 to v47).** 🔒 **v53
+**CONTRACT VERSION: 54 — wasmrt LEADS (owner, 2026-12-04; letter C64; wazmrt led from 2026-08-19 to v47).** 🔒 **v54
+(2026-12-17): §3.8 (new part `interop-wasi.md`) — what each WASI call answers: preview 1 complete (`poll_oneoff`, the
+set-times calls, narrowing rights, the clocks by id, sockets on host-opened listeners) and preview 0's own layouts;
+§2.2 `--tcplisten <addr>`, §2.4a's fourteenth name (W18)** ⏳ PENDING MIRROR AND BUILD. 🔒 **v53
 (2026-12-17): record-only — §2.2 `--max-memory` and §3.7: a table entry's 8 bytes are a NOTIONAL cost, the same on both
 whatever each stores (as the GC bytes are); wasmrt stores 16, so it can hold up to about 3× the budget, wazmrt 2×
 (letter C66, rsxtk's accounting note; owner: "set it at 8 bytes and properly note that in the contract")** ⏳ PENDING
@@ -89,8 +92,10 @@ column name (`version`, `#`, `flag`, `rule`, …) is not repeated, since each bu
 | §2.5 A validity claim must match the verdict | [interop-cli-output.md](interop-cli-output.md) |
 | §3 The security-check contract — §3.1 to §3.7 | [interop-security.md](interop-security.md) |
 | §3.7a The execution bound | [interop-execution-bound.md](interop-execution-bound.md) |
+| §3.8 What each WASI call answers (v54) | [interop-wasi.md](interop-wasi.md) |
 | §4 The differential checks and §5 the owner decisions; the §2.2m annex (v43) | [interop-checks-decisions.md](interop-checks-decisions.md) |
-| §6 Change log, v53 to v30 | [interop-changelog-1.md](interop-changelog-1.md) |
+| §6 Change log, v54 onward | [interop-changelog-0.md](interop-changelog-0.md) |
+| §6 Change log, v53 to v30 (continued) | [interop-changelog-1.md](interop-changelog-1.md) |
 | §6 Change log, v29 to v16 (continued) | [interop-changelog-2.md](interop-changelog-2.md) |
 | §6 Change log, v15 to v1 (continued) | [interop-changelog-3.md](interop-changelog-3.md) |
 

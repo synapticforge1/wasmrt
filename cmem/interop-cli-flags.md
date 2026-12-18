@@ -105,6 +105,14 @@
   - position: a host flag (§2.4a), so after the guest's first argument it is an error, the thirteenth exact name
   - the same as wasmtime 51.0.0's `--preload <NAME=MODULE_PATH>` on the measured cases (C68, v51's change)
   - wasmrt: released in 5.1.0 (2026-12-17). wazmrt: to build
+- `--tcplisten <addr>` 🆕 **v54 (2026-12-17, W18)**
+  - the rule: bind a TCP listener on `<addr>` (an IP and a port, e.g. `127.0.0.1:8080`; anything else rc 1) and hand
+    it to the guest as the next fd AFTER its preopened directories (a libc finds preopens by asking fd 3, 4, … until
+    one is not a directory, so a listener first would hide them). Repeatable, in order. A bind that fails fails the
+    run, rc 1, before the guest starts. What the guest can do with it: §3.8 (`interop-wasi.md`); never connect out.
+  - position: a host flag (§2.4a), so after the guest's first argument it is an error, the fourteenth exact name
+  - wasmtime 51's legacy `-S tcplisten=<addr>` did this; 51 refuses it ("components do not support"), so no oracle
+  - wasmrt: built 2026-12-17, unreleased (the next MINOR). wazmrt: to build
 - `--features <list>`
   - wazmrt: 🔒🆕 **v39 (2026-10-24): the VALUE-TYPE rule is D2 2.2.0's `typeRules`** (wasm-tools 1.262's rule; owner:
     "wasm-tools' rule"). **wazmrt reads it from its definitions copy.** Every rule group needs ANY one of its features

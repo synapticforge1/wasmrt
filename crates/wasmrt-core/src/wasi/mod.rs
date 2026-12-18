@@ -38,6 +38,8 @@ use crate::rng::ChaCha20Rng;
 pub mod errno {
     pub const SUCCESS: i32 = 0;
     pub const ACCES: i32 = 2;
+    /// A non-blocking socket call that would have to wait (W18).
+    pub const AGAIN: i32 = 6;
     pub const BADF: i32 = 8;
     pub const EXIST: i32 = 20;
     pub const FAULT: i32 = 21;
@@ -49,7 +51,14 @@ pub mod errno {
     pub(crate) const NAMETOOLONG: i32 = 37;
     pub const NOENT: i32 = 44;
     pub const NOSYS: i32 = 52;
+    /// A socket call that needs a connection, on a listener (W18).
+    pub const NOTCONN: i32 = 53;
     pub const NOTDIR: i32 = 54;
+    /// A socket call on an fd that is not a socket (W18), as wasmtime answers it.
+    pub const NOTSOCK: i32 = 57;
+    /// A call this host does not support for that fd or argument (W18): `fd_allocate`, `proc_raise`, as
+    /// wasmtime answers them.
+    pub const NOTSUP: i32 = 58;
     pub const NOTEMPTY: i32 = 55;
     /// The sandbox said no: the path would leave the preopen, or the fd lacks the right.
     pub const NOTCAPABLE: i32 = 76;
@@ -67,6 +76,8 @@ pub const ERRNO_NOSYS: i32 = errno::NOSYS;
 pub const ERRNO_NOTCAPABLE: i32 = errno::NOTCAPABLE;
 
 pub mod fs;
+mod poll;
+mod sock;
 
 /// Preview-1 file descriptors for the standard streams.
 const FD_STDIN: i32 = 0;
@@ -311,6 +322,32 @@ impl WasiCtx {
         self.preopen_dir(host_path, guest_name, rights)?;
         Ok(self)
     }
+
+    /// Hand the guest a TCP listener the host opened, as the next free fd, and return that fd. 🆕 W18.
+    ///
+    /// **This is the only way a guest reaches the network**: preview 1 has no call that opens, binds or connects
+    /// a socket, so the guest can accept connections on this listener and talk on them, and nothing else. Add
+    /// listeners AFTER the preopened directories: a libc finds its preopens by asking fd 3, 4, … until one is
+    /// not a directory, so a listener before them would hide them. The listener keeps its blocking mode until
+    /// the guest sets `NONBLOCK` on it.
+    pub fn preopen_listener(&mut self, listener: std::net::TcpListener) -> i32 {
+        self.fds.insert_sock(sock::Sock::Listener { l: listener, ready: None, nonblock: false })
+    }
+
+    /// Close every fd the guest holds, files, directories and sockets, leaving only the three standard streams. 🆕
+    /// W18: an embedder that ends the process without dropping the context (the CLI does, to skip freeing the
+    /// instance) calls this first, so a connection the guest left open closes cleanly: on Windows a socket the
+    /// process exit closes is RESET, and the peer may lose the guest's last reply.
+    pub fn close_fds(&mut self) {
+        self.fds = fs::FdTable::new();
+    }
+
+    /// Builder form of [`WasiCtx::preopen_listener`].
+    #[must_use]
+    pub fn with_listener(mut self, listener: std::net::TcpListener) -> WasiCtx {
+        self.preopen_listener(listener);
+        self
+    }
 }
 
 /// A shared handle to the context: every host closure holds one, and the borrow is taken
@@ -345,6 +382,14 @@ fn write_u64(c: &mut Caller<'_>, addr: u32, v: u64) -> Option<()> {
     c.write(MEM, u64::from(addr), 8)?
         .copy_from_slice(&v.to_le_bytes());
     Some(())
+}
+
+/// Whether a result slot of `size` bytes at `ptr` (a count, an fd, an offset the call writes back) is in guest
+/// memory. Checked with the buffers, BEFORE any I/O or other effect (letter C71, C2): a wild one was found only
+/// after the bytes had gone out, so the guest was told FAULT (nothing written) when everything was, and a retry
+/// wrote it twice.
+fn slot_ok(c: &Caller<'_>, ptr: u32, size: usize) -> bool {
+    c.read(MEM, u64::from(ptr), size).is_some()
 }
 
 /// Read an `iovec` array: `count` pairs of (pointer, length).
@@ -404,8 +449,9 @@ fn fd_write(
     let Some(vecs) = read_iovecs(c, iovs, n) else {
         return errno(results, ERRNO_FAULT);
     };
-    // Every iovec is checked first, so a wild one is FAULT with nothing written, as on a file.
-    if vecs.iter().any(|&(ptr, len)| c.read(MEM, u64::from(ptr), len as usize).is_none()) {
+    // Every iovec, and the count's slot (C71, C2), is checked first, so a wild one is FAULT with nothing written,
+    // as on a file.
+    if !slot_ok(c, nwritten, 4) || vecs.iter().any(|&(ptr, len)| c.read(MEM, u64::from(ptr), len as usize).is_none()) {
         return errno(results, ERRNO_FAULT);
     }
     // Small iovecs go out together through one buffer of at most `fs::BOUNCE` bytes, a large one directly (review
@@ -506,6 +552,11 @@ fn fd_read(
     let Some(vecs) = read_iovecs(c, iovs, n) else {
         return errno(results, ERRNO_FAULT);
     };
+    // Every buffer, and the count's slot, is checked before anything is read (C71, C2): a wild one is FAULT with
+    // nothing consumed, on the live stdin and the embedder's bytes alike.
+    if !slot_ok(c, nread, 4) || vecs.iter().any(|&(ptr, len)| c.write(MEM, u64::from(ptr), len as usize).is_none()) {
+        return errno(results, ERRNO_FAULT);
+    }
     if ctx.borrow().stdin_inherit {
         return fd_read_live_stdin(c, &vecs, nread, results);
     }
@@ -588,14 +639,6 @@ fn strings_get(
     errno(results, ERRNO_SUCCESS)
 }
 
-/// Nanoseconds since the epoch, for `clock_time_get`.
-fn now_nanos() -> u64 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos().min(u128::from(u64::MAX)) as u64)
-}
-
 // --- linking ------------------------------------------------------------------
 
 /// Build the [`Imports`] a module needs, resolving its declared function imports **by
@@ -636,7 +679,7 @@ pub fn link(module: &Module, ctx: &SharedCtx) -> Result<Imports, Trap> {
 /// leave the fallback unset.
 pub fn add_to_linker(linker: &mut crate::linker::Linker, ctx: &SharedCtx) {
     let ctx = Rc::clone(ctx);
-    linker.define_fallback(move |_module, name| dispatcher(&ctx, name));
+    linker.define_fallback(move |module, name| dispatcher(&ctx, name, module == "wasi_unstable"));
 }
 
 /// The two module names WASI preview 1 is imported under. `wasi_unstable` is the older
@@ -652,17 +695,63 @@ pub const NAMESPACES: [&str; 2] = ["wasi_snapshot_preview1", "wasi_unstable"];
 pub fn define_namespaces(linker: &mut crate::linker::Linker, ctx: &SharedCtx) {
     for ns in NAMESPACES {
         let ctx = Rc::clone(ctx);
-        linker.define_namespace(ns, move |name| dispatcher(&ctx, name));
+        let p0 = ns == "wasi_unstable";
+        linker.define_namespace(ns, move |name| dispatcher(&ctx, name, p0));
     }
 }
 
 /// One WASI call, bound to its name.
-fn dispatcher(ctx: &SharedCtx, name: &str) -> crate::interp::HostFunc {
+fn dispatcher(ctx: &SharedCtx, name: &str, p0: bool) -> crate::interp::HostFunc {
     let name = String::from(name);
     let c = Rc::clone(ctx);
     crate::linker::host_func(move |caller, args, results| {
-        dispatch(&c, &name, caller, args, results)
+        if p0 {
+            dispatch_p0(&c, &name, caller, args, results)
+        } else {
+            dispatch(&c, &name, caller, args, results)
+        }
     })
+}
+
+/// Route one call a guest imported from `wasi_unstable`, WASI **preview 0** (W18). Preview 0 is preview 1 with
+/// three layouts of its own, translated here; everything else is preview 1's call:
+/// - `fd_seek`'s `whence`: 0 is `CUR`, 1 `END`, 2 `SET` (preview 1: `SET`, `CUR`, `END`);
+/// - a `filestat` is 56 bytes: `nlink` is a u32 at 20, and size and the times follow at 24;
+/// - a clock subscription is 56 bytes: an `identifier` (u64) comes before the clock id.
+///
+/// Checked against wasmtime 51 with `-S preview0` on hand-written guests (no toolchain on this machine emits
+/// preview 0 any longer).
+fn dispatch_p0(
+    ctx: &SharedCtx,
+    name: &str,
+    c: &mut Caller<'_>,
+    args: &[Value],
+    results: &mut [Value],
+) -> Result<(), Trap> {
+    match name {
+        "fd_seek" => {
+            let whence = match arg(args, 2) {
+                0 => 1,
+                1 => 2,
+                2 => 0,
+                _ => return errno(results, ERRNO_INVAL),
+            };
+            let mut a = [Value::default(); 4];
+            for (i, v) in args.iter().take(4).enumerate() {
+                a[i] = *v;
+            }
+            a[2] = i32_value(whence);
+            dispatch(ctx, name, c, &a, results)
+        }
+        "fd_filestat_get" if ctx.borrow_mut().fds.sock(arg(args, 0)).is_some() => {
+            let r = fs::write_type_filestat(c, arg(args, 1) as u32, sock::FILETYPE_SOCKET_STREAM, true);
+            errno(results, r.err().unwrap_or(ERRNO_SUCCESS))
+        }
+        "fd_filestat_get" => fs::fd_filestat_get_as(&ctx.borrow().fds, c, args, results, true),
+        "path_filestat_get" => fs::path_filestat_get_as(&ctx.borrow().fds, c, args, results, true),
+        "poll_oneoff" => poll::poll_oneoff(ctx, c, args, results, poll::Layout::P0),
+        _ => dispatch(ctx, name, c, args, results),
+    }
 }
 
 /// Route one WASI call by name.
@@ -684,6 +773,34 @@ fn dispatch(
         // anything else is a real file and goes to the filesystem layer.
         "fd_write" if is_stdio(arg(args, 0)) => fd_write(ctx, c, args, results),
         "fd_read" if is_stdio(arg(args, 0)) => fd_read(ctx, c, args, results),
+        // A socket fd (W18) has no entry in the file table; these ask the socket table first.
+        "fd_write" | "fd_read" if ctx.borrow_mut().fds.sock(arg(args, 0)).is_some() => {
+            sock::fd_rw(&mut ctx.borrow_mut().fds, c, args, results, name == "fd_write").unwrap_or(Ok(()))
+        }
+        "fd_fdstat_get" if ctx.borrow_mut().fds.sock(arg(args, 0)).is_some() => {
+            sock::fdstat(&mut ctx.borrow_mut().fds, c, arg(args, 0), arg(args, 1) as u32, results).unwrap_or(Ok(()))
+        }
+        "fd_filestat_get" if ctx.borrow_mut().fds.sock(arg(args, 0)).is_some() => {
+            let r = fs::write_type_filestat(c, arg(args, 1) as u32, sock::FILETYPE_SOCKET_STREAM, false);
+            errno(results, r.err().unwrap_or(ERRNO_SUCCESS))
+        }
+        "fd_fdstat_set_flags" if ctx.borrow_mut().fds.sock(arg(args, 0)).is_some() => {
+            let mut ctx = ctx.borrow_mut();
+            let r = ctx.fds.sock(arg(args, 0)).map_or(Err(ERRNO_BADF), |s| s.set_flags(arg(args, 1) as u16));
+            errno(results, r.err().unwrap_or(ERRNO_SUCCESS))
+        }
+        "sock_accept" => sock::sock_accept(&mut ctx.borrow_mut().fds, c, args, results),
+        "sock_recv" => sock::sock_recv(&mut ctx.borrow_mut().fds, c, args, results),
+        "sock_send" => sock::sock_send(&mut ctx.borrow_mut().fds, c, args, results),
+        "sock_shutdown" => sock::sock_shutdown(&mut ctx.borrow_mut().fds, args, results),
+        "poll_oneoff" => poll::poll_oneoff(ctx, c, args, results, poll::Layout::P1),
+        "fd_filestat_set_times" => fs::fd_filestat_set_times(&ctx.borrow().fds, args, results),
+        "path_filestat_set_times" => fs::path_filestat_set_times(&ctx.borrow().fds, c, args, results),
+        "fd_fdstat_set_rights" => fs::fd_fdstat_set_rights(&mut ctx.borrow_mut().fds, args, results),
+        // As wasmtime 51 answers them (W18): no preallocation, and no signal is raised. A signal number past
+        // preview 1's last (30) is INVAL; wasmtime traps on it, an invalid enum value.
+        "fd_allocate" => errno(results, errno::NOTSUP),
+        "proc_raise" => errno(results, if (0..=30).contains(&arg(args, 0)) { errno::NOTSUP } else { ERRNO_INVAL }),
         "fd_write" => fs::fd_write_file(&mut ctx.borrow_mut().fds, c, args, results, None),
         "fd_read" => fs::fd_read_file(&mut ctx.borrow_mut().fds, c, args, results, None),
         "fd_pwrite" => {
@@ -740,11 +857,6 @@ fn dispatch(
         "sched_yield" | "fd_advise" | "fd_sync" | "fd_datasync" => {
             errno(results, ERRNO_SUCCESS)
         }
-        // Deliberately NOSYS rather than a silent success: a guest that needs a real
-        // preallocation or a set-times must learn we did not do it.
-        "fd_allocate" | "fd_filestat_set_times" | "path_filestat_set_times" => {
-            errno(results, ERRNO_NOSYS)
-        }
         "args_sizes_get" => {
             let items = ctx.borrow().args.clone();
             sizes_get(&items, c, args, results)
@@ -761,19 +873,17 @@ fn dispatch(
             let items = ctx.borrow().env.clone();
             strings_get(&items, c, args, results)
         }
-        "clock_time_get" => {
-            let out = arg(args, 2) as u32;
-            if write_u64(c, out, now_nanos()).is_none() {
-                return errno(results, ERRNO_FAULT);
+        // Each clock by its id (W18): monotonic was the realtime clock before, and the CPU-time clocks answered
+        // with it too; they are BADF now, as wasmtime answers them.
+        "clock_time_get" | "clock_res_get" => {
+            let id = arg(args, 0) as u32;
+            let out = arg(args, if name == "clock_time_get" { 2 } else { 1 }) as u32;
+            let v = if name == "clock_time_get" { poll::clock_now(id) } else { poll::clock_res(id) };
+            match v {
+                Ok(v) if write_u64(c, out, v).is_some() => errno(results, ERRNO_SUCCESS),
+                Ok(_) => errno(results, ERRNO_FAULT),
+                Err(e) => errno(results, e),
             }
-            errno(results, ERRNO_SUCCESS)
-        }
-        "clock_res_get" => {
-            let out = arg(args, 1) as u32;
-            if write_u64(c, out, 1_000).is_none() {
-                return errno(results, ERRNO_FAULT);
-            }
-            errno(results, ERRNO_SUCCESS)
         }
         "random_get" => {
             let (buf, len) = (arg(args, 0) as u32, arg(args, 1) as u32);
@@ -1281,6 +1391,88 @@ mod tests {
         assert_eq!(calls.load(Ordering::Relaxed), 1, "writes the 4,096 iovecs took");
     }
 
+    /// Letter C71, C2 (rsxtk, on 5.1.2): a wild `nwritten` was found only after the bytes went out, so the guest was
+    /// told FAULT (nothing written) when everything was, and a retry wrote twice. The result slot is now checked with
+    /// the iovecs: FAULT, nothing written, nothing read from stdin.
+    #[test]
+    fn a_wild_result_slot_is_fault_before_any_stdio() {
+        use std::sync::{Arc, Mutex};
+        struct Seen(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Seen {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        // rsxtk's `fw.wat`, then the same for stdin, then a good read: it gets the bytes the FAULT left unread.
+        let src = r#"(module
+            (import "wasi_snapshot_preview1" "fd_write" (func $w (param i32 i32 i32 i32) (result i32)))
+            (import "wasi_snapshot_preview1" "fd_read" (func $r (param i32 i32 i32 i32) (result i32)))
+            (memory 1)
+            (data (i32.const 16) "written\n")
+            (func (export "_start") (result i32) (local $e i32)
+              (i32.store (i32.const 0) (i32.const 16)) (i32.store (i32.const 4) (i32.const 8))
+              (local.set $e (call $w (i32.const 2) (i32.const 0) (i32.const 1) (i32.const 65534)))
+              (if (i32.ne (local.get $e) (i32.const 21)) (then (return (i32.add (i32.const 1000) (local.get $e)))))
+              (i32.store (i32.const 0) (i32.const 100)) (i32.store (i32.const 4) (i32.const 3))
+              (local.set $e (call $r (i32.const 0) (i32.const 0) (i32.const 1) (i32.const 65534)))
+              (if (i32.ne (local.get $e) (i32.const 21)) (then (return (i32.add (i32.const 2000) (local.get $e)))))
+              (local.set $e (call $r (i32.const 0) (i32.const 0) (i32.const 1) (i32.const 8)))
+              (if (local.get $e) (then (return (i32.add (i32.const 3000) (local.get $e)))))
+              (i32.add (i32.mul (i32.load (i32.const 8)) (i32.const 1000)) (i32.load8_u (i32.const 100)))))"#;
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let ctx = WasiCtx::deterministic([0; 32]).with_stdin("xyz").with_stderr_writer(Box::new(Seen(seen.clone())));
+        let (_, r) = run_wasi(src, ctx);
+        assert_eq!(i32_of(&r), 3000 + i32::from(b'x'), "1000 + e: the write; 2000 + e / 3000 + e: the reads");
+        assert!(seen.lock().unwrap().is_empty(), "nothing reached stderr");
+    }
+
+    /// C71, C2 on files, and its siblings: a wild result slot is FAULT before the file is written, read, seeked,
+    /// opened, created or truncated, and before an fd enters the table.
+    #[test]
+    fn a_wild_result_slot_is_fault_before_any_file_effect() {
+        let s = fs::Scratch::new("c71-c2");
+        let src = r#"(module
+          (import "wasi_snapshot_preview1" "path_open" (func $open (param i32 i32 i32 i32 i32 i64 i64 i32 i32) (result i32)))
+          (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+          (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
+          (import "wasi_snapshot_preview1" "fd_seek" (func $seek (param i32 i64 i32 i32) (result i32)))
+          (import "wasi_snapshot_preview1" "fd_tell" (func $tell (param i32 i32) (result i32)))
+          (memory 1)
+          (data (i32.const 64) "f.txt") (data (i32.const 128) "abc")
+          (func $o (param $out i32) (result i32)
+            (call $open (i32.const 3) (i32.const 0) (i32.const 64) (i32.const 5) (i32.const 1)
+              (i64.const 0x1FFFFFFF) (i64.const 0x1FFFFFFF) (i32.const 0) (local.get $out)))
+          (func (export "_start") (result i32) (local $e i32) (local $fd i32)
+            ;; open with O_CREAT and a wild fd slot: FAULT, and no file
+            (local.set $e (call $o (i32.const 65534)))
+            (if (i32.ne (local.get $e) (i32.const 21)) (then (return (i32.add (i32.const 1000) (local.get $e)))))
+            (local.set $e (call $o (i32.const 500)))
+            (if (local.get $e) (then (return (i32.add (i32.const 2000) (local.get $e)))))
+            (local.set $fd (i32.load (i32.const 500)))
+            (i32.store (i32.const 16) (i32.const 128)) (i32.store (i32.const 20) (i32.const 3))
+            ;; write with a wild count slot: FAULT, nothing written; then the good write
+            (local.set $e (call $write (local.get $fd) (i32.const 16) (i32.const 1) (i32.const 65534)))
+            (if (i32.ne (local.get $e) (i32.const 21)) (then (return (i32.add (i32.const 3000) (local.get $e)))))
+            (local.set $e (call $write (local.get $fd) (i32.const 16) (i32.const 1) (i32.const 8)))
+            (if (local.get $e) (then (return (i32.add (i32.const 4000) (local.get $e)))))
+            ;; seek to 0 and read, each with a wild slot: FAULT, and the position stays at 3
+            (local.set $e (call $seek (local.get $fd) (i64.const 0) (i32.const 0) (i32.const 65530)))
+            (if (i32.ne (local.get $e) (i32.const 21)) (then (return (i32.add (i32.const 5000) (local.get $e)))))
+            (local.set $e (call $read (local.get $fd) (i32.const 16) (i32.const 1) (i32.const 65534)))
+            (if (i32.ne (local.get $e) (i32.const 21)) (then (return (i32.add (i32.const 6000) (local.get $e)))))
+            (local.set $e (call $tell (local.get $fd) (i32.const 600)))
+            (if (local.get $e) (then (return (i32.add (i32.const 7000) (local.get $e)))))
+            (i32.wrap_i64 (i64.load (i32.const 600)))))"#;
+        let ctx = WasiCtx::deterministic([7; 32]).with_preopen(&s.0, "/sandbox", fs::rights::READ_WRITE).expect("preopen");
+        let (_, r) = run_wasi(src, ctx);
+        assert_eq!(i32_of(&r), 3, "the position after one good write; 1000-7000 + errno: which call answered wrongly");
+        assert_eq!(std::fs::read(s.join("f.txt")).unwrap(), b"abc", "only the good write reached the file");
+    }
+
     #[test]
     fn stdin_reads_then_reports_eof() {
         let src = r#"(module
@@ -1408,10 +1600,10 @@ mod tests {
     #[test]
     fn an_unimplemented_call_reports_nosys() {
         // Not a trap: the guest sees the errno and can cope, which is what real hosts do.
-        // (This used `path_open` until the filesystem landed; sockets are the remaining
-        // genuinely-unimplemented surface.)
+        // (This used `path_open` until the filesystem landed, then `sock_accept` until W18 completed preview 1:
+        // now only a name no preview defines is unimplemented.)
         let src = r#"(module
-            (import "wasi_snapshot_preview1" "sock_accept"
+            (import "wasi_snapshot_preview1" "sock_open"
               (func $a (param i32 i32 i32) (result i32)))
             (memory 1)
             (func (export "_start") (result i32)
@@ -1449,5 +1641,256 @@ mod tests {
         let (ctx, r) = run_wasi(src, WasiCtx::deterministic([0; 32]));
         r.expect("_start trapped");
         assert_eq!(ctx.borrow().stdout(), Some(&b"ok"[..]));
+    }
+
+    // --- W18: the rest of preview 1, and preview 0 -------------------------------------------------------
+    //
+    // Each answer below was measured against wasmtime 51 on 2026-12-17 (`cmem/interop-*.md`, contract v54),
+    // except sockets, which wasmtime 51 no longer offers.
+
+    /// A guest that checks each `(call, expected errno)` in turn and returns 0, or `1000 * step + errno` at the
+    /// first that answered otherwise.
+    fn errno_steps(imports: &str, data: &str, steps: &[(&str, i32)]) -> String {
+        let mut body = String::new();
+        for (i, (call, want)) in steps.iter().enumerate() {
+            body.push_str(&alloc::format!(
+                "(local.set $e {call}) (if (i32.ne (local.get $e) (i32.const {want})) (then (return (i32.add (i32.const {}) (local.get $e)))))\n",
+                (i + 1) * 1000
+            ));
+        }
+        alloc::format!("(module {imports} (memory (export \"memory\") 1) {data} (func (export \"_start\") (result i32) (local $e i32) (local $fd i32) {body} (i32.const 0)))")
+    }
+
+    const P1: &str = "wasi_snapshot_preview1";
+
+    fn imp(ns: &str, name: &str, params: &str) -> String {
+        alloc::format!("(import \"{ns}\" \"{name}\" (func ${name} (param {params}) (result i32)))")
+    }
+
+    #[test]
+    fn set_times_sets_what_was_asked_and_refuses_a_contradiction() {
+        let s = fs::Scratch::new("w18-times");
+        std::fs::write(s.join("t.txt"), b"x").unwrap();
+        let imports = [
+            imp(P1, "path_open", "i32 i32 i32 i32 i32 i64 i64 i32 i32"),
+            imp(P1, "fd_filestat_set_times", "i32 i64 i64 i32"),
+            imp(P1, "path_filestat_set_times", "i32 i32 i32 i32 i64 i64 i32"),
+        ]
+        .concat();
+        let open = "(call $path_open (i32.const 3) (i32.const 0) (i32.const 64) (i32.const 5) (i32.const 0) (i64.const 0x1FFFFFFF) (i64.const 0x1FFFFFFF) (i32.const 0) (i32.const 500))";
+        let src = errno_steps(
+            &imports,
+            "(data (i32.const 64) \"t.txt\")",
+            &[
+                (open, 0),
+                // mtime set exactly (MTIM), through the fd
+                ("(call $fd_filestat_set_times (i32.load (i32.const 500)) (i64.const 0) (i64.const 1000000000000000000) (i32.const 4))", 0),
+                // a time and "now" for the same field: INVAL, as wasmtime answers
+                ("(call $fd_filestat_set_times (i32.load (i32.const 500)) (i64.const 0) (i64.const 0) (i32.const 3))", 28),
+                // atime set exactly (ATIM), through the path
+                ("(call $path_filestat_set_times (i32.const 3) (i32.const 1) (i32.const 64) (i32.const 5) (i64.const 500000000000000000) (i64.const 0) (i32.const 1))", 0),
+                // a stream has no times to set: BADF, as wasmtime answers
+                ("(call $fd_filestat_set_times (i32.const 1) (i64.const 0) (i64.const 0) (i32.const 8))", 8),
+            ],
+        );
+        let ctx = WasiCtx::deterministic([1; 32]).with_preopen(&s.0, "/", fs::rights::READ_WRITE).expect("preopen");
+        let (_, r) = run_wasi(&src, ctx);
+        assert_eq!(i32_of(&r), 0, "1000 * step + errno: the step that answered wrongly");
+        let m = std::fs::metadata(s.join("t.txt")).unwrap();
+        let secs = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        assert_eq!(secs(m.modified().unwrap()), 1_000_000_000, "mtime");
+        assert_eq!(secs(m.accessed().unwrap()), 500_000_000, "atime");
+    }
+
+    #[test]
+    fn rights_only_narrow_and_the_narrowed_fd_is_held_to_them() {
+        let s = fs::Scratch::new("w18-rights");
+        let imports = [
+            imp(P1, "path_open", "i32 i32 i32 i32 i32 i64 i64 i32 i32"),
+            imp(P1, "fd_fdstat_set_rights", "i32 i64 i64"),
+            imp(P1, "fd_write", "i32 i32 i32 i32"),
+        ]
+        .concat();
+        let src = errno_steps(
+            &imports,
+            "(data (i32.const 64) \"r.txt\") (data (i32.const 16) \"\\80\\00\\00\\00\\01\\00\\00\\00\")",
+            &[
+                ("(call $path_open (i32.const 3) (i32.const 0) (i32.const 64) (i32.const 5) (i32.const 1) (i64.const 0x1FFFFFFF) (i64.const 0x1FFFFFFF) (i32.const 0) (i32.const 500))", 0),
+                ("(call $fd_write (i32.load (i32.const 500)) (i32.const 16) (i32.const 1) (i32.const 8))", 0),
+                // narrow to FD_READ alone
+                ("(call $fd_fdstat_set_rights (i32.load (i32.const 500)) (i64.const 2) (i64.const 0))", 0),
+                ("(call $fd_write (i32.load (i32.const 500)) (i32.const 16) (i32.const 1) (i32.const 8))", 76),
+                // widening back is refused
+                ("(call $fd_fdstat_set_rights (i32.load (i32.const 500)) (i64.const 0x1FFFFFFF) (i64.const 0))", 76),
+                // a stream's rights are fixed: NOTSUP
+                ("(call $fd_fdstat_set_rights (i32.const 1) (i64.const 0) (i64.const 0))", 58),
+                ("(call $fd_fdstat_set_rights (i32.const 99) (i64.const 0) (i64.const 0))", 8),
+            ],
+        );
+        let ctx = WasiCtx::deterministic([1; 32]).with_preopen(&s.0, "/", fs::rights::READ_WRITE).expect("preopen");
+        let (_, r) = run_wasi(&src, ctx);
+        assert_eq!(i32_of(&r), 0, "1000 * step + errno: the step that answered wrongly");
+    }
+
+    #[test]
+    fn raise_allocate_and_the_clocks_answer_as_wasmtime_does() {
+        let imports = [
+            imp(P1, "proc_raise", "i32"),
+            imp(P1, "fd_allocate", "i32 i64 i64"),
+            imp(P1, "clock_time_get", "i32 i64 i32"),
+            imp(P1, "clock_res_get", "i32 i32"),
+        ]
+        .concat();
+        let src = errno_steps(
+            &imports,
+            "",
+            &[
+                ("(call $proc_raise (i32.const 9))", 58),
+                ("(call $proc_raise (i32.const 99))", 28),
+                ("(call $fd_allocate (i32.const 1) (i64.const 0) (i64.const 1))", 58),
+                ("(call $clock_time_get (i32.const 1) (i64.const 0) (i32.const 100))", 0),
+                ("(call $clock_time_get (i32.const 1) (i64.const 0) (i32.const 108))", 0),
+                // monotonic: the second reading is never before the first
+                ("(i64.lt_u (i64.load (i32.const 108)) (i64.load (i32.const 100)))", 0),
+                ("(call $clock_time_get (i32.const 2) (i64.const 0) (i32.const 100))", 8),
+                ("(call $clock_res_get (i32.const 3) (i32.const 100))", 8),
+                ("(call $clock_time_get (i32.const 9) (i64.const 0) (i32.const 100))", 28),
+            ],
+        );
+        let (_, r) = run_wasi(&src, WasiCtx::deterministic([1; 32]));
+        assert_eq!(i32_of(&r), 0, "1000 * step + errno: the step that answered wrongly");
+    }
+
+    /// A preview-1 clock subscription at `at`: relative `timeout` ns on the monotonic clock.
+    fn clock_sub(at: u32, userdata: u64, timeout: u64) -> String {
+        alloc::format!(
+            "(i64.store (i32.const {at}) (i64.const {userdata})) (i32.store8 (i32.const {}) (i32.const 0)) \
+             (i32.store (i32.const {}) (i32.const 1)) (i64.store (i32.const {}) (i64.const {timeout})) \
+             (i32.store16 (i32.const {}) (i32.const 0))",
+            at + 8,
+            at + 16,
+            at + 24,
+            at + 40
+        )
+    }
+
+    #[test]
+    fn poll_reports_the_first_clock_due_and_checks_every_slot_before_waiting() {
+        let imports = imp(P1, "poll_oneoff", "i32 i32 i32 i32");
+        let subs = alloc::format!("{} {}", clock_sub(1024, 1, 1_000_000), clock_sub(1072, 2, 60_000_000_000));
+        let stdout_write = "(i64.store (i32.const 1120) (i64.const 3)) (i32.store8 (i32.const 1128) (i32.const 2)) (i32.store (i32.const 1136) (i32.const 1))";
+        let bad_fd = "(i64.store (i32.const 1168) (i64.const 4)) (i32.store8 (i32.const 1176) (i32.const 1)) (i32.store (i32.const 1184) (i32.const 77))";
+        let src = errno_steps(
+            &imports,
+            "",
+            &[
+                (&alloc::format!("(block (result i32) {subs} (call $poll_oneoff (i32.const 1024) (i32.const 2048) (i32.const 2) (i32.const 300)))"), 0),
+                ("(i32.load (i32.const 300))", 1),
+                ("(i32.wrap_i64 (i64.load (i32.const 2048)))", 1),
+                // no subscription: INVAL
+                ("(call $poll_oneoff (i32.const 1024) (i32.const 2048) (i32.const 0) (i32.const 300))", 28),
+                // a wild count slot: FAULT at once, never the 60 s wait
+                ("(call $poll_oneoff (i32.const 1072) (i32.const 2048) (i32.const 1) (i32.const 65534))", 21),
+                // stdout is ready to write, at once, ahead of the 60 s clock
+                (&alloc::format!("(block (result i32) {stdout_write} (call $poll_oneoff (i32.const 1072) (i32.const 2048) (i32.const 2) (i32.const 300)))"), 0),
+                ("(i32.load (i32.const 300))", 1),
+                ("(i32.load8_u (i32.const 2058))", 2),
+                // an fd that is not open fails the whole call: BADF, as wasmtime answers
+                (&alloc::format!("(block (result i32) {bad_fd} (call $poll_oneoff (i32.const 1120) (i32.const 2048) (i32.const 2) (i32.const 300)))"), 8),
+            ],
+        );
+        let t = std::time::Instant::now();
+        let (_, r) = run_wasi(&src, WasiCtx::deterministic([1; 32]));
+        assert_eq!(i32_of(&r), 0, "1000 * step + errno: the step that answered wrongly");
+        assert!(t.elapsed() < std::time::Duration::from_secs(20), "no call waited for the 60 s clock");
+    }
+
+    #[test]
+    fn preview_0_has_its_own_seek_filestat_and_subscription_layouts() {
+        let s = fs::Scratch::new("w18-p0");
+        let p0 = "wasi_unstable";
+        let imports = [
+            imp(p0, "path_open", "i32 i32 i32 i32 i32 i64 i64 i32 i32"),
+            imp(p0, "fd_write", "i32 i32 i32 i32"),
+            imp(p0, "fd_seek", "i32 i64 i32 i32"),
+            imp(p0, "fd_filestat_get", "i32 i32"),
+            imp(p0, "poll_oneoff", "i32 i32 i32 i32"),
+        ]
+        .concat();
+        // preview 0's clock subscription: the clock id at 24 (after an identifier at 16), the timeout at 32
+        let sub = "(i64.store (i32.const 2048) (i64.const 99)) (i32.store8 (i32.const 2056) (i32.const 0)) \
+                   (i64.store (i32.const 2064) (i64.const 12345)) (i32.store (i32.const 2072) (i32.const 1)) \
+                   (i64.store (i32.const 2080) (i64.const 1000000)) (i32.store16 (i32.const 2096) (i32.const 0))";
+        let src = errno_steps(
+            &imports,
+            "(data (i32.const 64) \"g.txt\") (data (i32.const 128) \"0123456789\")",
+            &[
+                ("(call $path_open (i32.const 3) (i32.const 0) (i32.const 64) (i32.const 5) (i32.const 1) (i64.const 0x1FFFFFFF) (i64.const 0x1FFFFFFF) (i32.const 0) (i32.const 500))", 0),
+                ("(block (result i32) (i32.store (i32.const 16) (i32.const 128)) (i32.store (i32.const 20) (i32.const 10)) (call $fd_write (i32.load (i32.const 500)) (i32.const 16) (i32.const 1) (i32.const 8)))", 0),
+                // whence 2 is SET in preview 0, 0 is CUR, 1 is END
+                ("(call $fd_seek (i32.load (i32.const 500)) (i64.const 3) (i32.const 2) (i32.const 512))", 0),
+                ("(i32.wrap_i64 (i64.load (i32.const 512)))", 3),
+                ("(call $fd_seek (i32.load (i32.const 500)) (i64.const 2) (i32.const 0) (i32.const 512))", 0),
+                ("(i32.wrap_i64 (i64.load (i32.const 512)))", 5),
+                ("(call $fd_seek (i32.load (i32.const 500)) (i64.const -1) (i32.const 1) (i32.const 512))", 0),
+                ("(i32.wrap_i64 (i64.load (i32.const 512)))", 9),
+                // a 56-byte filestat: the size at 24, and the 8 bytes after it untouched
+                ("(block (result i32) (i64.store (i32.const 1080) (i64.const 4242)) (call $fd_filestat_get (i32.load (i32.const 500)) (i32.const 1024)))", 0),
+                ("(i32.wrap_i64 (i64.load (i32.const 1048)))", 10),
+                ("(i32.load (i32.const 1044))", 1),
+                ("(i32.wrap_i64 (i64.load (i32.const 1080)))", 4242),
+                (&alloc::format!("(block (result i32) {sub} (call $poll_oneoff (i32.const 2048) (i32.const 3072) (i32.const 1) (i32.const 600)))"), 0),
+                ("(i32.wrap_i64 (i64.load (i32.const 3072)))", 99),
+            ],
+        );
+        let ctx = WasiCtx::deterministic([1; 32]).with_preopen(&s.0, "/", fs::rights::READ_WRITE).expect("preopen");
+        let (_, r) = run_wasi(&src, ctx);
+        assert_eq!(i32_of(&r), 0, "1000 * step + errno: the step that answered wrongly");
+    }
+
+    #[test]
+    fn a_guest_accepts_on_a_host_listener_and_echoes() {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = l.local_addr().unwrap();
+        let client = std::thread::spawn(move || {
+            let mut s = std::net::TcpStream::connect(addr).expect("connect");
+            s.write_all(b"hello").unwrap();
+            let mut got = Vec::new();
+            s.read_to_end(&mut got).unwrap();
+            got
+        });
+        let imports = [
+            imp(P1, "sock_accept", "i32 i32 i32"),
+            imp(P1, "sock_recv", "i32 i32 i32 i32 i32 i32"),
+            imp(P1, "sock_send", "i32 i32 i32 i32 i32"),
+            imp(P1, "sock_shutdown", "i32 i32"),
+            imp(P1, "fd_fdstat_get", "i32 i32"),
+        ]
+        .concat();
+        let src = errno_steps(
+            &imports,
+            "(data (i32.const 400) \"echo:\")",
+            &[
+                // the listener is fd 3 here (no preopen), a socket stream
+                ("(call $fd_fdstat_get (i32.const 3) (i32.const 200))", 0),
+                ("(i32.load8_u (i32.const 200))", 6),
+                ("(call $sock_accept (i32.const 3) (i32.const 0) (i32.const 300))", 0),
+                // WAITALL: all 5 bytes, after "echo:"
+                ("(block (result i32) (i32.store (i32.const 500) (i32.const 405)) (i32.store (i32.const 504) (i32.const 5)) \
+                  (call $sock_recv (i32.load (i32.const 300)) (i32.const 500) (i32.const 1) (i32.const 2) (i32.const 304) (i32.const 308)))", 0),
+                ("(i32.load (i32.const 304))", 5),
+                ("(block (result i32) (i32.store (i32.const 504) (i32.const 10)) (i32.store (i32.const 500) (i32.const 400)) \
+                  (call $sock_send (i32.load (i32.const 300)) (i32.const 500) (i32.const 1) (i32.const 0) (i32.const 304)))", 0),
+                ("(call $sock_shutdown (i32.load (i32.const 300)) (i32.const 3))", 0),
+                // the listener has no connection to shut down; stdout is no socket; fd 99 is nothing
+                ("(call $sock_shutdown (i32.const 3) (i32.const 3))", 53),
+                ("(call $sock_shutdown (i32.const 1) (i32.const 3))", 57),
+                ("(call $sock_accept (i32.const 99) (i32.const 0) (i32.const 300))", 8),
+            ],
+        );
+        let (_, r) = run_wasi(&src, WasiCtx::deterministic([1; 32]).with_listener(l));
+        assert_eq!(i32_of(&r), 0, "1000 * step + errno: the step that answered wrongly");
+        assert_eq!(client.join().unwrap(), b"echo:hello");
     }
 }

@@ -10,8 +10,9 @@ use std::process::ExitCode;
 
 // 🔒 Contract v47, §2.3: OUTPUT THAT COULD NOT BE WRITTEN IS A FAILURE. Every `print!` / `println!` in this file
 // is these two, not std's: std's PANIC on a write error (exit 101 with `panic = "abort"`), and a closed stdout is a
-// silent success to std on every platform. They go through [`out`], which records the first failure, and `main`
-// turns it into exit 1 with the reason on stderr.
+// silent success to std on every platform. They go through [`out`], which records the first failure it can see, and
+// `main` turns it into exit 1 with the reason on stderr. One case it cannot see: on unix, a stream closed BEFORE the
+// process starts is `/dev/null` by the time `main` runs, so it exits 0, as wasmtime (contract v52, [`out`]).
 macro_rules! print {
     ($($t:tt)*) => { $crate::out::print(format_args!($($t)*)) };
 }
@@ -23,9 +24,10 @@ macro_rules! println {
 /// The CLI's stdout and stderr, and the one record of a write to them that failed (contract v47, §2.3).
 ///
 /// Three failures, each a run that "succeeded" before: the stream was CLOSED when the process started (`>&-`;
-/// std writes into nothing and says it worked), the reader of a pipe is GONE (`| head -1`), or the write itself
-/// failed (a full disk). The CLI's own output and a WASI guest's fd 1 / fd 2 ([`out::Stream`], handed to the guest's
-/// context) all pass through here, so either side's failure fails the run.
+/// std writes into nothing and says it worked; seen on Windows only, see `closed_at_start` and contract v52), the
+/// reader of a pipe is GONE (`| head -1`), or the write itself failed (a full disk). The CLI's own output and a WASI
+/// guest's fd 1 / fd 2 ([`out::Stream`], handed to the guest's context) all pass through here, so either side's
+/// failure fails the run.
 mod out {
     use std::io::Write;
     use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -245,6 +247,9 @@ struct HostFlags {
     /// (and each later preload) imports under `NAME`, as `wasmtime run --preload` does.
     preloads: Vec<(String, String)>,
     allow_symlink: bool,
+    /// `--tcplisten <addr>` (W18): TCP listeners the host opens and hands the guest, after its preopened
+    /// directories, in order (wasmtime's legacy `-S tcplisten`).
+    tcplisten: Vec<String>,
     env: Vec<(String, String)>,
     max_memory: Option<usize>,
     max_table_elems: Option<usize>,
@@ -261,6 +266,7 @@ impl HostFlags {
     fn merge(mut self, other: HostFlags) -> HostFlags {
         self.preopens.extend(other.preopens);
         self.preloads.extend(other.preloads);
+        self.tcplisten.extend(other.tcplisten);
         self.env.extend(other.env);
         self.allow_symlink |= other.allow_symlink;
         self.max_memory = self.max_memory.or(other.max_memory);
@@ -950,6 +956,9 @@ const GUEST_POSITION_REFUSED: &[&str] = &[
     // The thirteenth (contract v51, 2026-12-17): `--preload` loads and RUNS a module, so a misplaced one must not
     // vanish into the guest's argv either.
     "--preload",
+    // The fourteenth (W18, 2026-12-17): `--tcplisten` grants the network, so a misplaced one is refused as
+    // `--dir` is.
+    "--tcplisten",
 ];
 
 /// Refuse a host flag written where only the **guest** would ever see it.
@@ -1050,6 +1059,17 @@ fn take_dir_flags(
                 return Err(format!("--env {v}: expected KEY=VALUE with a non-empty KEY"));
             };
             hf.env.push((k.to_string(), val.to_string()));
+            i += 2;
+            continue;
+        }
+        if args[i] == "--tcplisten" {
+            let Some(v) = args.get(i + 1) else {
+                return Err(String::from("--tcplisten needs an address, e.g. 127.0.0.1:8080"));
+            };
+            if v.parse::<std::net::SocketAddr>().is_err() {
+                return Err(format!("--tcplisten {v}: expected an IP address and port, e.g. 127.0.0.1:8080"));
+            }
+            hf.tcplisten.push(v.clone());
             i += 2;
             continue;
         }
@@ -1283,6 +1303,19 @@ fn run_wasi_loaded(loaded: &Loaded, flags: &HostFlags, guest_argv: &[String], pa
             return ExitCode::FAILURE;
         }
     }
+    // Listeners after the directories (W18): a libc finds its preopens by asking fd 3, 4, … until one is not a
+    // directory, so a listener first would hide them.
+    for a in &flags.tcplisten {
+        match std::net::TcpListener::bind(a.as_str()) {
+            Ok(l) => {
+                ctx.preopen_listener(l);
+            }
+            Err(e) => {
+                eprintln!("wasmrt: cannot listen on {a}: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
     let shared = wasmrt_core::wasi::shared(ctx);
 
     // `--preload` (contract v51): the preloads and the main module in one store, WASI the fallback for both.
@@ -1344,6 +1377,9 @@ fn run_start(mut inst: Instance, path: &str, shared: &wasmrt_core::wasi::SharedC
             }
         }
     };
+    // The guest's fds are closed first (W18): the instance is never dropped, and a socket the process exit closes
+    // is RESET on Windows, so a peer could lose the guest's last reply.
+    shared.borrow_mut().close_fds();
     // The process ends next: freeing the instance's memory piece by piece cost ~0.4 ms for nothing (efficiency
     // review F5). Its output is already written (stdout is flushed when `main` returns; files are unbuffered).
     core::mem::forget(inst);
@@ -1449,7 +1485,7 @@ fn run_bare_path(path: &str, rest: &[String], lead: HostFlags) -> ExitCode {
     let md = match module::parse(&loaded.bytes) {
         Ok(m) => m,
         Err(e) => {
-            eprintln!("wasmrt: {path}: decode failed{}: {e}", at_offset());
+            eprintln!("wasmrt: {path}: {}", wasmrt_core::module::decode_report(&e));
             return ExitCode::FAILURE;
         }
     };
@@ -1517,51 +1553,6 @@ fn read_module_bytes(path: &str) -> Result<Vec<u8>, String> {
             .map_err(|e| format!("{path}: cannot assemble: {e}"));
     }
     Ok(bytes)
-}
-
-/// Format an invalid-module report, **shaped to match wasmtime**.
-///
-/// wasmtime 47 on `(func (result i32) i64.const 1)`:
-///
-/// ```text
-/// Invalid input WebAssembly code at offset 33: type mismatch: expected i32, found i64
-/// ```
-///
-/// So: the byte offset **in decimal**, from the start of the module — the same origin wasmtime uses,
-/// so the two tools' numbers are directly comparable on the same file — then the two types. The
-/// function index is ours to add: wasmtime does not print it, and it is what makes a twenty-body
-/// module tractable. Anything the validator did not record is simply omitted rather than guessed.
-/// `" at offset N"` for the last decode failure, or nothing when none was recorded (3.0.0: wasmtime
-/// gives every malformed module a byte offset, and so does wasmrt now — review I1, sibling C).
-fn at_offset() -> String {
-    wasmrt_core::module::last_decode_offset().map_or_else(String::new, |off| format!(" at offset {off}"))
-}
-
-fn invalidity_report(e: &ValidateError) -> String {
-    let site = wasmrt_core::validate::last_failure_site();
-    let mut s = String::from("invalid module");
-    if let Some(off) = site.offset {
-        s.push_str(&format!(" at offset {off}"));
-    }
-    if let Some(i) = site.func_index {
-        s.push_str(&format!(" (function {i})"));
-    }
-    // wasmtime's words where the validator knows them (3.0.0: wasmparser's, which wasmtime prints).
-    if let Some(words) = wasmrt_core::validate::last_failure_message() {
-        s.push_str(": ");
-        s.push_str(&words);
-        return s;
-    }
-    match (site.expected, site.found) {
-        (Some(exp), Some(found)) => s.push_str(&format!(": type mismatch: expected {exp:?}, found {found:?}")),
-        // `ValidateError`'s Display already leads with "invalid module: "; say it once.
-        _ => {
-            let msg = e.to_string();
-            s.push_str(": ");
-            s.push_str(msg.strip_prefix("invalid module: ").unwrap_or(&msg));
-        }
-    }
-    s
 }
 
 /// Print the trap's call stack, innermost first, to **stderr**.
@@ -2127,6 +2118,9 @@ fn print_help() {
            an error — write `./data`\n    \
            --ro-dir <host>[:<guest>]   grant read-only access (propagates to the subtree)\n    \
            --allow-symlink             let the guest CREATE symlinks (off by default)\n    \
+           --tcplisten <addr>          open a TCP listener (e.g. 127.0.0.1:8080) and hand\n                                \
+           it to the guest after its directories: it can accept\n                                \
+           and talk on connections, never connect out (repeatable)\n    \
            --env KEY=VALUE             set one variable for the guest (repeatable; the guest\n                                \
            sees ONLY these, none of the host's; a repeated KEY\n                                \
            replaces the earlier one)\n    \
@@ -2325,7 +2319,7 @@ fn summarize_loaded(loaded: &Loaded, parsed: module::Parsed<'_>, flags: &HostFla
     let verdict = parsed.validate(&features);
     let ok = match verdict {
         Err(module::LoadError::Decode(e)) => {
-            eprintln!("wasmrt: {}: decode failed{}: {e}", loaded.path, at_offset());
+            eprintln!("wasmrt: {}: {}", loaded.path, wasmrt_core::module::decode_report(&e));
             return ExitCode::FAILURE;
         }
         Err(module::LoadError::Invalid(e)) => print_summary(&loaded.path, &structure, Err(e)),
@@ -2393,7 +2387,7 @@ fn load_valid(path: &str, bytes: &[u8], parsed: Option<module::Parsed<'_>>, feat
             Ok(p) => p,
             Err(e) => {
                 // The same report on every path (review P1, 2026-11-23: one had no offset).
-                eprintln!("wasmrt: {path}: decode failed{}: {e}", at_offset());
+                eprintln!("wasmrt: {path}: {}", wasmrt_core::module::decode_report(&e));
                 return None;
             }
         },
@@ -2401,11 +2395,11 @@ fn load_valid(path: &str, bytes: &[u8], parsed: Option<module::Parsed<'_>>, feat
     match parsed.validate(features) {
         Ok(m) => Some(m),
         Err(module::LoadError::Decode(e)) => {
-            eprintln!("wasmrt: {path}: decode failed{}: {e}", at_offset());
+            eprintln!("wasmrt: {path}: {}", wasmrt_core::module::decode_report(&e));
             None
         }
         Err(module::LoadError::Invalid(e)) => {
-            eprintln!("wasmrt: {path}: {}", invalidity_report(&e));
+            eprintln!("wasmrt: {path}: {}", wasmrt_core::validate::failure_report(&e));
             None
         }
     }
@@ -2466,7 +2460,7 @@ fn print_summary(path: &str, m: &Module, verdict: Result<(), ValidateError>) -> 
         // with twenty bodies is a verdict without a diagnosis — localizing one by hand is what
         // T9a#9 cost before this existed.
         Err(e) => {
-            println!("  validation FAILED: {}", invalidity_report(&e));
+            println!("  validation FAILED: {}", wasmrt_core::validate::failure_report(&e));
             false
         }
     }

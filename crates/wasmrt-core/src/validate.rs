@@ -667,6 +667,47 @@ pub fn last_failure_site() -> FailureSite {
     }
 }
 
+/// An invalid module's refusal with WHERE it is, **shaped to match wasmtime**, as the `wasmrt` CLI prints it
+/// (🆕 letter C71, C1: moved here from the CLI so an embedder gets the same words). wasmtime 47 on
+/// `(func (result i32) i64.const 1)`:
+///
+/// ```text
+/// Invalid input WebAssembly code at offset 33: type mismatch: expected i32, found i64
+/// ```
+///
+/// and this gives `invalid module at offset 33 (function 0): type mismatch: expected i32, found i64`: the byte
+/// offset in decimal from the start of the module (wasmtime's origin), the function index (ours to add: it is
+/// what makes a twenty-body module tractable), then wasmparser's words where the validator knows them. Anything
+/// not recorded is omitted rather than guessed. Reads [`last_failure_site`] and [`last_failure_message`], so call
+/// it on the thread that got `e`, before validating anything else.
+#[must_use]
+pub fn failure_report(e: &ValidateError) -> alloc::string::String {
+    use alloc::string::ToString;
+    let site = last_failure_site();
+    let mut s = alloc::string::String::from("invalid module");
+    if let Some(off) = site.offset {
+        s.push_str(&alloc::format!(" at offset {off}"));
+    }
+    if let Some(i) = site.func_index {
+        s.push_str(&alloc::format!(" (function {i})"));
+    }
+    if let Some(words) = last_failure_message() {
+        s.push_str(": ");
+        s.push_str(&words);
+        return s;
+    }
+    match (site.expected, site.found) {
+        (Some(exp), Some(found)) => s.push_str(&alloc::format!(": type mismatch: expected {exp:?}, found {found:?}")),
+        // `ValidateError`'s Display already leads with "invalid module: "; say it once.
+        _ => {
+            let msg = e.to_string();
+            s.push_str(": ");
+            s.push_str(msg.strip_prefix("invalid module: ").unwrap_or(&msg));
+        }
+    }
+    s
+}
+
 /// The function index the most recent [`validate`] failure occurred in — [`last_failure_site`]'s
 /// `func_index`, kept as its own function because that is the common case.
 #[must_use]

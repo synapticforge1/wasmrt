@@ -79,7 +79,7 @@ wasmtime's observable behaviour, and on a corpus of real WASI programs.
 ## Goals
 
 - **Canonical** — run the same WebAssembly `wasmtime` can (full browser-standard feature set + memory64;
-  WASI preview 1), including tail calls. The official spec testsuite runs **64,598 assertions over 288
+  WASI preview 1 complete, and preview 0), including tail calls. The official spec testsuite runs **64,598 assertions over 288
   files with zero failures and zero skips**.
 - **Fast** — win cold-start and native-FFI workloads (an interpreter over a pre-decoded IR, not a JIT).
 - **Small** — minimize every artifact; the runtime even compiles to `wasm32` to embed inside another
@@ -193,7 +193,8 @@ conformance clear-out: the official spec testsuite with zero failures, zero skip
 
 ## Privacy
 
-wasmrt collects nothing and makes no network requests: no telemetry, no update checks. The CLI
+wasmrt collects nothing and makes no network requests: no telemetry, no update checks. It opens a
+network port only when you ask with `--tcplisten <addr>`, and then a guest can only accept connections on it. The CLI
 writes only the files you name (`wat … -o <file>`, `pin … --db <file>`) and what a guest writes
 inside a directory you pass with `--dir` — plus, while it writes a file, a short-lived
 `.wasmrt-tmp-…` file beside it, and a `<db>.lock` file kept beside a pin DB. A pin DB records each
@@ -213,5 +214,7 @@ components are recorded, both **data**: WebAssembly instruction-table data deriv
 [wabt](https://github.com/WebAssembly/wabt) (Apache-2.0), by way of the owner's binaryang project —
 since 2026-10-24 wasmrt's opcode gating and its SIMD and atomic mnemonic tables are generated from it;
 and, since 3.0.0, wasmparser's implementation-limit values and error wording (MIT), so that wasmrt's
-refusals read as wasmtime's — used under MIT whichever licence you take wasmrt under.
-See [`NOTICE`](NOTICE) and [`third_party/LICENSES.md`](third_party/LICENSES.md).
+refusals read as wasmtime's — used under MIT whichever licence you take wasmrt under. The wabt-derived files
+(`wasmrt-core`'s `tables.rs` and `definitions.rs`) are Apache-2.0 only, so `wasmrt-core` declares
+`(MIT OR Apache-2.0) AND Apache-2.0` since 5.2.0: taking wasmrt under MIT, you take those two files under
+Apache-2.0. See [`NOTICE`](NOTICE) and [`third_party/LICENSES.md`](third_party/LICENSES.md).

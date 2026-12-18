@@ -1,7 +1,7 @@
 # STATE: wasmrt
 
-Updated: 2026-12-17: 5.1.2 released (run `50180948052`, tag `v5.1.2` on `5096869`), read back as a user; C66
-answered with the version (workspace letter, uncommitted there)
+Updated: 2026-12-17: after 5.1.2, toward 5.2.0 (a MINOR: the surface gained 20 items): C71's four fixes, W18
+(WASI preview 0 and 1 complete, contract v54), W16's register-machine spike (passed: 2.3-2.9x), the headroom fix
 
 ## Version
 - Released: 5.1.2 on 2026-12-17 (UTC); tag `v5.1.2` on `5096869`, crates.io ×3, run `50180948052`; read back as a
@@ -22,7 +22,7 @@ answered with the version (workspace letter, uncommitted there)
 - Workspace letters: wasmrt closed C50, C51, C55, C58, C61 (2026-12-01), C52 (12-02) and C63 (12-04) as their creator.
   The workspace's edits from this project (H6's answer, C62's bullet, C63 closed, C64, the C65 and C66 answers, C67
   to binaryang, C64 v50, the C68 answer, the 5.1.0 bullets in C64, C65, C66 and C68, H49's audit and its "done", the C66 addendum-2 answer (H3, H4, v53) and its 5.1.2 bullet,
-  12-17) are uncommitted there; the workspace session commits them
+  12-17; C72 to wazmrt and its correspondence line) are uncommitted there; the workspace session commits them
 - H49 (owner, 12-17: "yes"): every test, script, example and fixture source carries the SPDX line, checked by
   `scripts/headers.ts` in the gate; the behaviour corpus has a generated PROVENANCE.md (licensing.md)
 ## Review
@@ -37,13 +37,16 @@ answered with the version (workspace letter, uncommitted there)
   package list by hand) fixed: it is compared with `cargo metadata`; re-review EMPTY (review-issues.md)
 
 ## Next
-1. C66: 5.1.2 released and answered; rsxtk verifies and closes it.
-   Below the floor (open-work.md): `main.rs` comments on a closed stdout; WSL `~/rt`. rsxtk closes C65
-2. W18, WASI preview 0 and 1 complete (open-work.md)
-3. Then W16 item 6's spike (owner, 12-17: after W18; go on at 1.5x or better; design-w16-register-machine.md §7);
-   then W19's next levers (loaders.md). C64: wazmrt mirrors v48-v53, builds v49-v51, notes v52 and v53 (v53, 12-17: a table entry's 8 bytes are notional, record-only); then wasmrt closes it
-4. W17, a Rust toolkit aligned with binaryang (design-w17-toolkit.md): scoped; P0 can start; P1 waits on binaryang's release tag (C67)
-5. Letter H47: wasmrt released steps 1-3 in 5.0.0; wazmrt's part is left (the workspace's sweep)
+Owner, 12-17: "proceed with items 1 through 5 before we do the next release", W20 added as the sixth. Done: 1
+(W18), 5 (the below-floor notes), and item 2's spike gate. Left, in order:
+1. W16 item 6, phases 1-3 of the register machine (open-work.md; design-w16-register-machine.md); first, how
+   many functions the spike lowers in the Rust workloads
+2. W17 P0 (fuse the `if`-shaped loop); P1 waits on binaryang's release tag (C67)
+3. W19's levers for `wasmrt-web` (loaders.md)
+4. W20: wasmrt against wasmtime over the test files (`scripts/speed.ts`; its `--wasmtime` must name the real
+   executable, not a package manager's shim), then the gaps and memory
+5. Then: the surface re-baseline (committed), a full review, release 5.2.0 (level the owner's), C71's answer.
+   Waiting on others: C66 and C65 (rsxtk closes), C64 (wazmrt mirrors v48-v54), H47 (wazmrt's part), C72
 
 ## Waiting on owner
 - Repository settings, owner-checked 2026-12-04: protection, access, keys, hooks, Actions (synapticforge1 only;

@@ -164,7 +164,7 @@ before anything executes**:
 🆕 **Why position 3 splits by dash count** (owner, 2026-09-19, narrowing the rule the same day it was
 written): **every host flag that can appear after the module path is double-dash** — `--dir`,
 `--ro-dir`, `--env`, `--max-*`, `--pins`, `--verify`, `--no-verify`, `--yes`, `--features`,
-`--allow-symlink`, and `--preload` (v51). The single-dash names (`-h`, `-v`) are first-argument-only (§2.4), and the
+`--allow-symlink`, `--preload` (v51) and `--tcplisten` (v54). The single-dash names (`-h`, `-v`) are first-argument-only (§2.4), and the
 subcommand flags (`wast -v`, `wat -o`) belong to modes with **no guest argv**. So a single-dash token
 there **cannot be a host flag**, there is nothing to disambiguate, and demanding `--` would only make
 `prog.wasm -la` longer. A `--flag` in that position genuinely could be either, so an unknown one errors.

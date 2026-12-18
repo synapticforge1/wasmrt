@@ -19,6 +19,56 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ## [Unreleased]
 
+### Added
+
+- **WASI preview 1 is complete, and preview 0 has its own layouts** (W18; contract v54, `interop-wasi.md`). Each
+  answer below was measured against wasmtime 51 and matches it, except where noted:
+  - `poll_oneoff`: clocks, files, the standard streams and sockets. A bad fd fails the call with `BADF`, and a wild
+    event slot is `FAULT` before any wait.
+  - `fd_filestat_set_times` and `path_filestat_set_times`.
+  - `fd_fdstat_set_rights`: rights only narrow, and the narrowed fd is held to them. wasmtime answers `NOTSUP`.
+  - `fd_allocate` and `proc_raise`: `NOTSUP`. A signal past 30 is `INVAL`, where wasmtime traps.
+  - `clock_time_get` / `clock_res_get` by clock id: the monotonic clock is now really monotonic (it read the wall
+    clock), and the CPU-time clocks are `BADF`.
+  - Sockets on listeners the host opened: `sock_accept`, `sock_recv`, `sock_send`, `sock_shutdown`, and
+    `fd_read` / `fd_write` / `fd_fdstat_*` on them. The CLI flag is `--tcplisten <addr>`, and the API is
+    `WasiCtx::preopen_listener` / `with_listener`. A listener comes after the preopened directories, so a libc
+    still finds those. A guest can accept connections and talk on them, never connect out.
+  - Preview 0: a guest importing `wasi_unstable` gets preview 0's `fd_seek` whence order, 56-byte `filestat` and
+    56-byte clock subscription. Before this it got preview 1's layouts, and a `filestat` overran its buffer by
+    8 bytes. With the same guest, the output is byte-identical to wasmtime's `-S preview0`.
+  - `WasiCtx::close_fds()`: closes every fd the guest holds. The CLI calls it before exiting, so a connection the
+    guest left open closes cleanly rather than being reset on Windows.
+  - New errno constants: `AGAIN`, `NOTCONN`, `NOTSOCK` and `NOTSUP`. `fs::fstflags` names the set-times flags.
+- **`LoadError::report()`, `module::decode_report()` and `validate::failure_report()`** (letter C71, C1, found by
+  rsxtk on 5.1.2): a refusal with where it is, in the CLI's words: `decode failed at offset 13: unexpected
+  end-of-file`, `invalid module at offset 33 (function 0): type mismatch: expected i32, found i64`. An embedder
+  printing the error alone had no offset or function to look for. `Display` is unchanged; the CLI now uses these
+  three, and prints what it printed before.
+
+### Fixed
+
+- **A running frame's operand stack the host cannot grow fails the call instead of aborting** (C71, H5). Past its
+  first slots a frame's stack grew by `Vec::push`, which aborts the process when the host cannot give the memory,
+  within any `--max-memory` (rsxtk: 16,000 frames of 2,000 values under `ulimit -v`). The run loop now keeps four
+  slots free before every instruction that can push more than it pops and grows the stack there, fallibly, and a label stack, a call's results and
+  an exception's payload likewise; a refusal is "call stack exhausted", as a frame the host cannot give is since
+  5.1.2. A new frame starts with 8 operand slots (was 4), so a waiting frame is charged 64 bytes more against
+  `--max-memory`. Measured: loops level; a call-bound `fib` up to about 5% slower, within the code-placement spread.
+- **A wild result pointer is `FAULT` before any I/O** (C71, C2). `fd_write` to stdout whose `nwritten` lay outside
+  memory wrote its bytes and then returned `FAULT`, so a guest that retried wrote twice. The count's slot is now
+  checked with the iovecs, before anything is written or read, in `fd_write`, `fd_pwrite`, `fd_read`, `fd_pread` and
+  the stdin reads; likewise `fd_seek`'s offset slot before the seek, and `path_open`'s fd slot before anything is
+  opened, created or truncated (it left an fd in the table the guest never learned). A wild iovec in an in-memory
+  stdin read is now `FAULT` before anything is consumed.
+
+### Changed
+
+- **`wasmrt-core` declares `(MIT OR Apache-2.0) AND Apache-2.0`** (C71, C3): its two wabt-derived data files,
+  `tables.rs` (shipped) and `definitions.rs` (tests), are Apache-2.0 only, as `NOTICE` said; `MIT OR Apache-2.0`
+  alone offered them under MIT, and a licence tool that reads only the declaration could not see it. The other
+  crates are unchanged.
+
 ## [5.1.2] — 2026-12-17 — host allocations a guest can drive are bounded or refused
 
 Tested on: Windows 11 Pro 10.0.26300 (`win-x64`)

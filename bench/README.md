@@ -117,3 +117,14 @@ Two regimes, reported separately — never conflated:
   now exist, so every proposal there can be stated as a delta.
 
 Reference original: `../../wazmrt/bench/bench.zig`.
+
+## Engine against engine: `scripts/speed.ts` over `bench/workloads/` (W16, W20; 2026-12-17)
+
+```sh
+bun scripts/speed.ts --engine new=<wasmrt> --engine old=<another wasmrt> [--wasmtime] [--rounds 9] [--only sum,ldst]
+```
+
+Each workload (`sum.wat`, `loadstore.wat`, `fib.wat`, and the Rust `fib.rs` and `work.rs`, built for
+`wasm32-wasip1`) runs on every engine, alternating, for the given rounds; the script checks each run's output and
+reports process CPU time (best and median) and peak memory. `--wasmtime` runs the `wasmtime` on PATH; when that is a
+package manager's shim, its own process is timed too (W20 changes this). The register machine's gate (W16 item 6) was measured this way.

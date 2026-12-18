@@ -30,6 +30,10 @@ use crate::opcode::{BlockType, Catch, CatchKind, HeapType, Imm, Instr, Op, RefTy
 use crate::reader::Reader;
 use crate::types::{DecodeError, RefHeap};
 
+// W16 item 6, phase 0: the register machine for the functions it covers (`regs.rs`).
+#[path = "regs.rs"]
+mod regs;
+
 /// A runtime value: a raw 128-bit slot reinterpreted per the (validated) type.
 ///
 /// The slot is 128 bits wide so a `v128` (SIMD) fits in a **single** stack/local/table/global
@@ -1032,6 +1036,34 @@ struct Decoded {
     /// one byte an instruction, because `Op` is the shared definitions' (H10: every variant is a D1 instruction)
     /// and `Instr` is public.
     fused: Box<[u8]>,
+    /// W16 item 6 (phase 0): the body lowered to slot ops, when [`regs::lower`] covers it; it then runs on
+    /// [`regs::run`] instead of [`run`].
+    lowered: Option<Box<regs::Lowered>>,
+}
+
+/// Lower defined function `defined` for the register machine (W16 item 6), or `None` when phase 0 does not
+/// cover it. Off with `WASMRT_NO_REGS` set, so the spike can be timed against the stack machine in one build.
+fn lower_body(ir: &[Instr], module: &Module, defined: usize, code: &crate::module::Code, arity: &[(u32, u32)]) -> Option<regs::Lowered> {
+    if regs_disabled() {
+        return None;
+    }
+    let ty = module.func_sig_ref(*module.functions.get(defined)?)?;
+    let mut types = Vec::new();
+    types.extend_from_slice(&ty.params);
+    for l in &code.locals {
+        // Validation holds a body's locals to 50,000; a larger count is not lowered rather than allocated.
+        if l.count > 50_000 || types.len() + l.count as usize > 50_000 {
+            return None;
+        }
+        types.extend(core::iter::repeat_n(l.ty, l.count as usize));
+    }
+    regs::lower(ir, module, arity, &types, &ty.results)
+}
+
+/// The spike's switch: set `WASMRT_NO_REGS` to run every function on the stack machine (read once).
+fn regs_disabled() -> bool {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OFF.get_or_init(|| std::env::var_os("WASMRT_NO_REGS").is_some())
 }
 
 impl Decoded {
@@ -1039,8 +1071,10 @@ impl Decoded {
     /// cold, so the decoder stays out of `call_function`, which every call runs.
     #[cold]
     #[inline(never)]
-    fn first_call<'a>(body: &'a FuncBody, module: &Module, defined: usize) -> Result<&'a Decoded> {
-        let d = Decoded::of(module.code.get(defined).ok_or(Trap::UndefinedFunc)?)?;
+    fn first_call<'a>(body: &'a FuncBody, module: &Module, defined: usize, arity: &[(u32, u32)]) -> Result<&'a Decoded> {
+        let code = module.code.get(defined).ok_or(Trap::UndefinedFunc)?;
+        let mut d = Decoded::of(code)?;
+        d.lowered = lower_body(&d.ir, module, defined, code, arity).map(Box::new);
         Ok(body.decoded.get_or_init(|| d))
     }
 
@@ -1058,6 +1092,7 @@ impl Decoded {
             else_of: cf.else_of.into_boxed_slice(),
             try_info: cf.try_info.into_boxed_slice(),
             fused,
+            lowered: None,
         })
     }
 }
@@ -2858,7 +2893,28 @@ impl Frame<'_> {
             + self.labels.capacity() * core::mem::size_of::<Label>()
     }
     fn push(&mut self, v: Value) {
+        // The run loop keeps [`STACK_HEADROOM`] slots free before every instruction that can push more than it
+        // pops (C71, H5; see `room!`), so this never reallocates; if a path ever pushed past it, `Vec::push` would
+        // still grow (infallibly), never misbehave.
+        debug_assert!(self.vstack.len() < self.vstack.capacity(), "a push past the run loop's headroom");
         self.vstack.push(v);
+    }
+    /// Push a label, growing the label stack fallibly when it is full (C71, H5): "call stack exhausted" when the
+    /// host cannot give it, never an abort.
+    fn push_label(&mut self, l: Label) -> Result<()> {
+        if self.labels.len() == self.labels.capacity() {
+            grow_fallibly(&mut self.labels, 1)?;
+        }
+        self.labels.push(l);
+        Ok(())
+    }
+    /// Push several values at once (a call's results, an exception's payload), reserving them fallibly first.
+    fn extend_values(&mut self, vals: &[Value]) -> Result<()> {
+        if self.vstack.capacity() - self.vstack.len() < vals.len() {
+            grow_fallibly(&mut self.vstack, vals.len())?;
+        }
+        self.vstack.extend_from_slice(vals);
+        Ok(())
     }
     /// Pop one slot; a short stack (only reachable from an unvalidated body) yields a defined
     /// 0 and is turned into a trap by `run` before the next instruction consumes it unsafely.
@@ -3021,7 +3077,7 @@ impl Frame<'_> {
                     self.vstack.truncate(base);
                     match c.kind {
                         CatchKind::Catch | CatchKind::CatchRef => {
-                            self.vstack.extend_from_slice(&exn.values);
+                            self.extend_values(&exn.values)?;
                         }
                         CatchKind::CatchAll | CatchKind::CatchAllRef => {}
                     }
@@ -3094,7 +3150,7 @@ impl Frame<'_> {
                 }
                 self.vstack.truncate(base);
                 if h.tag.is_some() {
-                    self.vstack.extend_from_slice(&exn.values); // catch binds the payload
+                    self.extend_values(&exn.values)?; // catch binds the payload
                 }
                 // Drop the body's nested labels but KEEP this try, and record the caught
                 // exception so a `rethrow` naming this label can re-raise it.
@@ -3224,9 +3280,24 @@ fn call_function(
     // One load and a branch once the function has run; its first call decodes it (4.0.0, W5 item 9).
     let dec = match body.decoded.get() {
         Some(d) => d,
-        None => Decoded::first_call(body, &data.module, defined)?,
+        None => Decoded::first_call(body, &data.module, defined, &data.arity)?,
     };
     let ir: &[Instr] = &dec.ir;
+
+    // W16 item 6, phase 0: a body the register machine covers runs there.
+    if let Some(lw) = dec.lowered.as_deref() {
+        let mut at = 0usize;
+        return match regs::run(lw, args, code, host_funcs, store, inst, depth, &mut at) {
+            Ok(r) => Ok(r),
+            Err(e) => {
+                let offset = ir
+                    .get(lw.source_pc(at))
+                    .map_or(body.body_offset, |i| body.body_offset.saturating_add(i.offset));
+                store.backtrace.push(TrapFrame { instance: inst, func_index, offset });
+                Err(e)
+            }
+        };
+    }
 
     // A frame the host cannot give is refused with the call-depth trap, as one past the budget is (letter C66,
     // H3): `resize` alone aborted the process (49,990 locals a frame, 1,000 deep, under `ulimit -v`). The operand
@@ -3350,6 +3421,21 @@ fn run(
         let ir = frame.ir;
         while pc < ir.len() {
             let instr = &ir[pc];
+            // C71, H5: an instruction that can push more than it pops first finds STACK_HEADROOM free operand
+            // slots, so its pushes never reallocate; the stack grows here, fallibly, and a host that cannot give
+            // it fails the call as "call stack exhausted" (as a frame does, C66 H3) instead of aborting. One
+            // compare; the growth is out of line. Only those instructions pay it: every op of the big match
+            // below (the check sits before it), and of the hot match only the four arms that call `room!()`.
+            // Every other hot arm pops at least as many slots as it pushes, popping first, so it cannot reach
+            // past the capacity it found. Checked at the loop head, for every op, this cost 9% on `sum` (W16).
+            // A NEW HOT ARM THAT PUSHES MORE THAN IT POPS MUST CALL `room!()` FIRST.
+            macro_rules! room {
+                () => {
+                    if frame.vstack.capacity() - frame.vstack.len() < STACK_HEADROOM {
+                        grow_fallibly(&mut frame.vstack, STACK_HEADROOM)?;
+                    }
+                };
+            }
             // W14 (owner, 2026-12-04: "Do W14 first, then release"; design cmem/design-w14-dispatch.md, option B):
             // the ops that dominate real code are dispatched HERE, one small jump table whose arms do the whole job
             // and `continue`; everything else falls through to the big match below. Two things follow. A hot op
@@ -3429,6 +3515,7 @@ fn run(
                     let Imm::I32(x) = instr.imm else {
                         return Err(Trap::UnsupportedInstruction);
                     };
+                    room!();
                     frame.push_i32(x);
                     pc += 1;
                     continue;
@@ -3437,6 +3524,7 @@ fn run(
                     let Imm::I64(x) = instr.imm else {
                         return Err(Trap::UnsupportedInstruction);
                     };
+                    room!();
                     frame.push_i64(x);
                     pc += 1;
                     continue;
@@ -3446,6 +3534,7 @@ fn run(
                     // them. If an operand cannot be read (a local out of range: an unvalidated body only), it runs
                     // as the plain `local.get`, and the ops after it run unfused, so a trap happens at the same op
                     // with the same offset as without fusion.
+                    room!();
                     let kind = body.fused.get(pc).copied().unwrap_or(0);
                     if kind != 0
                         && let Some(next) = fused_step(frame, ir, pc, kind)?
@@ -3481,9 +3570,7 @@ fn run(
                     let params = block_arity(ctx, bt, true);
                     let arity = block_arity(ctx, bt, false);
                     let stack_base = frame.stack_base(params as usize)?;
-                    frame
-                        .labels
-                        .push(plain_label(false, arity, body.end_of[pc] as usize + 1, stack_base));
+                    frame.push_label(plain_label(false, arity, body.end_of[pc] as usize + 1, stack_base))?;
                     pc += 1;
                     continue;
                 }
@@ -3491,9 +3578,7 @@ fn run(
                     let bt = block_type(instr)?;
                     let params = block_arity(ctx, bt, true);
                     let stack_base = frame.stack_base(params as usize)?;
-                    frame
-                        .labels
-                        .push(plain_label(true, params, pc + 1, stack_base));
+                    frame.push_label(plain_label(true, params, pc + 1, stack_base))?;
                     pc += 1;
                     continue;
                 }
@@ -3542,6 +3627,7 @@ fn run(
                 Op::I64Store16 => store!((frame.pop_i64() as u16).to_le_bytes()),
                 Op::I64Store32 => store!((frame.pop_i64() as u32).to_le_bytes()),
                 Op::MemorySize | Op::MemoryGrow => {
+                    room!();
                     exec_memory(frame, store, ctx.maps, instr)?;
                     pc += 1;
                     continue;
@@ -3658,6 +3744,8 @@ fn run(
                 }
                 _ => {}
             }
+            // C71, H5: every op of the big match finds its headroom (see `room!`).
+            room!();
             // The big match: every op the hot match above does not take.
             match instr.op {
                 Op::Nop => pc += 1,
@@ -3711,9 +3799,7 @@ fn run(
                     let params = block_arity(ctx, bt, true);
                     let arity = block_arity(ctx, bt, false);
                     let stack_base = frame.stack_base(params as usize)?;
-                    frame
-                        .labels
-                        .push(plain_label(false, arity, body.end_of[pc] as usize + 1, stack_base));
+                    frame.push_label(plain_label(false, arity, body.end_of[pc] as usize + 1, stack_base))?;
                     if c != 0 {
                         pc += 1;
                     } else {
@@ -3735,7 +3821,7 @@ fn run(
                     let params = block_arity(ctx, tt.block_type, true);
                     let arity = block_arity(ctx, tt.block_type, false);
                     let stack_base = frame.stack_base(params as usize)?;
-                    frame.labels.push(Label {
+                    frame.push_label(Label {
                         is_loop: false,
                         arity,
                         target: body.end_of[pc] as usize + 1,
@@ -3743,7 +3829,7 @@ fn run(
                         try_table_pc: Some(pc),
                         legacy_pc: None,
                         caught: None,
-                    });
+                    })?;
                     pc += 1;
                 }
                 Op::Throw => {
@@ -3776,7 +3862,7 @@ fn run(
                     let params = block_arity(ctx, bt, true);
                     let arity = block_arity(ctx, bt, false);
                     let stack_base = frame.stack_base(params as usize)?;
-                    frame.labels.push(Label {
+                    frame.push_label(Label {
                         is_loop: false,
                         arity,
                         target: body.end_of[pc] as usize + 1,
@@ -3784,7 +3870,7 @@ fn run(
                         try_table_pc: None,
                         legacy_pc: Some(pc),
                         caught: None,
-                    });
+                    })?;
                     pc += 1;
                 }
                 // Reached only by normal control flow (the body, or a prior handler, completed):
@@ -3869,7 +3955,7 @@ fn run(
                         }
                     };
                     frame.vstack.truncate(base);
-                    frame.vstack.extend_from_slice(&results);
+                    frame.extend_values(&results)?;
                     store.give_values(results);
                     store.give_values(args);
                     pc += 1;
@@ -4028,7 +4114,7 @@ fn run(
                         }
                     };
                     frame.vstack.truncate(base);
-                    frame.vstack.extend_from_slice(&results);
+                    frame.extend_values(&results)?;
                     store.give_values(results);
                     store.give_values(args);
                     pc += 1;
@@ -4136,7 +4222,7 @@ fn run(
                         }
                     };
                     frame.vstack.truncate(base);
-                    frame.vstack.extend_from_slice(&results);
+                    frame.extend_values(&results)?;
                     store.give_values(results);
                     store.give_values(args);
                     pc += 1;
@@ -4882,11 +4968,26 @@ fn gc_admit(store: &Pools, bytes: usize) -> Result<()> {
     Ok(())
 }
 
-/// The operand-stack slots and labels a frame reserves fallibly when it starts (letter C66, H3): 4 each, the
-/// capacity a `Vec` of 16- or 64-byte elements takes on its first push, so what a frame is charged while it waits
-/// on a call (v50, `held_bytes`) is what it was before.
-const FIRST_STACK_SLOTS: usize = 4;
+/// The operand-stack slots and labels a frame reserves fallibly when it starts (letter C66, H3). Labels: 4, the
+/// capacity a `Vec` of 64-byte elements takes on its first push. Operand slots: 8 since C71 (H5), twice
+/// [`STACK_HEADROOM`], so a small function (most calls) never reaches the run loop's growth: at 4, every frame grew
+/// on its second push, and a call-bound `fib(32)` ran 9% slower. A waiting frame is charged 64 bytes more (v50).
+const FIRST_STACK_SLOTS: usize = 8;
 const FIRST_LABELS: usize = 4;
+
+/// The free operand slots the run loop keeps before each instruction that can push more than it pops (C71, H5,
+/// found by rsxtk on 5.1.2; see `room!` in [`run`]): no one instruction pushes more than two (`i64.add128`,
+/// `i64.mul_wide_*`); a call's results and an exception's payload go through [`Frame::extend_values`]. So a running
+/// frame's stack grows only in the run loop, fallibly.
+const STACK_HEADROOM: usize = 4;
+
+/// Grow `v` by at least `need` (doubling), fallibly: "call stack exhausted" when the host cannot give it (C71,
+/// H5). Out of line: the run loop and the label pushes call it only when full.
+#[cold]
+#[inline(never)]
+fn grow_fallibly<T>(v: &mut Vec<T>, need: usize) -> Result<()> {
+    v.try_reserve(need.max(v.capacity()).max(16)).map_err(|_| Trap::CallStackExhausted)
+}
 
 /// A new frame's vectors, reserved fallibly ([`FIRST_STACK_SLOTS`]): "call stack exhausted" when the host cannot
 /// give them (letter C66, H3).

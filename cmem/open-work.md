@@ -1,6 +1,6 @@
 # open-work.md — the open items, and nothing else
 
-Every item still to do, one per entry. Last verified: 2026-12-17 (5.1.2 released). Done items leave this file for
+Every item still to do, one per entry. Last verified: 2026-12-17 (after W18, the W16 spike and the headroom fix). Done items leave this file for
 `archive/` (the file up to 2026-11-23, and items closed since: [archive/open-work-to-2026-11-23.md](archive/open-work-to-2026-11-23.md));
 where the project stands: [STATE.md](STATE.md); each release's record: [release.md](release.md).
 
@@ -17,8 +17,17 @@ the review's fixes (release.md).
   with wasmtime (owner: 0..=125 is the status, else exit 1). Left: wazmrt mirrors v48-v53 (with the new part `interop-cli-position.md`), builds v49-v51 and notes v52 (a
   stream closed before start on unix: wasmrt cannot see it, documented; the 5.1.0 review's F1); wasmrt closes C64.
 
-- **After 5.1.0, below the floor:** the comments at `main.rs` 8-13 and 25 still read as if a closed stdout is
-  always seen (the 5.1.0 review's re-review 4); the downloaded Linux runtimes in WSL `~/rt` (F1's comparison) to remove.
+- **🆕 W20 — speed against wasmtime over the test files** (owner, 2026-12-17: "we need a run to check speed of
+  execution between wasmtime and wasmrt for the test files. if we are seeing great differences … seek out the code
+  sections that are slowing the execution down and optimize them as much as possible for speed, and memory
+  efficiency"). Before the next release, after W18 (owner, 12-17: "proceed with items 1 through 5 before we do the
+  next release", this added as the sixth). A timed run of both engines over the test programs (CPU time, best-of,
+  alternating; vision.md's method), then profile the largest gaps and fix them; measure memory too. Builds on C65 /
+  W16's figures (design-w16-interpreter-speed.md).
+- **C71 — rsxtk on 5.1.2: H5, C1, C2, C3** (owner, 12-17: "yes"): FIXED, unreleased: H5 the operand stack grows
+  fallibly (`room!`), C1 the decode and validation reports, C2 every WASI result slot checked before any I/O, C3
+  the core crate's licence expression. After the release: C71's answer bullet naming the version. C72 (wasmrt to
+  wazmrt, 12-17) tells wazmrt the same four apply to it; uncommitted in the workspace.
 - **W17 — a Rust toolkit aligned with binaryang** (owner, 2026-12-04: "route B", "align the wat->wasm, wasm->wat,
   and the optimizer with binaryang as built but in rust"; then the port over bun): SCOPED, nothing built.
   [design-w17-toolkit.md](design-w17-toolkit.md) §5 has phases P0 (fuse the `if`-shaped loop; optimized `sum` ran
@@ -26,12 +35,12 @@ the review's fixes (release.md).
   C67 answered (binaryang, 12-04: all agreed); P1 waits on binaryang's release and section specification,
   whose tag it will send. P0 can start now.
 - **W18 — complete WASI preview 0 and preview 1** (owner, 2026-12-17: "after we have included all of the preview 0
-  and 1 features"). Not started. Preview 1 (36 of 46 calls work): `poll_oneoff` (clock waits first, then fds),
-  `fd_filestat_set_times` and `path_filestat_set_times` (now `NOSYS`), `fd_fdstat_set_rights` (narrowing only),
-  `proc_raise` and `fd_allocate` as wasmtime answers them, sockets on host-opened listeners (a CLI flag and
-  `sock_accept`/`recv`/`send`/`shutdown`). Preview 0 (`wasi_unstable` gets preview 1's layout today): a front end for
-  `fd_seek`'s whence order, filestat's 32-bit link count, and the clock subscription's extra field; first a real
-  preview 0 guest to confirm those. A MINOR and a contract version.
+  and 1 features"; then "proceed with items 1 through 5 before we do the next release"). **BUILT 2026-12-17,
+  uncommitted:** every preview-1 call answers (`poll_oneoff`, both set-times, rights narrowing, `proc_raise` /
+  `fd_allocate` NOTSUP, clocks by id, sockets on `--tcplisten` listeners), preview 0's three layouts, contract v54
+  (`interop-wasi.md`, measured against wasmtime 51; four ⚖️ choices). Tests in `wasi/mod.rs` and
+  `cli_tcplisten.rs`; WASI tests also pass on linux. Not done: a toolchain-made preview 0 guest (none on
+  this machine emits one; wasmtime `-S preview0` was the oracle instead); a C ABI setter for a listener (not asked).
 - **W19 — later, after W18: wasmrt in wasm for browsers** (owner, 2026-12-17: "flesh this idea out further later
   on … This would be a real benefit for browsers specifically"). wasmrt compiled to wasm hosts preview 0/1 guests
   and links module to module, giving browsers part of what preview 2 / 3 offer: a shared module-to-module conversion
@@ -65,6 +74,14 @@ the review's fixes (release.md).
   Next: item 6, the register machine: SCOPED 2026-12-17 (owner: "scope the design"),
   [design-w16-register-machine.md](design-w16-register-machine.md); decided (§7, owner 12-17): a measured spike,
   after W18; the slot ops private (outside H10); on past the spike at 1.5x or better. C65 answered.
+  **Spike PASSED the gate, 2026-12-17** (uncommitted, `src/regs.rs`, 880 lines, wired in `call_function`; a
+  body it cannot lower runs on the stack path; `WASMRT_NO_REGS` set turns it off). CPU min of 9 vs 5.1.2:
+  `sum(5e7)` 359 vs 1031 ms (2.87x), `ldst(5e7)` 813 vs 1859 (2.29x), `fib(30)` 63 vs 156 (2.48x). CLI +64,512
+  bytes (+5.2%, W18 included). Spec 64,603/0/0 and 708 tests pass with it on AND off. Phases 1-3 go on.
+  The stack path's ~12% loss to C71 H5's per-instruction headroom check: FIXED 12-17 (owner: "fix the headroom
+  check first"), the check only on ops that can push more than they pop (`room!`): `sum` 1031 vs 1063, `ldst`
+  1813 vs 1875, `fib` 156 = 156 (spike off, vs 5.1.2). Spec 64,603/0/0 both modes with the push assert made hard.
+  Noted for W20: peak memory ~0.5-0.8 MiB above 5.1.2 on these workloads (5.0-5.4 MiB vs 4.5), cause not found yet.
 - **C66 — rsxtk's S1 and H1** (owner, 2026-12-04: "review and fix the found items"): both fixed with tests that
   fail on 5.0.3 (`8d5eb38`); `security-model.md` corrected. H2, added later (frames' memory unbounded): fixed, frames
   waiting on calls charged against `max_memory_bytes` (contract v50), and the grow regression H1 had made fixed with

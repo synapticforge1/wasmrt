@@ -947,6 +947,33 @@ pub fn last_decode_offset() -> Option<u32> {
     crate::reader::decode_at().and_then(|p| u32::try_from(p).ok())
 }
 
+/// A malformed module's refusal with WHERE it is: `decode failed at offset 13: unexpected end-of-file`, as the
+/// `wasmrt` CLI prints it (🆕 letter C71, C1: an embedder printing the error alone had no offset to look for).
+/// Reads [`last_decode_offset`], so call it on the thread that got `e`, before decoding anything else; without
+/// a recorded offset (a `no_std` build) it is `decode failed: …`.
+#[must_use]
+pub fn decode_report(e: &DecodeError) -> String {
+    match last_decode_offset() {
+        Some(off) => alloc::format!("decode failed at offset {off}: {e}"),
+        None => alloc::format!("decode failed: {e}"),
+    }
+}
+
+impl LoadError {
+    /// The refusal with where it is, as the `wasmrt` CLI prints it (🆕 letter C71, C1): [`decode_report`] for a
+    /// malformed module, [`crate::validate::failure_report`] for an invalid one (`invalid module at offset 33
+    /// (function 0): type mismatch: expected i32, found i64`). `Display` stays the bare error. Reads this
+    /// thread's record of the failure, so call it on the thread that got the error, before decoding or
+    /// validating anything else.
+    #[must_use]
+    pub fn report(&self) -> String {
+        match self {
+            LoadError::Decode(e) => decode_report(e),
+            LoadError::Invalid(e) => crate::validate::failure_report(e),
+        }
+    }
+}
+
 fn decode_from(r: &mut Reader, deferred: Option<&mut Deferred>) -> DecodeResult<Module> {
     if r.read_bytes(4)? != MAGIC {
         return Err(DecodeError::BadMagic);
@@ -2731,6 +2758,27 @@ mod tests {
         let mut v = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
         v.extend_from_slice(rest);
         v
+    }
+
+    /// Letter C71, C1 (rsxtk, on 5.1.2): an embedder printing a refusal got `decode failed: unexpected end-of-file`
+    /// or `invalid module: StackUnderflow`, with no offset or function to look for. `LoadError::report` gives the
+    /// CLI's words, with both. rsxtk's two modules: a type section that claims 5 bytes and has 4, and a body of
+    /// `i32.add` alone.
+    #[test]
+    fn a_load_error_reports_where_it_is() {
+        let features = crate::features::Features::default();
+        let short = m(&[0x01, 0x05, 0x01, 0x60, 0x00, 0x00]);
+        assert_eq!(short.len(), 14);
+        let e = decode_validated(&short, &features).expect_err("a short section");
+        let r = e.report();
+        assert!(r.starts_with("decode failed at offset "), "{r}");
+        assert!(r.ends_with(&e.to_string().replacen("decode failed: ", "", 1)), "{r}");
+
+        let wasm = crate::wat::assemble(b"(module (func) (func i32.add drop))").expect("assemble");
+        let e = decode_validated(&wasm, &features).expect_err("i32.add on an empty stack");
+        let r = e.report();
+        assert!(r.starts_with("invalid module at offset "), "{r}");
+        assert!(r.contains("(function 1)"), "the function it is in: {r}");
     }
 
     /// Review I1, sibling C (2026-11-23): every decode failure carries the byte offset wasmtime

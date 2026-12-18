@@ -150,10 +150,12 @@ Both are **new capability wazmrt does not have**, and both are enforced where th
   guest-sized GC array (→ `GcHeapExhausted`, review of 5.1.2); file reads and writes and stdio writes move small
   iovecs through one 64 KiB buffer and large ones straight to or from guest memory (H4 and the review), so neither
   host memory nor host calls grow with the iovec count; `random_get` fills guest memory directly; a guest path over 128 KiB is NAMETOOLONG before it is copied (review: a
-  900 MB path cost the host ~6 GB). Left, recorded: the iovec list itself is copied (8 bytes an entry, at most the
-  guest memory it lies in); a host that overcommits can still fail
-  while the zeros are written; a running frame's operand stack past 4 slots grows infallibly (bounded by its
-  validated code). Reachable only by raising a ceiling or a small host; the defaults fit. A guest's stdin is empty unless the embedder grants it
+  900 MB path cost the host ~6 GB); since C71 (H5) a running frame's operand and label stacks grow fallibly
+  ("call stack exhausted"), the run loop keeping 4 slots free before every instruction that can push more than it pops (`room!`; a pop-first
+  instruction cannot pass the capacity it found; checked against all 64,603 spec cases with the push assertion
+  made hard, 12-17). Left, recorded: the iovec
+  list itself is copied (8 bytes an entry, at most the guest memory it lies in); a host that overcommits can still
+  fail while the zeros are written. Reachable only by raising a ceiling or a small host; the defaults fit. A guest's stdin is empty unless the embedder grants it
   (`WasiCtx::inherit_stdin`, C56; the CLI's `wasi` mode does, like stdout and stderr). The iteration
   budget (loop back-edges + tail-call hops per top-level call) traps, never pauses; each store has its own.
   Call depth restarts at each top-level call; a C callback cannot re-enter its own store (refused,
@@ -167,6 +169,14 @@ section below holds exactly as before — the C ABI adds no path a guest can tak
 - Guest can execute nothing (no `proc_exec`/spawn in WASI p1; `proc_exit` self-terminates); cannot
   reach a non-WASI import (unknown → `NOTSUP` stub, any other module import → trap); the preopen is the
   **entire** FS authority (no `--dir` ⇒ zero files reachable).
+- 🆕 **Network authority (W18, 2026-12-17): a guest reaches the network only through a listener the HOST
+  opened** (`--tcplisten <addr>`, `WasiCtx::preopen_listener`). Preview 1 has no call that opens, binds,
+  connects or resolves, so with no `--tcplisten` there is no socket at all, and with one the guest can only accept
+  on it and talk on what it accepted. A socket fd lives in a table parallel to the file slots (`FdTable::socks`),
+  so no path call ever sees it: a path call on it is `BADF` or `NOTDIR`, a socket call on a file `NOTSOCK`.
+  `poll_oneoff` accepts a pending connection to learn that a listener is readable and keeps it for the next
+  `sock_accept`; every pointer is checked before any wait or transfer (C71, C2). The guest's own
+  `fd_fdstat_set_rights` only ever narrows (W18), like `path_open` below.
 - **Rights only ever narrow** — `path_open` intersects the new fd's rights with the parent dir fd's
   inheriting rights, so a `--ro-dir` read-only preopen propagates read-only to the whole subtree by
   construction (no per-syscall write check).

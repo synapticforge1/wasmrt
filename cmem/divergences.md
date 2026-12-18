@@ -124,6 +124,9 @@ sections below are moved verbatim.
 - 🆕 **2026-12-17 (review of 5.1.2): a guest path over 128 KiB is `NAMETOOLONG` (37) before it is copied** (`wasi/fs.rs`
   `PATH_MAX`). Not checked against wazmrt, which may copy it and fail later with another errno; no host opens such a
   path, so only the errno can differ. Tell wazmrt with the next contract mirror.
+- 🆕 **2026-12-17 (letter C71, C2): a wild result slot is `FAULT` before any I/O** (`wasi` `slot_ok`): `fd_write`,
+  `fd_pwrite`, `fd_read`, `fd_pread`, `fd_seek`, `path_open`. wazmrt `256f795` still writes first and faults after
+  (`src/wasi.zig` ~993), as wasmrt did until 5.1.2. Told in letter C72 (with H5, C1, C3); a contract row once agreed.
 - 🆕 **2026-12-02 (C62 follow-up, owner: "follow suit"): a subtype may GAIN a descriptor its supertype lacks — the
   spec suite's verdict, not wasm-tools'.** `proposals/custom-descriptors/descriptors.wast` asserts
   `(rec (type $A (sub (struct))) (type $B (sub $A (descriptor $B.desc) (struct))) (type $B.desc (sub (describes $B) (struct))))`

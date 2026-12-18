@@ -12,3 +12,6 @@ Embedding from C? Use [`wasmrt-capi`](https://crates.io/crates/wasmrt-capi). Wan
 tool? Use [`wasmrt`](https://crates.io/crates/wasmrt).
 
 `SPDX-License-Identifier: MIT OR Apache-2.0`
+
+The crate as a whole is `(MIT OR Apache-2.0) AND Apache-2.0`: two generated data files, `tables.rs` and
+`definitions.rs`, derive from [wabt](https://github.com/WebAssembly/wabt) and are Apache-2.0 only (see `NOTICE`).
