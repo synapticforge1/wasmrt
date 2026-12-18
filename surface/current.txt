@@ -117,6 +117,7 @@ c	wasmrt_error_t *wasmrt_linker_define_wasi(wasmrt_linker_t *, const wasmrt_wasi
 c	wasmrt_error_t *wasmrt_linker_instantiate(wasmrt_linker_t *, wasmrt_store_t *, const wasmrt_module_t *, wasmrt_instance_t *, wasmrt_trap_t **)
 c	wasmrt_error_t *wasmrt_module_new(wasmrt_engine_t *, const uint8_t *, size_t, wasmrt_module_t **)
 c	wasmrt_error_t *wasmrt_wasi_config_preopen_dir(wasmrt_wasi_config_t *, const char *, const char *, bool)
+c	wasmrt_error_t *wasmrt_wasi_config_tcplisten(wasmrt_wasi_config_t *, const char *, uint16_t *)
 c	wasmrt_functype_t *wasmrt_func_type(const wasmrt_store_t *, wasmrt_func_t)
 c	wasmrt_functype_t *wasmrt_functype_new(const wasmrt_valkind_t *, size_t, const wasmrt_valkind_t *, size_t)
 c	wasmrt_linker_t *wasmrt_linker_new(wasmrt_engine_t *)
@@ -223,6 +224,7 @@ rust:wasmrt-capi	#[no_mangle] pub c fn wasmrt_capi::wasmrt_wasi_config_new() -> 
 rust:wasmrt-capi	#[no_mangle] pub c fn wasmrt_capi::wasmrt_wasi_config_preopen_dir(*mut wasmrt_capi::wasmrt_wasi_config, *const core::ffi::primitives::c_char, *const core::ffi::primitives::c_char, bool) -> *mut wasmrt_capi::wasmrt_error
 rust:wasmrt-capi	#[no_mangle] pub c fn wasmrt_capi::wasmrt_wasi_config_set_args(*mut wasmrt_capi::wasmrt_wasi_config, *const *const core::ffi::primitives::c_char, usize)
 rust:wasmrt-capi	#[no_mangle] pub c fn wasmrt_capi::wasmrt_wasi_config_set_env(*mut wasmrt_capi::wasmrt_wasi_config, *const *const core::ffi::primitives::c_char, *const *const core::ffi::primitives::c_char, usize)
+rust:wasmrt-capi	#[no_mangle] pub c fn wasmrt_capi::wasmrt_wasi_config_tcplisten(*mut wasmrt_capi::wasmrt_wasi_config, *const core::ffi::primitives::c_char, *mut u16) -> *mut wasmrt_capi::wasmrt_error
 rust:wasmrt-capi	#[no_mangle] pub c fn wasmrt_capi::wasmrt_wasi_exit_code(*const wasmrt_capi::wasmrt_linker, *mut i32) -> bool
 rust:wasmrt-capi	#[repr(C)] pub enum wasmrt_capi::wasmrt_externkind_t
 rust:wasmrt-capi	#[repr(C)] pub enum wasmrt_capi::wasmrt_valkind_t
