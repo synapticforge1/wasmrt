@@ -81,8 +81,12 @@ the review's fixes (release.md).
   Edge), and `scripts/web-check.ts` (builds and checks it; `--browser`). 600,896 B. **Step 3, WASI behind a
   backend JS supplies: intent AGREED 12-18** (owner: "I agree with the design intent and the savings noted"):
   shape B (the rules stay in the core), first a virtual directory; scoped in
-  [design-w19-wasi-backend.md](design-w19-wasi-backend.md), its D1-D4 the owner's. WASI is 102,766 B of the
-  runner (17%), the most it could save. Steps 2, 4, 5 not started; `-Oz` (W17's note above).
+  [design-w19-wasi-backend.md](design-w19-wasi-backend.md). **D1-D4 decided 12-18** (owner: "D1: in the runner,
+  D2: yes, D3: Additive, D4: Build Phase 1 before W20"). **Phase 1, the virtual directory, BUILT 12-18
+  (uncommitted; the design's §7):** `wasi::vfs`, the runner's tree as every guest's `/`, `wr_fs_*`, the page's
+  files; checked against a host directory (122 calls) and, by a rustc-built `std::fs` guest, against the CLI in
+  Bun and headless Edge. 645,881 B (+7.5%), speed unchanged. Next in step 3: phase 2 (the host filesystem out of
+  the runner; WASI was 102,766 B of it), then 3-4. Steps 2, 4, 5 not started; `-Oz` (W17's note above).
   Proposed shape (2026-12-17, not decided): one engine, a separate lean build. (1) A runner crate, e.g.
   `crates/wasmrt-web`, exporting only load / instantiate / call / memory to a JS host. (2) Cargo features in
   `wasmrt-core`, which has only `std` today: the assembler (`wat.rs`, `sexpr.rs`) and `.wast` runner, about 28% of

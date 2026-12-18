@@ -10,11 +10,13 @@
 //   - recursion 4,096 deep by `call`, `call_indirect`, a v128 frame, and `call_indirect` with a WASI write at the
 //     bottom: each traps "call stack exhausted" at the 512-deep cap, and the runner still answers afterwards
 //     (an overrun of its own stack is an out-of-bounds access in the host, after which it does not);
-//   - `sum(1e7)` (bench/workloads/sum.wat), linking (`define`), a WASI command's output and argv.
-// With --browser: the same `sum` and WASI command through the page in that browser, headless, served from
+//   - `sum(1e7)` (bench/workloads/sum.wat), linking (`define`), a WASI command's output and argv;
+//   - files (W19 step 3): `tests/wasi-fs/fs_guest.rs`, built with rustc for wasm32-wasip1, run on the runner's
+//     tree and on the CLI with a host directory as "/", must print the same and leave the same files.
+// With --browser: the same `sum`, WASI command and files guest through the page in that browser, headless, served from
 // 127.0.0.1 on a free port with a fresh profile; the page posts its output back. Times are reported, not judged.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -153,6 +155,43 @@ try {
 const text = r.wasi.text(1);
 check(text === "hello 3\n" && code === 3, `WASI command: ${JSON.stringify(text)}, exit ${code}`);
 
+// Files (W19 step 3, phase 1): the runner's tree is every WASI guest's "/". A Rust guest built fresh here, using
+// std::fs through wasi-libc, runs on that tree and on the CLI with a host directory as "/": the same output and
+// the same files left behind, so the virtual tree answers a real program as a host directory does.
+const fsGuest = join(dir, "fs_guest.wasm");
+execFileSync("rustc", ["--target", "wasm32-wasip1", "--edition", "2024", "-C", "opt-level=s",
+  join(ROOT, "tests", "wasi-fs", "fs_guest.rs"), "-o", fsGuest], { stdio: "inherit", env: { ...process.env, RUSTUP_AUTO_INSTALL: "0" } });
+const seed: [string, string][] = [["in/data.txt", "hello"], ["in/more.txt", "x"]];
+for (const [p, d] of seed) r.fs.put(p, d);
+r.wasi.clear();
+const fh = r.instantiate(new Uint8Array(readFileSync(fsGuest)), { wasi: true, args: ["fs_guest"] });
+try {
+  r.call(fh, "_start");
+} catch (e) {
+  if (!(e instanceof WasiExit && e.code === 0)) throw e;
+}
+const inRunner = r.wasi.text(1);
+const runnerFiles = r.fs.list().filter((e) => !e.dir).map((e) => `${e.path}=${JSON.stringify(r.fs.text(e.path))}`).sort();
+const hostRoot = join(dir, "fs-root");
+for (const [p, d] of seed) {
+  mkdirSync(join(hostRoot, p, ".."), { recursive: true });
+  writeFileSync(join(hostRoot, p), d);
+}
+const onCli = execFileSync(cli, ["wasi", "--dir", `${hostRoot.replaceAll("\\", "/")}:/`, fsGuest], { encoding: "utf8" });
+const hostFiles = (readdirSync(hostRoot, { recursive: true }) as string[])
+  .map((p) => p.replaceAll("\\", "/"))
+  .filter((p) => statSync(join(hostRoot, p)).isFile())
+  .map((p) => `${p}=${JSON.stringify(readFileSync(join(hostRoot, p), "utf8"))}`)
+  .sort();
+check(inRunner.includes('read relative: "hello"') && inRunner.includes("removed is gone: true"),
+  `files: the guest ran on the tree: ${JSON.stringify(inRunner)}`);
+check(inRunner === onCli, `files: the same output as the CLI on a host directory\n  runner: ${JSON.stringify(inRunner)}\n  cli:    ${JSON.stringify(onCli)}`);
+check(runnerFiles.join("|") === hostFiles.join("|"), `files: the same files left: ${runnerFiles.join(" ")} / ${hostFiles.join(" ")}`);
+check(runnerFiles.length === 3, `files: three left (data.txt, result.txt, log.txt): ${runnerFiles.join(" ")}`);
+for (const e of r.fs.list().reverse()) r.fs.remove(e.path);
+check(r.fs.list().length === 0, "files: the host empties the tree");
+r.reset();
+
 // The page, in a real browser.
 const browser = opt("--browser");
 if (browser) {
@@ -163,6 +202,9 @@ if (browser) {
     "/wasmrt_web.wasm": ["application/wasm", runnerBytes],
     "/sum.wasm": ["application/wasm", sumWasm],
     "/hello.wasm": ["application/wasm", helloWasm],
+    "/fs_guest.wasm": ["application/wasm", readFileSync(fsGuest)],
+    "/data.txt": ["text/plain", Buffer.from("hello")],
+    "/more.txt": ["text/plain", Buffer.from("x")],
   };
   const reports = new Map<string, (s: string) => void>();
   const server = createServer((req, res) => {
@@ -199,6 +241,12 @@ if (browser) {
   check(s.startsWith("49999995000000\n"), `browser: sum(1e7) ${JSON.stringify(s)}`);
   const h = await page("hello", "guest=/hello.wasm&wasi=1&args=a,b");
   check(h.startsWith("hello 3\n[exit 3]"), `browser: WASI command ${JSON.stringify(h)}`);
+  const f = await page("files", "guest=/fs_guest.wasm&wasi=1&file=in/data.txt=/data.txt&file=in/more.txt=/more.txt"
+    + "&show=out/result.txt&show=out/log.txt");
+  check(f.startsWith(inRunner + "[exit 0]"), `browser: the files guest prints as in Bun ${JSON.stringify(f)}`);
+  check(f.includes("[files] in/ in/data.txt (5) out/ out/log.txt (8) out/result.txt (10)")
+    && f.includes('[out/result.txt] "5 bytes in"') && f.includes('[out/log.txt] "one\\ntwo\\n"'),
+    `browser: the files it left ${JSON.stringify(f)}`);
   server.close();
 }
 

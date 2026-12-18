@@ -48,6 +48,28 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
   end-of-file`, `invalid module at offset 33 (function 0): type mismatch: expected i32, found i64`. An embedder
   printing the error alone had no offset or function to look for. `Display` is unchanged; the CLI now uses these
   three, and prints what it printed before.
+- **A virtual directory: an in-memory tree a guest gets as a preopen** (W19 step 3, phase 1). This is for hosts
+  with no files to give, like a browser, or ones that would rather not give their own, like a test. The API is
+  `wasi::vfs::VirtualDir` plus `WasiCtx::preopen_virtual` and `with_virtual_preopen`, and nothing existing changed.
+  - **The same rules as a host directory.** Every call runs its checks in the same order and returns the same
+    errno. The path walk is the same, and `..` cannot climb above the directory fd it starts from.
+  - **Checked against a real directory.** A test runs one guest's 122 calls and checks on a host directory and on a
+    virtual one, and requires the same answer to each.
+  - **Shared between guests.** Clones of one `VirtualDir` share the tree. The embedder uses its handle to put
+    files in and take them out (`write_file`, `read_file`, `create_dir_all`, `remove`, `entries`).
+  - **What it lacks.** No symbolic links: `path_symlink` answers `NOTSUP` and `path_readlink` answers `INVAL`. Hard
+    links to files are supported. A rename or link between a virtual and a host directory is `XDEV`.
+  - **Bounded memory.** A tree holds at most 256 MiB unless the embedder sets a limit. File contents, names and
+    128 bytes per entry all count, and a write past the limit stores what fits, then answers `NOSPC`.
+  - **An open file outlives its name.** A file or directory an fd holds stays readable after it is unlinked,
+    until that fd closes.
+- **The experimental browser runner (`wasmrt-web`) gives every WASI guest the runner's tree as `/`** (W19). What
+  one guest writes, the next reads. JavaScript fills and reads the tree with `fs.put`, `get`, `text`, `mkdir`,
+  `remove` and `list` (the `wr_fs_*` exports), and the page has a drop zone and download links.
+  - **Checked against the CLI.** `scripts/web-check.ts` builds a Rust guest that uses `std::fs`
+    (`tests/wasi-fs/fs_guest.rs`) and runs it three ways: in the runner (Bun), in headless Edge, and on the CLI with
+    a host directory as `/`. All three print the same output and leave the same files.
+  - **Size.** The runner is 645,881 B, up from 600,896 B.
 
 ### Fixed
 

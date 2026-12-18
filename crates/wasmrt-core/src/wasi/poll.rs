@@ -131,6 +131,16 @@ fn fd_ready(ctx: &SharedCtx, fd: i32, write: bool) -> Result<Readiness, i32> {
             Some(Err(e)) => Readiness::Due { error: e as u16, nbytes: 0, flags: 0 },
         });
     }
+    // A virtual file (W19 step 3) is always ready, with what is left after its cursor; a virtual directory is
+    // BADF, as a host directory is below.
+    if let Some(v) = ctx.fds.virt(fd) {
+        return match v.filetype() {
+            super::fs::filetype::REGULAR_FILE => {
+                Ok(Readiness::Due { error: 0, nbytes: if write { 0 } else { v.readable() }, flags: 0 })
+            }
+            _ => Err(err::BADF),
+        };
+    }
     match ctx.fds.get(fd) {
         Some(FdEntry::File(f)) => {
             let nbytes = if write {

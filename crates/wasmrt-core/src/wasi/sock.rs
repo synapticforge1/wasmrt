@@ -110,7 +110,7 @@ fn ret(results: &mut [Value], code: i32) -> Result<(), Trap> {
 
 /// What a socket call answers for an fd that is not a socket: no fd at all is BADF, any other fd NOTSOCK.
 fn not_a_socket(table: &fs::FdTable, fd: i32) -> i32 {
-    if table.get(fd).is_some() { err::NOTSOCK } else { err::BADF }
+    if table.is_open(fd) { err::NOTSOCK } else { err::BADF }
 }
 
 /// `sock_accept(fd, flags, out_fd)`. `flags` may hold only `NONBLOCK`, which the new connection starts with.

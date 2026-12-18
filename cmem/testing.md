@@ -167,4 +167,7 @@ divergence rather than chasing it.
   defect or a changed wording: read it). Also build without `std` (`--no-default-features --target
   wasm32-unknown-unknown`): `46b20ea` broke it unnoticed. A change touching `wasmrt-web` or the call path's
   stack use: `bun scripts/web-check.ts` (its stack is sized to the call cap, `crates/wasmrt-web/build.rs`).
+  A change to WASI's files: `cargo test -p wasmrt-core --lib vfs` (its first test runs one guest on a host and a
+  virtual directory, every answer checked) and `web-check.ts --browser <edge or chrome>` (a rustc-built `std::fs`
+  guest, `tests/wasi-fs/`, on the runner, in the browser and on the CLI: the same output and files).
 - Track binary **size** per artifact as a first-class metric (criterion (c)).

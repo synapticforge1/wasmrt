@@ -15,7 +15,12 @@
 //! memory comes back with [`wr_reset`], which empties the store.
 //!
 //! **The guest's WASI** goes through `wasmrt-core`'s WASI, which on `wasm32-wasip1` calls the host's
-//! `wasi_snapshot_preview1` imports through Rust's `std`. A backend that calls JS directly is W19 step 3.
+//! `wasi_snapshot_preview1` imports through Rust's `std` for the clocks, random bytes and the streams.
+//!
+//! **Files: one virtual directory per runner** (W19 step 3, phase 1; the owner's D1 and D2, 2026-12-18). Every WASI
+//! guest is given the runner's in-memory tree as `/`, read-write, so what one guest writes the next reads; the host
+//! fills it and reads it back with the `wr_fs_*` exports. The tree outlives [`wr_reset`] (that empties the store,
+//! not the files); [`wr_fs_remove`] of `/`'s entries empties it.
 //!
 //! | export | what it does |
 //! | --- | --- |
@@ -31,6 +36,11 @@
 //! | `wr_drop(handle)` | forget a handle (its memory returns at `wr_reset`) |
 //! | `wr_reset()` | empty the store: every instance, name and handle |
 //! | `wr_error() -> len` | the last error's message, written to the buffer |
+//! | `wr_fs_put(path_len, data_len) -> ok` | write the file named by the buffer's first `path_len` bytes with the `data_len` after them, making missing directories |
+//! | `wr_fs_get(path_len) -> ok` | the file's bytes, to the buffer |
+//! | `wr_fs_mkdir(path_len) -> ok` | make the directory and any missing parents |
+//! | `wr_fs_remove(path_len) -> ok` | remove the file, or the directory and all beneath it |
+//! | `wr_fs_list() -> n` | every entry, to the buffer: per entry a kind byte (1 a directory), the size (u64), the path's length (u32), the path |
 #![deny(unsafe_code)]
 
 use std::cell::RefCell;
@@ -40,6 +50,7 @@ use wasmrt_core::interp::{self, InstanceId, Store, Value};
 use wasmrt_core::linker::Linker;
 use wasmrt_core::module::{self, Extern};
 use wasmrt_core::types::ValType;
+use wasmrt_core::wasi::vfs::VirtualDir;
 use wasmrt_core::wasi::{self, SharedCtx, WasiCtx};
 
 struct Slot {
@@ -61,6 +72,8 @@ struct State {
     /// reset never names an instance made after it (it is "no instance", not the new one).
     retired: usize,
     error: String,
+    /// The files every WASI guest sees as `/` (one tree per runner).
+    fs: VirtualDir,
 }
 
 thread_local! {
@@ -134,7 +147,12 @@ pub extern "C" fn wr_instantiate(len: u32, wasi_on: u32) -> i32 {
             let Some(ctx) = WasiCtx::new() else {
                 return fail(s, "no entropy for the guest's RNG".into());
             };
-            let shared = wasi::shared(ctx.with_args(core::mem::take(&mut s.args)));
+            let ctx = ctx.with_args(core::mem::take(&mut s.args)).with_virtual_preopen(
+                &s.fs,
+                "/",
+                wasi::fs::rights::READ_WRITE,
+            );
+            let shared = wasi::shared(ctx);
             wasi::add_to_linker(&mut linker, &shared);
             Some(shared)
         };
@@ -329,6 +347,118 @@ pub extern "C" fn wr_error() -> u32 {
     })
 }
 
+/// The path in the buffer's first `len` bytes (UTF-8, `/`-separated from the tree's root).
+fn path_in(s: &State, len: u32) -> Result<String, String> {
+    let len = (len as usize).min(s.buffer.len());
+    String::from_utf8(s.buffer[..len].to_vec()).map_err(|_| "the path is not UTF-8".to_string())
+}
+
+/// A file call's errno, as a message.
+fn fs_fail(s: &mut State, what: &str, path: &str, errno: i32) -> i32 {
+    let why = match errno {
+        8 => "not open",
+        20 => "already exists",
+        28 => "not a path the tree can hold",
+        31 => "is a directory",
+        44 => "no such file or directory",
+        51 => "the tree is full",
+        54 => "a parent is a file",
+        _ => "refused",
+    };
+    fail(s, format!("{what} `{path}`: {why} (errno {errno})"))
+}
+
+/// Write the file named by the buffer's first `path_len` bytes with the `data_len` bytes after them, making any
+/// missing directories; a file there is replaced.
+#[allow(unsafe_code)] // only the export name: the host binds it
+#[unsafe(no_mangle)]
+pub extern "C" fn wr_fs_put(path_len: u32, data_len: u32) -> i32 {
+    with(|s| {
+        let (p, d) = (path_len as usize, data_len as usize);
+        if p.checked_add(d).is_none_or(|n| s.buffer.len() < n) {
+            return fail(s, "the buffer is shorter than the path and the data".into());
+        }
+        let path = match path_in(s, path_len) {
+            Ok(p) => p,
+            Err(e) => return fail(s, e),
+        };
+        match s.fs.write_file(&path, &s.buffer[p..p + d]) {
+            Ok(()) => 0,
+            Err(e) => fs_fail(s, "cannot write", &path, e),
+        }
+    })
+}
+
+/// The bytes of the file named by the buffer's first `path_len` bytes, to the buffer.
+#[allow(unsafe_code)] // only the export name: the host binds it
+#[unsafe(no_mangle)]
+pub extern "C" fn wr_fs_get(path_len: u32) -> i32 {
+    with(|s| {
+        let path = match path_in(s, path_len) {
+            Ok(p) => p,
+            Err(e) => return fail(s, e),
+        };
+        match s.fs.read_file(&path) {
+            Ok(bytes) => {
+                s.buffer = bytes;
+                0
+            }
+            Err(e) => fs_fail(s, "cannot read", &path, e),
+        }
+    })
+}
+
+/// Make the directory named by the buffer's first `path_len` bytes, and any missing parents.
+#[allow(unsafe_code)] // only the export name: the host binds it
+#[unsafe(no_mangle)]
+pub extern "C" fn wr_fs_mkdir(path_len: u32) -> i32 {
+    with(|s| {
+        let path = match path_in(s, path_len) {
+            Ok(p) => p,
+            Err(e) => return fail(s, e),
+        };
+        match s.fs.create_dir_all(&path) {
+            Ok(()) => 0,
+            Err(e) => fs_fail(s, "cannot make", &path, e),
+        }
+    })
+}
+
+/// Remove the file named by the buffer's first `path_len` bytes, or the directory and everything beneath it. A
+/// guest holding one of them open keeps reading it until it closes it.
+#[allow(unsafe_code)] // only the export name: the host binds it
+#[unsafe(no_mangle)]
+pub extern "C" fn wr_fs_remove(path_len: u32) -> i32 {
+    with(|s| {
+        let path = match path_in(s, path_len) {
+            Ok(p) => p,
+            Err(e) => return fail(s, e),
+        };
+        match s.fs.remove(&path) {
+            Ok(()) => 0,
+            Err(e) => fs_fail(s, "cannot remove", &path, e),
+        }
+    })
+}
+
+/// Every entry of the tree, to the buffer (each directory before what it holds): per entry a kind byte (1 for a
+/// directory), its size (u64 little-endian), its path's length (u32 little-endian), then the path. The count.
+#[allow(unsafe_code)] // only the export name: the host binds it
+#[unsafe(no_mangle)]
+pub extern "C" fn wr_fs_list() -> i32 {
+    with(|s| {
+        let entries = s.fs.entries();
+        s.buffer.clear();
+        for e in &entries {
+            s.buffer.push(u8::from(e.is_dir));
+            s.buffer.extend_from_slice(&e.size.to_le_bytes());
+            s.buffer.extend_from_slice(&(e.path.len() as u32).to_le_bytes());
+            s.buffer.extend_from_slice(e.path.as_bytes());
+        }
+        i32::try_from(entries.len()).unwrap_or(i32::MAX)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -396,6 +526,95 @@ mod tests {
         assert!(with(|s| s.buffer.capacity()) < 1 << 24, "the buffer was sized to the refused length");
         assert_eq!(wr_memory_read(h, 65_532, 4), 0);
         assert_eq!(with(|s| s.buffer.len()), 4);
+    }
+
+    fn fs_put(path: &str, data: &[u8]) -> i32 {
+        let mut b = path.as_bytes().to_vec();
+        b.extend_from_slice(data);
+        wr_buffer(b.len() as u32);
+        with(|s| s.buffer.copy_from_slice(&b));
+        wr_fs_put(path.len() as u32, data.len() as u32)
+    }
+
+    fn fs_get(path: &str) -> Option<Vec<u8>> {
+        wr_buffer(path.len() as u32);
+        with(|s| s.buffer.copy_from_slice(path.as_bytes()));
+        (wr_fs_get(path.len() as u32) == 0).then(|| with(|s| s.buffer.clone()))
+    }
+
+    /// W19 step 3, phase 1: the host puts a file in the runner's tree, a WASI guest reads it from `/` and writes
+    /// another, and the host reads that back and sees it listed; a second guest sees the first one's file (D2).
+    #[test]
+    fn a_guest_reads_and_writes_the_runners_files() {
+        assert_eq!(fs_put("in/data.txt", b"abc"), 0, "{}", with(|s| s.error.clone()));
+        // fd 3 is `/`: open in/data.txt, read 3 bytes to 100, create out.txt, write them doubled.
+        let guest = wasmrt_core::wat::assemble(
+            br#"(module
+              (import "wasi_snapshot_preview1" "path_open" (func $open (param i32 i32 i32 i32 i32 i64 i64 i32 i32) (result i32)))
+              (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
+              (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+              (memory (export "memory") 1)
+              (data (i32.const 0) "in/data.txt")
+              (data (i32.const 16) "out.txt")
+              (func (export "go") (result i32)
+                (drop (call $open (i32.const 3) (i32.const 0) (i32.const 0) (i32.const 11) (i32.const 0)
+                  (i64.const -1) (i64.const -1) (i32.const 0) (i32.const 32)))
+                (i32.store (i32.const 40) (i32.const 100)) (i32.store (i32.const 44) (i32.const 3))
+                (drop (call $read (i32.load (i32.const 32)) (i32.const 40) (i32.const 1) (i32.const 48)))
+                (drop (call $open (i32.const 3) (i32.const 0) (i32.const 16) (i32.const 7) (i32.const 1)
+                  (i64.const -1) (i64.const -1) (i32.const 0) (i32.const 36)))
+                (i32.store (i32.const 52) (i32.const 100)) (i32.store (i32.const 56) (i32.const 3))
+                (i32.store (i32.const 60) (i32.const 100)) (i32.store (i32.const 64) (i32.const 3))
+                (call $write (i32.load (i32.const 36)) (i32.const 52) (i32.const 2) (i32.const 48))))"#,
+        )
+        .expect("assemble");
+        wr_buffer(guest.len() as u32);
+        with(|s| s.buffer.copy_from_slice(&guest));
+        let h = wr_instantiate(guest.len() as u32, 1);
+        assert!(h > 0, "{}", with(|s| s.error.clone()));
+        wr_buffer(2);
+        with(|s| s.buffer.copy_from_slice(b"go"));
+        assert_eq!(wr_call(h, 2, 0), 1, "{}", with(|s| s.error.clone()));
+        assert_eq!(with(|s| s.buffer[..8].to_vec()), 0u64.to_le_bytes(), "the write's errno");
+        assert_eq!(fs_get("out.txt").as_deref(), Some(&b"abcabc"[..]));
+        assert_eq!(fs_get("/in/data.txt").as_deref(), Some(&b"abc"[..]), "a leading / is the root too");
+        assert_eq!(fs_get("missing"), None);
+        assert_eq!(with(|s| s.error.clone()), "cannot read `missing`: no such file or directory (errno 44)");
+
+        assert_eq!(wr_fs_list(), 3);
+        let listing = with(|s| s.buffer.clone());
+        let mut at = 0;
+        let mut got = Vec::new();
+        while at < listing.len() {
+            let dir = listing[at] == 1;
+            let size = u64::from_le_bytes(listing[at + 1..at + 9].try_into().unwrap());
+            let n = u32::from_le_bytes(listing[at + 9..at + 13].try_into().unwrap()) as usize;
+            got.push((String::from_utf8(listing[at + 13..at + 13 + n].to_vec()).unwrap(), dir, size));
+            at += 13 + n;
+        }
+        assert_eq!(got, [("in".into(), true, 0), ("in/data.txt".into(), false, 3), ("out.txt".into(), false, 6)]);
+
+        // Another guest, after a reset of the store, still sees the files: the tree is the runner's.
+        wr_reset();
+        assert_eq!(fs_put("out.txt", b"XXXXXXXXXX"), 0);
+        let h = wr_instantiate_bytes(&guest);
+        wr_buffer(2);
+        with(|s| s.buffer.copy_from_slice(b"go"));
+        assert_eq!(wr_call(h, 2, 0), 1);
+        // Opened without TRUNC or APPEND, the write starts at 0 and overwrites, as POSIX: the rest stays.
+        assert_eq!(fs_get("out.txt").as_deref(), Some(&b"abcabcXXXX"[..]));
+
+        wr_buffer(2);
+        with(|s| s.buffer.copy_from_slice(b"in"));
+        assert_eq!(wr_fs_remove(2), 0);
+        assert_eq!(fs_get("in/data.txt"), None);
+        assert_eq!(fs_put("../x", b""), -1, "a host path cannot climb out of the tree");
+    }
+
+    fn wr_instantiate_bytes(bytes: &[u8]) -> i32 {
+        wr_buffer(bytes.len() as u32);
+        with(|s| s.buffer.copy_from_slice(bytes));
+        wr_instantiate(bytes.len() as u32, 1)
     }
 
     /// Review 5.1.0, H3: `name_len + nargs * 8` wrapped on wasm32 and passed the length check. On a 64-bit host

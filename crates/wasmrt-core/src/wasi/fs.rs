@@ -190,7 +190,7 @@ impl Walk {
 
 /// True if a symlink target names an absolute location — POSIX root, a Windows separator,
 /// or a drive qualifier. Such a target re-bases to the **preopen** root, never the host's.
-fn is_absolute_target(t: &[u8]) -> bool {
+pub(crate) fn is_absolute_target(t: &[u8]) -> bool {
     match t {
         [] => false,
         [b'/' | b'\\', ..] => true,
@@ -238,7 +238,7 @@ fn push_reversed(pending: &mut Vec<Vec<u8>>, path: &[u8]) {
 
 /// A component that must never appear in a guest path: it would name a device, the NT
 /// namespace, or truncate the path at the syscall boundary.
-fn component_is_forbidden(c: &[u8]) -> bool {
+pub(crate) fn component_is_forbidden(c: &[u8]) -> bool {
     c.contains(&0) || c.contains(&b':') || c == b"?" || c == b"??"
 }
 
@@ -512,6 +512,10 @@ pub struct FdTable {
     /// public [`FdEntry`] gains no variant (adding one would break every `match` on it). Every call that can reach
     /// a socket asks [`FdTable::sock`] first.
     socks: Vec<Option<super::sock::Sock>>,
+    /// The fds on virtual trees (W19 step 3), parallel to `slots` as `socks` is and for the same reason: a virtual
+    /// fd's slot there is `None`, so [`FdEntry`] and [`DirFd`] are unchanged. Every call that can reach one asks
+    /// [`FdTable::virt`] first (`vfs::routes`).
+    virt: Vec<Option<super::vfs::VFd>>,
 }
 
 impl FdTable {
@@ -526,6 +530,7 @@ impl FdTable {
             ],
             roots: alloc::vec![None, None, None],
             socks: Vec::new(),
+            virt: Vec::new(),
         }
     }
 
@@ -558,16 +563,49 @@ impl FdTable {
         i as i32
     }
 
-    /// The lowest fd neither a file, a directory nor a socket holds, made to exist in every parallel table.
+    /// The lowest fd neither a file, a directory, a socket nor a virtual fd holds, made to exist in every parallel
+    /// table.
     fn free_slot(&mut self) -> usize {
-        let taken = |i: usize, s: &Option<FdEntry>| s.is_some() || self.socks.get(i).is_some_and(Option::is_some);
+        let taken = |i: usize, s: &Option<FdEntry>| {
+            s.is_some() || self.socks.get(i).is_some_and(Option::is_some) || self.virt.get(i).is_some_and(Option::is_some)
+        };
         let i = (0..self.slots.len()).find(|&i| !taken(i, &self.slots[i])).unwrap_or(self.slots.len());
         if i == self.slots.len() {
             self.slots.push(None);
         }
         self.roots.resize(self.slots.len(), None);
         self.socks.resize_with(self.slots.len(), || None);
+        self.virt.resize_with(self.slots.len(), || None);
         i
+    }
+
+    /// Install a virtual fd at the lowest free fd (W19 step 3).
+    pub(crate) fn insert_virt(&mut self, v: super::vfs::VFd) -> i32 {
+        let i = self.free_slot();
+        self.virt[i] = Some(v);
+        i as i32
+    }
+
+    /// The virtual fd at `fd`, if it is one.
+    pub(crate) fn virt(&self, fd: i32) -> Option<&super::vfs::VFd> {
+        usize::try_from(fd).ok().and_then(|i| self.virt.get(i))?.as_ref()
+    }
+
+    pub(crate) fn virt_mut(&mut self, fd: i32) -> Option<&mut super::vfs::VFd> {
+        usize::try_from(fd).ok().and_then(|i| self.virt.get_mut(i))?.as_mut()
+    }
+
+    /// Whether any virtual fd is open: when none is, no call looks further (the common case costs one check).
+    pub(crate) fn has_virt(&self) -> bool {
+        self.virt.iter().any(Option::is_some)
+    }
+
+    /// Whether `fd` names anything at all: a file, a directory, a socket or a virtual fd.
+    pub(crate) fn is_open(&self, fd: i32) -> bool {
+        let Ok(i) = usize::try_from(fd) else { return false };
+        self.slots.get(i).is_some_and(Option::is_some)
+            || self.socks.get(i).is_some_and(Option::is_some)
+            || self.virt.get(i).is_some_and(Option::is_some)
     }
 
     /// Install a socket at the lowest free fd (W18).
@@ -594,6 +632,12 @@ impl FdTable {
         {
             return true;
         }
+        // A virtual fd: dropping it lets go of its node (freed if nothing else names or holds it).
+        if let Some(v) = usize::try_from(fd).ok().and_then(|i| self.virt.get_mut(i))
+            && v.take().is_some()
+        {
+            return true;
+        }
         match usize::try_from(fd).ok().and_then(|i| self.slots.get_mut(i)) {
             Some(s @ Some(_)) => {
                 *s = None;
@@ -614,6 +658,10 @@ impl FdTable {
     /// are no-ops (nothing is buffered on our side); `NONBLOCK` is not applicable to a regular
     /// file, and reporting success for it matches what a POSIX host does.
     pub fn set_flags(&mut self, fd: i32, flags: u16) -> bool {
+        if let Some(v) = self.virt_mut(fd) {
+            v.set_append(flags & fdflags::APPEND != 0);
+            return true;
+        }
         match self.get_mut(fd) {
             Some(FdEntry::File(f)) => {
                 f.append = flags & fdflags::APPEND != 0;
@@ -633,7 +681,8 @@ impl FdTable {
             return false;
         };
         let is_sock = self.socks.get(f).is_some_and(Option::is_some);
-        if f >= self.slots.len() || (self.slots[f].is_none() && !is_sock) {
+        let is_virt = self.virt.get(f).is_some_and(Option::is_some);
+        if f >= self.slots.len() || (self.slots[f].is_none() && !is_sock && !is_virt) {
             return false;
         }
         // ⚠️ A ceiling, because `t` is the guest's number: `fd_renumber(3, 2147483646)` asked for
@@ -648,9 +697,11 @@ impl FdTable {
         }
         self.roots.resize(self.slots.len(), None);
         self.socks.resize_with(self.slots.len(), || None);
+        self.virt.resize_with(self.slots.len(), || None);
         self.slots[t] = self.slots[f].take();
         self.roots[t] = self.roots[f].take();
         self.socks[t] = self.socks[f].take();
+        self.virt[t] = self.virt[f].take();
         true
     }
 
@@ -702,14 +753,14 @@ use super::{arg, errno as err, read_iovecs, slot_ok, write_u32, write_u64, MEM};
 use crate::interp::{Caller, Trap, Value};
 
 /// Size of the preview-1 `filestat` struct.
-const FILESTAT_LEN: usize = 64;
+pub(crate) const FILESTAT_LEN: usize = 64;
 /// Size of the preview-1 `fdstat` struct.
-const FDSTAT_LEN: usize = 24;
+pub(crate) const FDSTAT_LEN: usize = 24;
 /// Size of a `dirent` header, before the name bytes.
-const DIRENT_LEN: usize = 24;
+pub(crate) const DIRENT_LEN: usize = 24;
 
 /// Write an errno into the result slot.
-fn ret(results: &mut [Value], code: i32) -> Result<(), Trap> {
+pub(crate) fn ret(results: &mut [Value], code: i32) -> Result<(), Trap> {
     if let Some(r) = results.first_mut() {
         *r = crate::interp::i32_value(code);
     }
@@ -724,7 +775,7 @@ pub(crate) const PATH_MAX: usize = 128 * 1024;
 
 /// Read a guest path (pointer + length, not NUL-terminated): FAULT if it is not in guest memory, NAMETOOLONG if
 /// it is longer than [`PATH_MAX`], before anything is copied.
-fn read_path(c: &Caller<'_>, ptr: u32, len: u32) -> Result<Vec<u8>, i32> {
+pub(crate) fn read_path(c: &Caller<'_>, ptr: u32, len: u32) -> Result<Vec<u8>, i32> {
     let path = c.read(MEM, u64::from(ptr), len as usize).ok_or(err::FAULT)?;
     if path.len() > PATH_MAX {
         return Err(err::NAMETOOLONG);
@@ -767,7 +818,7 @@ fn contained_dir<'t>(table: &'t FdTable, fd: i32, d: &'t DirFd) -> Result<&'t Pa
     Ok(&d.host)
 }
 
-fn nanos_of(t: std::io::Result<std::time::SystemTime>) -> u64 {
+pub(crate) fn nanos_of(t: std::io::Result<std::time::SystemTime>) -> u64 {
     t.ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_nanos().min(u128::from(u64::MAX)) as u64)
@@ -800,7 +851,7 @@ fn write_filestat(c: &mut Caller<'_>, buf: u32, m: &std::fs::Metadata, p0: bool)
 }
 
 /// Copy a preview-1 `filestat` to the guest, re-laid as preview 0's 56 bytes when `p0`.
-fn put_filestat(c: &mut Caller<'_>, buf: u32, s: &[u8; FILESTAT_LEN], p0: bool) -> Result<(), i32> {
+pub(crate) fn put_filestat(c: &mut Caller<'_>, buf: u32, s: &[u8; FILESTAT_LEN], p0: bool) -> Result<(), i32> {
     let p0s;
     let bytes: &[u8] = if p0 {
         p0s = super::poll::p1_filestat_to_p0(s);
@@ -1299,25 +1350,53 @@ pub mod fstflags {
     pub const MTIM_NOW: u16 = 1 << 3;
 }
 
-/// The times a set-times call asks for. A time and "now" for the same field, or an unknown flag, is INVAL, as
-/// wasmtime 51 answers it; a field with neither flag is left as it is.
-fn file_times(atim: u64, mtim: u64, flags: u16) -> Result<std::fs::FileTimes, i32> {
+/// What a set-times call asks for one time: leave it, a given time (ns since the epoch), or now.
+#[derive(Clone, Copy)]
+pub(crate) enum TimeWant {
+    Keep,
+    At(u64),
+    Now,
+}
+
+/// The times a set-times call asks for (access, modification). A time and "now" for the same field, or an unknown
+/// flag, is INVAL, as wasmtime 51 answers it; a field with neither flag is left as it is. One rule for a host
+/// directory and a virtual one.
+pub(crate) fn wanted_times(atim: u64, mtim: u64, flags: u16) -> Result<(TimeWant, TimeWant), i32> {
     use fstflags::{ATIM, ATIM_NOW, MTIM, MTIM_NOW};
     if flags & !0xF != 0 || flags & (ATIM | ATIM_NOW) == ATIM | ATIM_NOW || flags & (MTIM | MTIM_NOW) == MTIM | MTIM_NOW {
         return Err(err::INVAL);
     }
-    let at = |n: u64| std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_nanos(n)).ok_or(err::INVAL);
+    let pick = |v: u64, set: u16, now: u16| {
+        if flags & set != 0 {
+            TimeWant::At(v)
+        } else if flags & now != 0 {
+            TimeWant::Now
+        } else {
+            TimeWant::Keep
+        }
+    };
+    Ok((pick(atim, ATIM, ATIM_NOW), pick(mtim, MTIM, MTIM_NOW)))
+}
+
+/// [`wanted_times`] as the host's `FileTimes`.
+fn file_times(atim: u64, mtim: u64, flags: u16) -> Result<std::fs::FileTimes, i32> {
+    let (a, m) = wanted_times(atim, mtim, flags)?;
     let now = std::time::SystemTime::now();
+    let at = |w: TimeWant| -> Result<Option<std::time::SystemTime>, i32> {
+        match w {
+            TimeWant::Keep => Ok(None),
+            TimeWant::Now => Ok(Some(now)),
+            TimeWant::At(n) => {
+                std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_nanos(n)).map(Some).ok_or(err::INVAL)
+            }
+        }
+    };
     let mut t = std::fs::FileTimes::new();
-    if flags & ATIM != 0 {
-        t = t.set_accessed(at(atim)?);
-    } else if flags & ATIM_NOW != 0 {
-        t = t.set_accessed(now);
+    if let Some(a) = at(a)? {
+        t = t.set_accessed(a);
     }
-    if flags & MTIM != 0 {
-        t = t.set_modified(at(mtim)?);
-    } else if flags & MTIM_NOW != 0 {
-        t = t.set_modified(now);
+    if let Some(m) = at(m)? {
+        t = t.set_modified(m);
     }
     Ok(t)
 }
@@ -1350,7 +1429,7 @@ fn set_times_at(host: &Path, follow: bool, t: std::fs::FileTimes) -> Result<(), 
     f.and_then(|f| f.set_times(t)).map_err(|e| errno_for(&e))
 }
 
-fn arg_u64(args: &[Value], i: usize) -> u64 {
+pub(crate) fn arg_u64(args: &[Value], i: usize) -> u64 {
     args.get(i).map_or(0, |&v| crate::interp::as_i64(v)) as u64
 }
 

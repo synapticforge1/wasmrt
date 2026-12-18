@@ -38,10 +38,10 @@ W16 phases 2-3 (the stack loop removed), W17 P0 met, W19's levers; all checked (
   package list by hand) fixed: it is compared with `cargo metadata`; re-review EMPTY (review-issues.md)
 
 ## Next
-Owner, 12-17: "proceed with items 1 through 5 before we do the next release", W20 added as the sixth. Done: 1
-(W18, its two gaps 12-18), 5 (the below-floor notes), item 2 (W16 item 6, all phases, 12-18), W17 P0 (met by the
-register machine), W19's levers but step 3 (open-work.md). Left:
-1. W19 step 3: intent agreed 12-18 (design-w19-wasi-backend.md); its D1-D4 await the owner; steps 2, 4, 5 later
+Owner, 12-17: "proceed with items 1 through 5 before we do the next release", W20 the sixth. Done: 1 (W18, its
+gaps 12-18), 5, 2 (W16 item 6, all phases), W17 P0 (the register machine), W19's levers but step 3. Left:
+1. W19 step 3: D1-D4 decided 12-18; phase 1 (virtual directory) BUILT, uncommitted (design-w19-wasi-backend.md
+   §7); the surface (49 new, 0 gone) re-baselines in its own commit. Phases 2-4 and steps 2, 4, 5 later
 2. W20 next (owner): wasmrt against wasmtime over the test files (`scripts/speed.ts`; its `--wasmtime` must
    name the real executable, not a package manager's shim), then the gaps and memory
 3. Then: a full review, release 5.2.0 (level the owner's), C71's answer. W17 P1-P6 wait on binaryang's tag (C67).

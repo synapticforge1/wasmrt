@@ -50,6 +50,8 @@ pub mod errno {
     /// A guest path longer than any host accepts (`fs::PATH_MAX`, 128 KiB).
     pub(crate) const NAMETOOLONG: i32 = 37;
     pub const NOENT: i32 = 44;
+    /// A virtual directory past its limit (W19 step 3).
+    pub(crate) const NOSPC: i32 = 51;
     pub const NOSYS: i32 = 52;
     /// A socket call that needs a connection, on a listener (W18).
     pub const NOTCONN: i32 = 53;
@@ -66,6 +68,8 @@ pub mod errno {
     /// A write to a pipe whose reader is gone, or (from the CLI's writer) to a closed stream.
     pub const PIPE: i32 = 64;
     pub const SPIPE: i32 = 70;
+    /// A rename or link between a virtual directory and anything else (W19 step 3).
+    pub(crate) const XDEV: i32 = 75;
 }
 
 pub const ERRNO_SUCCESS: i32 = errno::SUCCESS;
@@ -78,6 +82,7 @@ pub const ERRNO_NOTCAPABLE: i32 = errno::NOTCAPABLE;
 pub mod fs;
 mod poll;
 mod sock;
+pub mod vfs;
 
 /// Preview-1 file descriptors for the standard streams.
 const FD_STDIN: i32 = 0;
@@ -321,6 +326,21 @@ impl WasiCtx {
     ) -> Result<WasiCtx, i32> {
         self.preopen_dir(host_path, guest_name, rights)?;
         Ok(self)
+    }
+
+    /// Give the guest the virtual directory `dir` (an in-memory tree, [`vfs::VirtualDir`]), which it will see as
+    /// `guest_name`, with `rights` as the ceiling for the whole tree, as [`WasiCtx::preopen_dir`] gives a host
+    /// directory. Returns the fd. 🆕 W19 step 3: every guest given a clone of the same `dir` sees the same files,
+    /// and the embedder keeps a handle to put files in and take them out. Preopen directories before listeners.
+    pub fn preopen_virtual(&mut self, dir: &vfs::VirtualDir, guest_name: &str, rights: u64) -> i32 {
+        self.fds.insert_virt(vfs::VFd::preopen(dir, guest_name, rights))
+    }
+
+    /// Builder form of [`WasiCtx::preopen_virtual`].
+    #[must_use]
+    pub fn with_virtual_preopen(mut self, dir: &vfs::VirtualDir, guest_name: &str, rights: u64) -> WasiCtx {
+        self.preopen_virtual(dir, guest_name, rights);
+        self
     }
 
     /// Hand the guest a TCP listener the host opened, as the next free fd, and return that fd. 🆕 W18.
@@ -747,6 +767,9 @@ fn dispatch_p0(
             let r = fs::write_type_filestat(c, arg(args, 1) as u32, sock::FILETYPE_SOCKET_STREAM, true);
             errno(results, r.err().unwrap_or(ERRNO_SUCCESS))
         }
+        "fd_filestat_get" | "path_filestat_get" if vfs::routes(&ctx.borrow().fds, name, args) => {
+            vfs::call(&mut ctx.borrow_mut().fds, name, c, args, results, true)
+        }
         "fd_filestat_get" => fs::fd_filestat_get_as(&ctx.borrow().fds, c, args, results, true),
         "path_filestat_get" => fs::path_filestat_get_as(&ctx.borrow().fds, c, args, results, true),
         "poll_oneoff" => poll::poll_oneoff(ctx, c, args, results, poll::Layout::P0),
@@ -788,6 +811,11 @@ fn dispatch(
             let mut ctx = ctx.borrow_mut();
             let r = ctx.fds.sock(arg(args, 0)).map_or(Err(ERRNO_BADF), |s| s.set_flags(arg(args, 1) as u16));
             errno(results, r.err().unwrap_or(ERRNO_SUCCESS))
+        }
+        // A virtual directory's fds (W19 step 3) have no entry in the file table either: every file and path
+        // call that reaches one is answered there, with the same checks.
+        _ if vfs::routes(&ctx.borrow().fds, name, args) => {
+            vfs::call(&mut ctx.borrow_mut().fds, name, c, args, results, false)
         }
         "sock_accept" => sock::sock_accept(&mut ctx.borrow_mut().fds, c, args, results),
         "sock_recv" => sock::sock_recv(&mut ctx.borrow_mut().fds, c, args, results),

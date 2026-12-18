@@ -3,7 +3,9 @@
 //
 // - makeWasi(): a minimal WASI preview 1 for a wasm module, as a browser needs (it has none). stdout and stderr
 //   are collected; read-only in-memory files can be preopened as "."; everything else answers an errno.
-// - loadRunner(): loads wasmrt_web.wasm and wraps its exports (crates/wasmrt-web/src/lib.rs).
+// - loadRunner(): loads wasmrt_web.wasm and wraps its exports (crates/wasmrt-web/src/lib.rs). Its `fs` is the
+//   runner's own in-memory tree, which every guest it runs sees as "/", read-write, with wasmrt's WASI rules
+//   (W19 step 3): that is where a guest's files are. makeWasi's files are only the runner's own, and it has none.
 
 const E = { SUCCESS: 0, BADF: 8, INVAL: 28, NOENT: 44, NOSYS: 52, SPIPE: 70, NOTCAPABLE: 76 };
 
@@ -263,7 +265,64 @@ export async function loadRunner(source) {
     },
     /** Forget a handle; its memory returns at reset(), because every instance shares one store. */
     drop: (h) => x.wr_drop(h),
-    /** Empty the store: every instance, name and handle. */
+    /** Empty the store: every instance, name and handle. The files stay (see `fs`). */
     reset: () => x.wr_reset(),
+    /**
+     * The runner's files: one in-memory tree that every WASI guest sees as `/`. Paths are `/`-separated from
+     * the root. Each call throws with the runner's message when it is refused.
+     */
+    fs: {
+      /** Write a file (bytes or a string), making missing directories; an existing file is replaced. */
+      put(path, data) {
+        const p = enc.encode(path);
+        const d = typeof data === "string" ? enc.encode(data) : data;
+        const b = new Uint8Array(p.length + d.length);
+        b.set(p);
+        b.set(d, p.length);
+        put(b);
+        if (x.wr_fs_put(p.length, d.length) < 0) throw new Error(error());
+      },
+      /** A file's bytes. */
+      get(path) {
+        const p = enc.encode(path);
+        put(p);
+        if (x.wr_fs_get(p.length) < 0) throw new Error(error());
+        return take();
+      },
+      /** A file's text (UTF-8). */
+      text(path) {
+        return new TextDecoder().decode(this.get(path));
+      },
+      /** Make a directory and any missing parents. */
+      mkdir(path) {
+        const p = enc.encode(path);
+        put(p);
+        if (x.wr_fs_mkdir(p.length) < 0) throw new Error(error());
+      },
+      /** Remove a file, or a directory and everything beneath it. */
+      remove(path) {
+        const p = enc.encode(path);
+        put(p);
+        if (x.wr_fs_remove(p.length) < 0) throw new Error(error());
+      },
+      /** Every entry, each directory before what it holds: `[{ path, dir, size }]`. */
+      list() {
+        const n = x.wr_fs_list();
+        const b = take();
+        const dv = new DataView(b.buffer);
+        const out = [];
+        let at = 0;
+        for (let i = 0; i < n; i++) {
+          const len = dv.getUint32(at + 9, true);
+          out.push({
+            path: new TextDecoder().decode(b.subarray(at + 13, at + 13 + len)),
+            dir: b[at] === 1,
+            size: Number(dv.getBigUint64(at + 1, true)),
+          });
+          at += 13 + len;
+        }
+        return out;
+      },
+    },
   };
 }

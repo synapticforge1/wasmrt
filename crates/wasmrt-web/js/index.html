@@ -4,7 +4,12 @@
      beside it (any static server). Query parameters run without a click, as scripts/web-check.ts does:
      ?guest=URL&invoke=NAME&args=1,2   call an export (i32/i64 arguments; the results are printed)
      ?guest=URL&wasi=1&args=a,b         run a WASI command's _start (args are its argv after the name)
-     &report=/PATH                      then POST the output to that same-origin path -->
+     &file=PATH=URL                     first put URL's bytes in the runner's files at PATH (repeatable)
+     &show=PATH                         after the run, add the file list and PATH's text to the output (repeatable)
+     &report=/PATH                      then POST the output to that same-origin path
+     Files: every WASI guest sees the runner's in-memory tree as "/" (W19 step 3). Drop files on the page or pick
+     them to put them in; what a guest writes is listed after each run, to download. -->
+
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -19,6 +24,12 @@
   pre { background: #8881; border-radius: 6px; padding: .8rem; white-space: pre-wrap; min-height: 3rem; }
   .row { display: flex; gap: 1rem; align-items: center; }
   small { color: #888; }
+  #drop { border: 2px dashed #8886; border-radius: 6px; padding: 1rem; text-align: center; }
+  #drop.over { border-color: #48f; background: #48f1; }
+  #files { list-style: none; padding: 0; margin: .6rem 0 0; font-family: ui-monospace, monospace; }
+  #files li { display: flex; gap: .8rem; align-items: baseline; }
+  #files .path { flex: 1; overflow-wrap: anywhere; }
+  #files button { font: inherit; font-size: .8rem; }
 </style>
 </head>
 <body>
@@ -33,6 +44,13 @@
   <label>Arguments, comma-separated<input type="text" id="args" placeholder="e.g. 10000000"></label>
   <div class="row"><button id="run">Run</button><small id="status"></small></div>
 </fieldset>
+<h2>Files</h2>
+<p><small>A WASI guest sees these as <code>/</code>: drop files here or pick them, and download what the guest wrote.</small></p>
+<div id="drop">
+  Drop files here, or <label style="display:inline"><input type="file" id="add" multiple> pick some</label>
+  (into <input type="text" id="into" placeholder="/" size="12">)
+</div>
+<ul id="files"></ul>
 <h2>Output</h2>
 <pre id="out"></pre>
 <script type="module">
@@ -75,6 +93,67 @@ async function run(guest, { wasi, invoke, args }) {
   return `${text}\n[${(performance.now() - t).toFixed(1)} ms]`;
 }
 
+/** Redraw the file list from the runner's tree: each file with a download link and a remove button. */
+async function showFiles() {
+  const r = await getRunner();
+  const ul = $("files");
+  ul.replaceChildren();
+  for (const e of r.fs.list()) {
+    const li = document.createElement("li");
+    const path = document.createElement("span");
+    path.className = "path";
+    path.textContent = e.dir ? `${e.path}/` : e.path;
+    li.append(path);
+    if (!e.dir) {
+      const size = document.createElement("small");
+      size.textContent = `${e.size} B`;
+      const a = document.createElement("a");
+      a.textContent = "download";
+      a.download = e.path.split("/").pop();
+      a.href = "#";
+      a.onclick = () => {
+        a.href = URL.createObjectURL(new Blob([r.fs.get(e.path)]));
+        setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+      };
+      li.append(size, a);
+    }
+    const rm = document.createElement("button");
+    rm.textContent = "remove";
+    rm.onclick = async () => {
+      r.fs.remove(e.path);
+      await showFiles();
+    };
+    li.append(rm);
+    ul.append(li);
+  }
+  if (!ul.children.length) ul.innerHTML = "<li><small>(no files)</small></li>";
+}
+
+/** Put browser `File`s in the tree, under the folder named in the "into" box. */
+async function addFiles(list) {
+  const r = await getRunner();
+  const into = $("into").value.trim().replace(/^\/+|\/+$/g, "");
+  try {
+    for (const f of list) r.fs.put(into ? `${into}/${f.name}` : f.name, new Uint8Array(await f.arrayBuffer()));
+  } catch (e) {
+    status(`error: ${e.message}`);
+  }
+  await showFiles();
+}
+
+$("add").onchange = () => addFiles($("add").files);
+const drop = $("drop");
+drop.ondragover = (e) => {
+  e.preventDefault();
+  drop.classList.add("over");
+};
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = (e) => {
+  e.preventDefault();
+  drop.classList.remove("over");
+  addFiles(e.dataTransfer.files);
+};
+
 const fields = () => ({
   wasi: $("wasi").checked,
   invoke: $("invoke").value.trim(),
@@ -89,7 +168,9 @@ $("run").onclick = async () => {
   } catch (e) {
     $("out").textContent = `error: ${e.message}`;
   }
+  await showFiles();
 };
+await showFiles();
 
 // Run from the query, without a click (for scripts and links).
 const q = new URLSearchParams(location.search);
@@ -98,11 +179,24 @@ if (q.has("guest")) {
   $("invoke").value = q.get("invoke") ?? "";
   $("args").value = q.get("args") ?? "";
   try {
+    // `file=PATH=URL`: the guest's input files, put in the tree first.
+    const r = await getRunner();
+    for (const spec of q.getAll("file")) {
+      const at = spec.indexOf("=");
+      r.fs.put(spec.slice(0, at), new Uint8Array(await (await fetch(spec.slice(at + 1))).arrayBuffer()));
+    }
     const guest = new Uint8Array(await (await fetch(q.get("guest"))).arrayBuffer());
-    $("out").textContent = await run(guest, fields());
+    let text = await run(guest, fields());
+    // `show=PATH`: the files left, and what PATH holds.
+    if (q.has("show")) {
+      text += `\n[files] ${r.fs.list().map((e) => `${e.path}${e.dir ? "/" : ` (${e.size})`}`).join(" ")}`;
+      for (const p of q.getAll("show")) text += `\n[${p}] ${JSON.stringify(r.fs.text(p))}`;
+    }
+    $("out").textContent = text;
   } catch (e) {
     $("out").textContent = `error: ${e.message}`;
   }
+  await showFiles();
   document.title = "wasmrt-web: done";
   // `report=PATH`: post the output there (same origin only), for a script driving a headless browser.
   const report = q.get("report");
