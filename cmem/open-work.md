@@ -24,6 +24,19 @@ the review's fixes (release.md).
   next release", this added as the sixth). A timed run of both engines over the test programs (CPU time, best-of,
   alternating; vision.md's method), then profile the largest gaps and fix them; measure memory too. Builds on C65 /
   W16's figures (design-w16-interpreter-speed.md).
+- **🆕 W21 — buffer a guest's stdout by default when it is not a terminal** (owner, 2026-12-18: "buffered by
+  default when output isn't a terminal"). Not started, not scheduled. Measured (loaders.md, phase 5): unbuffered
+  `fd_write` costs 372 ns (NUL), 1,605 (pipe), 13,691 (file); buffered ~110 in all three. Shape, as C's stdio: a
+  terminal stays written per line; a file or pipe gets a buffer (8 KiB measured enough); a config call forces either
+  mode. Must flush at exit, on a trap, at store delete, before a stdin read and on `fd_sync`; a failure found at a
+  flush reaches the guest's next write or the exit result (today's closed-pipe contract must still hold). Check
+  first what `fd_fdstat_get(1)` reports: wasi-libc guests already buffer when fd 1 is not a terminal. Same for stderr?
+  Unasked: stderr stays unbuffered unless the owner says otherwise.
+  🔒 **Owner, 12-18: "The result of the buffering should always be first in first out."** Bytes reach the OS in the
+  order they were written, across every writer, not only within one stream: so (a) any stderr write flushes the
+  stdout buffer first (`2>&1` into one file keeps its order); (b) ONE buffer per OS stream for the whole process,
+  shared by every guest and store, never one per guest; (c) the buffer is flushed before control returns to the
+  host (each call, instantiate, and host callback), so the host's own writes land after the guest's. A test per rule.
 - **C71 — rsxtk on 5.1.2: H5, C1, C2, C3** (owner, 12-17: "yes"): FIXED, unreleased: H5 the operand stack grows
   fallibly (`room!`; since W16 phase 3 the whole frame is reserved at entry, nothing grows), C1 the decode and validation reports, C2 every WASI result slot checked before any I/O, C3
   the core crate's licence expression. After the release: C71's answer bullet naming the version. C72 (wasmrt to
@@ -65,9 +78,11 @@ the review's fixes (release.md).
   **Levers done 12-18, `b23055b`** (owner: "fix the remaining items from … W19"; loaders.md, phase 5): the
   stack 256 KiB (`build.rs`; measured per call level, 1,088 → 320 KiB at rest), the register machine (V8: `sum(1e7)`
   149 ms vs 183 at HEAD and 298 at 5.1; JSC 94 vs 255), a browser page (`js/index.html`, checked in headless
-  Edge), and `scripts/web-check.ts` (builds and checks it; `--browser`). 600,896 B. Left, the owner's to decide:
-  step 3, WASI behind a JS backend: WASI is 102,766 B of the runner (17%: 498,130 without it), the most it
-  could save, and one layer per WASI call; steps 2, 4, 5 not started; `-Oz` (W17's note above).
+  Edge), and `scripts/web-check.ts` (builds and checks it; `--browser`). 600,896 B. **Step 3, WASI behind a
+  backend JS supplies: intent AGREED 12-18** (owner: "I agree with the design intent and the savings noted"):
+  shape B (the rules stay in the core), first a virtual directory; scoped in
+  [design-w19-wasi-backend.md](design-w19-wasi-backend.md), its D1-D4 the owner's. WASI is 102,766 B of the
+  runner (17%), the most it could save. Steps 2, 4, 5 not started; `-Oz` (W17's note above).
   Proposed shape (2026-12-17, not decided): one engine, a separate lean build. (1) A runner crate, e.g.
   `crates/wasmrt-web`, exporting only load / instantiate / call / memory to a JS host. (2) Cargo features in
   `wasmrt-core`, which has only `std` today: the assembler (`wat.rs`, `sexpr.rs`) and `.wast` runner, about 28% of

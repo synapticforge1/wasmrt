@@ -41,11 +41,12 @@ W16 phases 2-3 (the stack loop removed), W17 P0 met, W19's levers; all checked (
 Owner, 12-17: "proceed with items 1 through 5 before we do the next release", W20 added as the sixth. Done: 1
 (W18, its two gaps 12-18), 5 (the below-floor notes), item 2 (W16 item 6, all phases, 12-18), W17 P0 (met by the
 register machine), W19's levers but step 3 (open-work.md). Left:
-1. W19 step 3 (WASI behind a JS backend; at most 103 KB of 601 KB) and steps 2, 4, 5: the owner's to decide
+1. W19 step 3: intent agreed 12-18 (design-w19-wasi-backend.md); its D1-D4 await the owner; steps 2, 4, 5 later
 2. W20 next (owner): wasmrt against wasmtime over the test files (`scripts/speed.ts`; its `--wasmtime` must
    name the real executable, not a package manager's shim), then the gaps and memory
 3. Then: a full review, release 5.2.0 (level the owner's), C71's answer. W17 P1-P6 wait on binaryang's tag (C67).
    Waiting on others: C66 and C65 (rsxtk closes), C64 (wazmrt mirrors v48-v54), H47 (wazmrt's part), C72
+4. W21, not scheduled: guest stdout buffered when not a terminal, strictly first in first out (owner, 12-18)
 
 ## Waiting on owner
 - Repository settings, owner-checked 2026-12-04: protection, access, keys, hooks, Actions (synapticforge1 only;

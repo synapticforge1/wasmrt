@@ -2,7 +2,12 @@
 
 wasmrt's reason to exist: be the engine the **`universalWasmLoader-*`** projects run on, replacing
 wasmtime. Full survey: `docs/port/07-loaders-api.md` + `docs/port/08-loader-survey-consolidated.md`.
-Loaders live at `../../GithubProjects/universalWasmLoader` (10 language loaders).
+Loaders live at `../universalWasmLoader` (10 language loaders; path corrected 2026-12-18). Read 2026-12-18: none runs on
+wasmrt yet. C, V, Zig, Py, Rust and .NET use wasmtime; Go uses wazero; the JVM uses Chicory; JS and Dart use the host's
+`WebAssembly` with their own minimal WASI shim. No loader's own code grants a guest a directory (SPEC §10's WASI is I/O only).
+🔒 **Owner, 2026-12-18: "in the future they will have the wasmrt.h instead of wasmtime."** So the wasmtime loaders
+(C, V, Zig, Py, Rust, .NET) move to `wasmrt.h`; Go (wazero) and the JVM (Chicory) were not named. W19's browser work
+must leave the native library's WASI (real folders, real console) as it is.
 
 ## 🔒 TWO consumer surfaces, not one (owner, 2026-08-11)
 
@@ -225,3 +230,25 @@ status through it, memory steady over 200 resets. 573,232 B (+11,874 for the lin
 - **Size: 600,896 B.** WASI is 102,766 B of it (498,130 with the guest's WASI unlinked): the most step 3 (a JS
   WASI backend) could save. binaryang's `wasm-opt` refuses the runner (nesting past its 256 levels); binaryen 132
   `-Oz` gives 532,036 (−11.5%), the same speed; not adopted (W17 aligns with binaryang). Steps 2-5 are the owner's.
+- **WASI through the C API vs the web runner** (owner, 12-18: "make sure that the wasi runs on the capi as fast and
+  efficiently as on the webapi"). Measured on 12-18 with one WAT guest (each export loops n times), release builds,
+  best of 7, ms. C API: static `libwasmrt_capi.a` + gcc -O2, stdout to NUL. Web: `wasmrt_web.wasm` + `wasmrt-web.mjs`.
+  | export | n | C API | Bun 1.4.5 | Deno 2.9.9 |
+  |---|---|---|---|---|
+  | `sum` (no WASI) | 1e7 | 70 | 97 | 172 |
+  | `clock_time_get` | 1e6 | 72 | 130 | 261 |
+  | `random_get` (16 B) | 1e6 | 69 | 71 | 83 |
+  | `fd_write` (8 B) | 1e6 | 376 | 295 | 803 |
+  Not like-for-like on `fd_write`: natively each call is a real OS write (std's line-buffered stdout, and the 8
+  bytes end in `\n`), while the web runner's shim only appends to a JS array. Memory was not compared.
+- **What buffering the guest's stdout would save** (owner asked, 12-18). Same guest, 1e6 × 8-byte `fd_write`, on the
+  core through a scratch Rust program (`WasiCtx` default vs `with_stdout_writer(BufWriter)` vs `capture_output`),
+  best of 7, flush counted. ns per write:
+  | stdout goes to | unbuffered (today) | 8 KiB buffer | 64 KiB buffer | in memory |
+  |---|---|---|---|---|
+  | NUL | 372 | 109 | 109 | 112 |
+  | a pipe | 1,605 | 113 | 110 | 109 |
+  | a file | 13,691 | 128 | 111 | 110 |
+  So ~110 ns is the WASI call plus the copy; the rest is one OS write per call. Only guests that issue many small
+  writes gain (a Rust guest's own std already sends one `fd_write` per line). A buffer would delay output, so it
+  must flush at exit, on a trap, at store delete and before a stdin read. Not built: an additive, opt-in C call.
