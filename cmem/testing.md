@@ -160,4 +160,10 @@ divergence rather than chasing it.
   (~8% run-to-run spread). See `bench/README.md`; engine against engine (CPU time, best and median): `scripts/speed.ts`.
 - Each feature slice adds unit tests + a hand-written `.wast` (or corpus gate) + verified zero
   regressions across all build surfaces (`cargo test` / native / wasm, + c-smoke where relevant).
+- 🆕 **Two execution paths since W16 item 6 (2026-12-18):** a function runs on the register machine
+  (`regs.rs`) when it is lowered, else on the stack loop. A change to either, or to code they share
+  (`exec_fixed`, `indirect_target`, `exec_tables_and_segments`), is tested on BOTH: `cargo test --workspace`
+  and `behaviour-s2.ts` once as is and once with `WASMRT_NO_REGS=1`, then `bun scripts/regs-diff.ts`
+  (generated modules, the two paths compared; needs `wasm-tools`). Also build without `std`
+  (`--no-default-features --target wasm32-unknown-unknown`): `46b20ea` broke it unnoticed.
 - Track binary **size** per artifact as a first-class metric (criterion (c)).

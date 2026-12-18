@@ -103,7 +103,8 @@ shared definitions, build, tests, clippy (both OSes), the two wasm32 builds, the
 publish dry run; `--release` adds the floor (`bump.ts --verify-tag`), the CHANGELOG section and the
 `release.md` entry with their Tested on lines (`release-record.ts`), and the review's result
 (`review-gate.ts`). Outside the gate, by nature: S2 (`behaviour-s2.ts`), Miri, fuzzing
-(`differential-fuzz.ts`). Vulnerability check and licence allowlist: no dependency to check (§ 5);
+(`differential-fuzz.ts`), and since W16 item 6 the two execution paths (S2 again with `WASMRT_NO_REGS=1`,
+and `regs-diff.ts`; testing.md § Method discipline). Vulnerability check and licence allowlist: no dependency to check (§ 5);
 a gate is owed the day one is added.
 
 ## 8. Items that do not apply, and why
