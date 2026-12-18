@@ -1,7 +1,7 @@
 # STATE: wasmrt
 
 Updated: 2026-12-18: toward 5.2.0 (a MINOR): C71, W18 and the spike committed (`46b20ea`); the register machine's
-phase 1 built and checked, UNCOMMITTED (2.3-2.6x vs 5.1.2), with a no_std fix to `46b20ea`
+phase 1 built and checked, committed `0a21858` (2.3-2.6x vs 5.1.2) with the no_std fix to `46b20ea`; unpushed
 
 ## Version
 - Released: 5.1.2 on 2026-12-17 (UTC); tag `v5.1.2` on `5096869`, crates.io ×3, run `50180948052`; read back as a
@@ -37,7 +37,7 @@ phase 1 built and checked, UNCOMMITTED (2.3-2.6x vs 5.1.2), with a no_std fix to
 
 ## Next
 Owner, 12-17: "proceed with items 1 through 5 before we do the next release", W20 added as the sixth. Done: 1
-(W18), 5 (the below-floor notes), item 2's spike gate and its phase 1 (12-18, UNCOMMITTED, with the no_std
+(W18), 5 (the below-floor notes), item 2's spike gate and its phase 1 (12-18, `0a21858`, unpushed, with the no_std
 fix to pushed `46b20ea`; open-work.md W16). Owner, 12-18: a new session before the wasmtime runs. Left:
 1. W20 next (owner): wasmrt against wasmtime over the test files (`scripts/speed.ts`; its `--wasmtime` must
    name the real executable, not a package manager's shim), then the gaps and memory

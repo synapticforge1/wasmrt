@@ -76,7 +76,7 @@ the review's fixes (release.md).
   after W18; the slot ops private (outside H10); on past the spike at 1.5x or better. C65 answered.
   **Phase 0 (spike) PASSED the gate, 12-17** (`a82560f`): `sum` 2.87x, `ldst` 2.29x vs 5.1.2. The stack path's
   ~12% loss to C71 H5's per-instruction check FIXED (`room!`, level with 5.1.2).
-  **Phase 1 BUILT 12-18, UNCOMMITTED** (design §8): every MVP op, floats, multi-value (`if` with parameters via
+  **Phase 1 BUILT 12-18, `0a21858`** (design §8): every MVP op, floats, multi-value (`if` with parameters via
   save slots), all loads / stores, globals, `br_table`, `call_indirect`, and one generic op (`K::Fixed`) running
   the stack loop's own code for the numeric classes, bulk memory, tables and segments (`exec_fixed`;
   `indirect_target` and `exec_tables_and_segments` moved out of `run`, shared). Both Rust workloads lower

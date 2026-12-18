@@ -1,7 +1,7 @@
 # W16 item 6 — a register machine: the scope
 
 Status (2026-12-18): phase 0 BUILT and past its gate (12-17: `sum` 2.87x, load/store 2.29x vs 5.1.2, `a82560f`);
-phase 1 BUILT, uncommitted (§8). Decided 2026-12-17 (§7). Follows
+phase 1 BUILT, `0a21858` (§8). Decided 2026-12-17 (§7). Follows
 [design-w16-interpreter-speed.md](design-w16-interpreter-speed.md) §4 item 6 and §5 (items 1-5 built: `sum` −26%,
 load/store −35%, sort + map −31%, `fib` level against 5.0.3). Facts below are from the tree at `dbc6e21`.
 
