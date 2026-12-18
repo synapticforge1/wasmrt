@@ -8,7 +8,8 @@ W16 phases 2-3 (the stack loop removed), W17 P0 met, W19's levers; all checked (
 - Released: 5.1.2 on 2026-12-17 (UTC); tag `v5.1.2` on `5096869`, crates.io ×3, run `50180948052`; read back as a
   user (`wasmrt 5.1.2 (abi 1)`); released surface `392f1b9`
 - Previous: 5.1.1 on 2026-12-17 (tag on `ef636ea`). Working branch: `main`; pushed at `8cc856e`
-  (12-17: `a82560f` C71, W18, the spike; `d359d13` the surface; 12-18: `0a21858`, `b23055b`, `5041d28`; memory after each)
+  (12-17: `a82560f` C71, W18, the spike; `d359d13` the surface; 12-18: `0a21858`, `b23055b`, `5041d28`; memory after each);
+  NOT pushed (ahead by 4): `7b71f36`, `a1c2a81` memory, `c6bb05f` W19 step 3 phase 1, `a26525e` its surface (49 new)
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -40,8 +41,7 @@ W16 phases 2-3 (the stack loop removed), W17 P0 met, W19's levers; all checked (
 ## Next
 Owner, 12-17: "proceed with items 1 through 5 before we do the next release", W20 the sixth. Done: 1 (W18, its
 gaps 12-18), 5, 2 (W16 item 6, all phases), W17 P0 (the register machine), W19's levers but step 3. Left:
-1. W19 step 3: D1-D4 decided 12-18; phase 1 (virtual directory) BUILT, uncommitted (design-w19-wasi-backend.md
-   §7); the surface (49 new, 0 gone) re-baselines in its own commit. Phases 2-4 and steps 2, 4, 5 later
+1. W19 step 3: D1-D4 decided 12-18; phase 1 (virtual directory) in `c6bb05f` (design-w19-wasi-backend.md §7); phases 2-4, steps 2, 4, 5 later
 2. W20 next (owner): wasmrt against wasmtime over the test files (`scripts/speed.ts`; its `--wasmtime` must
    name the real executable, not a package manager's shim), then the gaps and memory
 3. Then: a full review, release 5.2.0 (level the owner's), C71's answer. W17 P1-P6 wait on binaryang's tag (C67).

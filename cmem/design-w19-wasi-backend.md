@@ -3,7 +3,7 @@
 Status (2026-12-18): **intent agreed** (owner, 12-18: "I agree with the design intent and the savings noted"):
 shape B below, beginning with a virtual directory. **D1-D4 decided** (owner, 12-18: "D1: in the runner, D2: yes,
 D3: Additive, D4: Build Phase 1 before W20"): the tree is Rust's, one per runner, additive API, phase 1 before W20.
-**Phase 1 BUILT 12-18 (uncommitted)**, §7. Facts in §1-6 are from the tree at `7b71f36`.
+**Phase 1 BUILT 12-18, committed `c6bb05f`** (surface `a26525e`, 49 new, 0 gone), §7. Facts in §1-6 are from the tree at `7b71f36`.
 
 ## 1. What it is for
 
@@ -56,7 +56,7 @@ files; `web-check.ts` and the page in headless Edge; the contract's WASI rows ho
 - **D3, the public API is additive** (a parallel table; `FdEntry` unchanged), so 5.2.0 stays a MINOR (recommended).
 - **D4, order:** phase 1 before W20, or W20 first.
 
-## 7. Phase 1 as built (12-18; measured, uncommitted)
+## 7. Phase 1 as built (12-18; measured; `c6bb05f`)
 
 - **Core, `wasi/vfs.rs`:** `VirtualDir` (`Arc<Mutex<Tree>>`, so `WasiCtx` keeps Send / Sync / unwind-safe: the
   surface check shows 49 new items, 0 gone); an arena of nodes, a directory a `BTreeMap` of names; its fds in

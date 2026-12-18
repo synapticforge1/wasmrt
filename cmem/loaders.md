@@ -230,7 +230,7 @@ status through it, memory steady over 200 resets. 573,232 B (+11,874 for the lin
 - **Size: 600,896 B.** WASI is 102,766 B of it (498,130 with the guest's WASI unlinked): the most step 3 (a JS
   WASI backend) could save. binaryang's `wasm-opt` refuses the runner (nesting past its 256 levels); binaryen 132
   `-Oz` gives 532,036 (−11.5%), the same speed; not adopted (W17 aligns with binaryang). Steps 2-5 are the owner's.
-- **Files, W19 step 3 phase 1 (12-18, uncommitted):** every WASI guest gets the runner's in-memory tree as `/`
+- **Files, W19 step 3 phase 1 (12-18, `c6bb05f`):** every WASI guest gets the runner's in-memory tree as `/`
   (`wasi::vfs`; `runner.fs.put / get / text / mkdir / remove / list`; the page's drop zone). 645,881 B (+44,985);
   speed unchanged within noise. Measured and checked: design-w19-wasi-backend.md §7. The C ABI has no call for it
   yet (additive later, if a loader wants an in-memory folder); native WASI is untouched.
