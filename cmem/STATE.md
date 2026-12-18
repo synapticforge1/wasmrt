@@ -1,14 +1,14 @@
 # STATE: wasmrt
 
-Updated: 2026-12-18: toward 5.2.0 (a MINOR). Pushed through `cf0bef4` (phase 1 `0a21858`). Committed, UNPUSHED:
+Updated: 2026-12-18: toward 5.2.0 (a MINOR). Pushed through `8cc856e` (12-18, read back):
 `b23055b` (owner, 12-18: "fix the W18 gaps then fix the remaining items from W16, W17, and W19 before W20"): W18's two gaps,
 W16 phases 2-3 (the stack loop removed), W17 P0 met, W19's levers; all checked (open-work.md); `5041d28` the surface (2 new)
 
 ## Version
 - Released: 5.1.2 on 2026-12-17 (UTC); tag `v5.1.2` on `5096869`, crates.io ×3, run `50180948052`; read back as a
   user (`wasmrt 5.1.2 (abi 1)`); released surface `392f1b9`
-- Previous: 5.1.1 on 2026-12-17 (tag on `ef636ea`). Working branch: `main`; pushed at `cf0bef4`
-  (12-17: `a82560f` C71, W18, the spike; `d359d13` the surface, 20 new; 12-18: `0a21858` phase 1; memory after each)
+- Previous: 5.1.1 on 2026-12-17 (tag on `ef636ea`). Working branch: `main`; pushed at `8cc856e`
+  (12-17: `a82560f` C71, W18, the spike; `d359d13` the surface; 12-18: `0a21858`, `b23055b`, `5041d28`; memory after each)
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -41,11 +41,10 @@ W16 phases 2-3 (the stack loop removed), W17 P0 met, W19's levers; all checked (
 Owner, 12-17: "proceed with items 1 through 5 before we do the next release", W20 added as the sixth. Done: 1
 (W18, its two gaps 12-18), 5 (the below-floor notes), item 2 (W16 item 6, all phases, 12-18), W17 P0 (met by the
 register machine), W19's levers but step 3 (open-work.md). Left:
-1. Push (on the owner's word): `b23055b`, `5041d28` and the memory after them
-2. W19 step 3 (WASI behind a JS backend; at most 103 KB of 601 KB) and steps 2, 4, 5: the owner's to decide
-3. W20 next (owner): wasmrt against wasmtime over the test files (`scripts/speed.ts`; its `--wasmtime` must
+1. W19 step 3 (WASI behind a JS backend; at most 103 KB of 601 KB) and steps 2, 4, 5: the owner's to decide
+2. W20 next (owner): wasmrt against wasmtime over the test files (`scripts/speed.ts`; its `--wasmtime` must
    name the real executable, not a package manager's shim), then the gaps and memory
-4. Then: a full review, release 5.2.0 (level the owner's), C71's answer. W17 P1-P6 wait on binaryang's tag (C67).
+3. Then: a full review, release 5.2.0 (level the owner's), C71's answer. W17 P1-P6 wait on binaryang's tag (C67).
    Waiting on others: C66 and C65 (rsxtk closes), C64 (wazmrt mirrors v48-v54), H47 (wazmrt's part), C72
 
 ## Waiting on owner
