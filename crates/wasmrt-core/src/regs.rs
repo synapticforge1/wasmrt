@@ -130,6 +130,13 @@ enum K {
     /// `i32.store` / `i64.store` on memory 0 (`memory0[a + x] ← b`)
     StoreI32,
     StoreI64,
+    /// Fused pairs (W20, [`fuse`]); the op after one is skipped, and still there for a trap's offset.
+    /// `slot x_lo ← b + c` (i32), then `a ← memory0[slot x_lo + x_hi]`
+    AddLoadI32,
+    AddLoadI64,
+    /// `a ← memory0[b + x_lo]`, then `memory0[c + x_hi] ← a`
+    LoadStoreI32,
+    LoadStoreI64,
     /// `a ← global x` / `global x ← b` (the module's index)
     GlobalGet,
     GlobalSet,
@@ -729,6 +736,7 @@ pub(super) fn lower(
         }
     }
     rotate_loops(&mut lw.ops);
+    fuse(&mut lw.ops, &lw.tables, &lw.handlers);
     let n_ops = lw.ops.len() as u64;
     // Every slot an op names is in the frame, every jump lands on an op and every catch slot exists: proved here
     // once, so running never indexes past them (instantiation does not validate; a hand-built body gets here).
@@ -781,6 +789,56 @@ fn rotate_loops(ops: &mut [SOp]) {
     }
 }
 
+/// Superinstructions (W20): two adjacent ops become one when nothing jumps to the second, which stays in place
+/// (every index holds) and is skipped. Every slot the pair wrote is still written, so no liveness is needed.
+/// `add` then a load from the sum; a load then a store of the loaded value. Offsets that do not fit 32 bits
+/// (memory64) are left alone.
+fn fuse(ops: &mut [SOp], tables: &[u32], handlers: &[Handler]) {
+    let mut target = alloc::vec![false; ops.len() + 1];
+    let mut mark = |t: u32| {
+        if let Some(m) = target.get_mut(t as usize) {
+            *m = true;
+        }
+    };
+    for o in ops.iter().filter(|o| is_jump(o.k)) {
+        mark(o.c);
+    }
+    tables.iter().for_each(|&t| mark(t));
+    for h in handlers {
+        match &h.kind {
+            HKind::Table(cl) => cl.iter().for_each(|c| mark(c.2)),
+            HKind::Legacy { clauses, .. } => clauses.iter().for_each(|c| mark(c.1)),
+            HKind::Delegate(_) => {}
+        }
+    }
+    let small = |x: i64| u32::try_from(x).is_ok();
+    let mut i = 0;
+    while i + 1 < ops.len() {
+        let (p, q) = (ops[i], ops[i + 1]);
+        let fused = if target[i + 1] {
+            None
+        } else {
+            match (p.k, q.k) {
+                (K::Add32, K::LoadI32 | K::LoadI64) if q.b == p.a && small(q.x) => {
+                    let k = if q.k == K::LoadI32 { K::AddLoadI32 } else { K::AddLoadI64 };
+                    Some(SOp { k, a: q.a, b: p.b, c: p.c, x: i64::from(p.a) | (q.x << 32), ..p })
+                }
+                (K::LoadI32, K::StoreI32) | (K::LoadI64, K::StoreI64) if q.b == p.a && small(p.x) && small(q.x) => {
+                    let k = if p.k == K::LoadI32 { K::LoadStoreI32 } else { K::LoadStoreI64 };
+                    Some(SOp { k, a: p.a, b: p.b, c: q.a, x: p.x | (q.x << 32), ..p })
+                }
+                _ => None,
+            }
+        };
+        if let Some(f) = fused {
+            ops[i] = f;
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+}
+
 /// Whether an op's `c` is a jump target.
 fn is_jump(k: K) -> bool {
     matches!(
@@ -808,6 +866,8 @@ fn slot_bound(o: &SOp) -> u64 {
             one(a).max(one(b)).max(one(c))
         }
         K::Select => one(a).max(one(b)).max(one(c)).max(one(x)),
+        K::AddLoadI32 | K::AddLoadI64 => one(a).max(one(b)).max(one(c)).max(one(x & 0xffff_ffff)),
+        K::LoadStoreI32 | K::LoadStoreI64 => one(a).max(one(b)).max(one(c)),
         K::Fixed => {
             let n = o.code & 0xf;
             let mut m = if o.code >> 4 == 1 { one(a) } else { 0 };
@@ -1673,6 +1733,44 @@ pub(super) fn run(
                     let mem = store.memories.get_mut(mem0).ok_or(Trap::NoMemory)?;
                     let addr = if mem.is64 { as_i64(slots[a]) as u64 } else { u64::from(as_i32(slots[a]) as u32) };
                     *window_mut::<8>(&mut mem.bytes, addr, o.x as u64)? = as_i64(slots[b]).to_le_bytes();
+                }
+                K::AddLoadI32 => {
+                    let t = (o.x & 0xffff_ffff) as usize;
+                    slots[t] = i32_value(as_i32(slots[b]).wrapping_add(as_i32(slots[c])));
+                    // The load's own op, for a trap's offset.
+                    pc += 1;
+                    let mem = store.memories.get(mem0).ok_or(Trap::NoMemory)?;
+                    let addr = if mem.is64 { as_i64(slots[t]) as u64 } else { u64::from(as_i32(slots[t]) as u32) };
+                    slots[a] = i32_value(i32::from_le_bytes(*window::<4>(&mem.bytes, addr, (o.x as u64) >> 32)?));
+                }
+                K::LoadStoreI32 => {
+                    let mem = store.memories.get_mut(mem0).ok_or(Trap::NoMemory)?;
+                    let addr = if mem.is64 { as_i64(slots[b]) as u64 } else { u64::from(as_i32(slots[b]) as u32) };
+                    let v = *window::<4>(&mem.bytes, addr, o.x as u64 & 0xffff_ffff)?;
+                    slots[a] = i32_value(i32::from_le_bytes(v));
+                    // The store's own op, for a trap's offset.
+                    pc += 1;
+                    let to = if mem.is64 { as_i64(slots[c]) as u64 } else { u64::from(as_i32(slots[c]) as u32) };
+                    *window_mut::<4>(&mut mem.bytes, to, (o.x as u64) >> 32)? = v;
+                }
+                K::AddLoadI64 => {
+                    let t = (o.x & 0xffff_ffff) as usize;
+                    slots[t] = i32_value(as_i32(slots[b]).wrapping_add(as_i32(slots[c])));
+                    // The load's own op, for a trap's offset.
+                    pc += 1;
+                    let mem = store.memories.get(mem0).ok_or(Trap::NoMemory)?;
+                    let addr = if mem.is64 { as_i64(slots[t]) as u64 } else { u64::from(as_i32(slots[t]) as u32) };
+                    slots[a] = i64_value(i64::from_le_bytes(*window::<8>(&mem.bytes, addr, (o.x as u64) >> 32)?));
+                }
+                K::LoadStoreI64 => {
+                    let mem = store.memories.get_mut(mem0).ok_or(Trap::NoMemory)?;
+                    let addr = if mem.is64 { as_i64(slots[b]) as u64 } else { u64::from(as_i32(slots[b]) as u32) };
+                    let v = *window::<8>(&mem.bytes, addr, o.x as u64 & 0xffff_ffff)?;
+                    slots[a] = i64_value(i64::from_le_bytes(v));
+                    // The store's own op, for a trap's offset.
+                    pc += 1;
+                    let to = if mem.is64 { as_i64(slots[c]) as u64 } else { u64::from(as_i32(slots[c]) as u32) };
+                    *window_mut::<8>(&mut mem.bytes, to, (o.x as u64) >> 32)? = v;
                 }
                 // The rare and large arms run out of line (`#[cold]`), so the hot arms keep the loop to themselves.
                 K::Load => load_any(&o, &mut slots, store, data)?,
