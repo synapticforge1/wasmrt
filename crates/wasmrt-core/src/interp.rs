@@ -3084,8 +3084,10 @@ fn exec_tables_and_segments(frame: &mut Frame, ctx: &Ctx, store: &mut Pools, ins
             if di == si {
                 store.tables[di].entries.copy_within(s..s + n, d);
             } else {
-                let tmp = store.tables[si].entries[s..s + n].to_vec();
-                store.tables[di].entries[d..d + n].copy_from_slice(&tmp);
+                // Two pool entries borrowed apart, copied straight across (W20): before, a temporary copy of `n`
+                // entries, allocated infallibly (an abort where the host could not give it).
+                let (to, from) = apart(&mut store.tables, di, si);
+                to.entries[d..d + n].copy_from_slice(&from.entries[s..s + n]);
             }
         }
         _ => return Err(Trap::UnsupportedInstruction),
@@ -3644,10 +3646,23 @@ fn exec_memory_copy(frame: &mut Frame, store: &mut Pools, maps: &IndexMaps, inst
     if dst == src {
         store.memories[dst].bytes.copy_within(si..si + ni, di);
     } else {
-        let tmp = store.memories[src].bytes[si..si + ni].to_vec();
-        store.memories[dst].bytes[di..di + ni].copy_from_slice(&tmp);
+        // Straight across (W20): before, a temporary copy of up to the whole memory, allocated infallibly.
+        let (to, from) = apart(&mut store.memories, dst, src);
+        to.bytes[di..di + ni].copy_from_slice(&from.bytes[si..si + ni]);
     }
     Ok(())
+}
+
+/// Entry `to` to write and entry `from` to read, of one pool, at once: `to != from`, both in range (the callers
+/// have looked both up).
+fn apart<T>(pool: &mut [T], to: usize, from: usize) -> (&mut T, &T) {
+    if to < from {
+        let (lo, hi) = pool.split_at_mut(from);
+        (&mut lo[to], &hi[0])
+    } else {
+        let (lo, hi) = pool.split_at_mut(to);
+        (&mut hi[0], &lo[from])
+    }
 }
 
 fn exec_memory_fill(frame: &mut Frame, store: &mut Pools, maps: &IndexMaps, instr: &Instr) -> Result<()> {

@@ -56,6 +56,9 @@ pub(super) struct SOp {
     k: K,
     /// A branch back to a `loop`: spend one iteration when taken.
     back: bool,
+    /// A rotated loop test ([`rotate_loops`]): spend the iteration when NOT taken too (the `br` it replaced spent
+    /// one on every pass).
+    exit_tick: bool,
     /// The opcode byte, for the generic arithmetic and compare kinds.
     code: u8,
     a: u32,
@@ -306,7 +309,7 @@ struct NotCovered;
 type L<T> = core::result::Result<T, NotCovered>;
 
 fn op(k: K, a: u32, b: u32, c: u32, x: i64, pc: u32) -> SOp {
-    SOp { k, back: false, code: 0, a, b, c, x, pc }
+    SOp { k, back: false, exit_tick: false, code: 0, a, b, c, x, pc }
 }
 
 impl Lowering<'_> {
@@ -521,7 +524,7 @@ impl Lowering<'_> {
                         _ => K::BrCmp64Imm,
                     };
                     let code = if when_nonzero { last.code } else { invert(last.code) };
-                    Some(SOp { k, back: false, code, a: last.b, b: last.c, c: 0, x: last.x, pc: self.pc })
+                    Some(SOp { k, back: false, exit_tick: false, code, a: last.b, b: last.c, c: 0, x: last.x, pc: self.pc })
                 }
                 K::Eqz32 => Some(op(if when_nonzero { K::BrZ } else { K::BrNz }, 0, last.b, 0, 0, self.pc)),
                 _ => None,
@@ -725,6 +728,7 @@ pub(super) fn lower(
             o.b = save_base + (o.b & !SAVE);
         }
     }
+    rotate_loops(&mut lw.ops);
     let n_ops = lw.ops.len() as u64;
     // Every slot an op names is in the frame, every jump lands on an op and every catch slot exists: proved here
     // once, so running never indexes past them (instantiation does not validate; a hand-built body gets here).
@@ -750,6 +754,31 @@ pub(super) fn lower(
         sites: lw.sites.into_boxed_slice(),
         n_caught: lw.n_caught,
     })
+}
+
+/// Loop rotation (W20): a `br` back to a loop whose first op is its exit test, `br_if $out (cond)`, with the exit
+/// landing just after the `br`, becomes that test inverted, jumping into the body and falling through to the exit.
+/// One dispatch fewer per iteration. Ops are rewritten in place, never moved, so every index (jumps, handlers,
+/// sites) still holds; the `pc` stays the `br`'s, and the iteration is spent on both outcomes, as the `br` spent
+/// it on every pass. A jump elsewhere into the old `br` still means "test, then body or exit".
+fn rotate_loops(ops: &mut [SOp]) {
+    for i in 0..ops.len() {
+        let o = ops[i];
+        if o.k != K::Br || !o.back {
+            continue;
+        }
+        let Some(&t) = ops.get(o.c as usize) else { continue };
+        if t.back || t.c as usize != i + 1 {
+            continue;
+        }
+        let (k, code) = match t.k {
+            K::BrNz => (K::BrZ, t.code),
+            K::BrZ => (K::BrNz, t.code),
+            K::BrCmp32 | K::BrCmp32Imm | K::BrCmp64 | K::BrCmp64Imm => (t.k, invert(t.code)),
+            _ => continue,
+        };
+        ops[i] = SOp { k, back: true, exit_tick: true, code, c: o.c + 1, pc: o.pc, ..t };
+    }
 }
 
 /// Whether an op's `c` is a jump target.
@@ -1541,6 +1570,8 @@ pub(super) fn run(
     let ops = &lw.ops[..];
     let ctx = Ctx { module: &data.module, maps: &data.maps, code, host_funcs, inst };
     let mut pc = 0usize;
+    // Memory 0's store slot, looked up once (W20): the instance's maps do not change while it runs.
+    let mem0 = data.maps.mem(0);
     // The generic op's operand stack, made at its first use (most bodies never need one), its room reserved
     // fallibly (C71, H5); `exec_fixed` pops before it pushes, so it never grows.
     let mut scratch: Option<Frame> = None;
@@ -1593,6 +1624,9 @@ pub(super) fn run(
                         pc = c;
                         continue;
                     }
+                    if o.exit_tick {
+                        store.tick()?;
+                    }
                 }
                 K::BrCmp32 | K::BrCmp32Imm => {
                     let rhs = if o.k == K::BrCmp32 { as_i32(slots[b]) } else { o.x as i32 };
@@ -1602,6 +1636,9 @@ pub(super) fn run(
                         }
                         pc = c;
                         continue;
+                    }
+                    if o.exit_tick {
+                        store.tick()?;
                     }
                 }
                 K::BrCmp64 | K::BrCmp64Imm => {
@@ -1613,34 +1650,29 @@ pub(super) fn run(
                         pc = c;
                         continue;
                     }
+                    if o.exit_tick {
+                        store.tick()?;
+                    }
                 }
                 K::LoadI32 => {
-                    let mem = store.memories.get(data.maps.mem(0)).ok_or(Trap::NoMemory)?;
+                    let mem = store.memories.get(mem0).ok_or(Trap::NoMemory)?;
                     let addr = if mem.is64 { as_i64(slots[b]) as u64 } else { u64::from(as_i32(slots[b]) as u32) };
-                    let at = mem_at(addr, o.x as u64, 4, mem.bytes.len())?;
-                    let mut w = [0u8; 4];
-                    w.copy_from_slice(&mem.bytes[at..at + 4]);
-                    slots[a] = i32_value(i32::from_le_bytes(w));
+                    slots[a] = i32_value(i32::from_le_bytes(*window::<4>(&mem.bytes, addr, o.x as u64)?));
                 }
                 K::LoadI64 => {
-                    let mem = store.memories.get(data.maps.mem(0)).ok_or(Trap::NoMemory)?;
+                    let mem = store.memories.get(mem0).ok_or(Trap::NoMemory)?;
                     let addr = if mem.is64 { as_i64(slots[b]) as u64 } else { u64::from(as_i32(slots[b]) as u32) };
-                    let at = mem_at(addr, o.x as u64, 8, mem.bytes.len())?;
-                    let mut w = [0u8; 8];
-                    w.copy_from_slice(&mem.bytes[at..at + 8]);
-                    slots[a] = i64_value(i64::from_le_bytes(w));
+                    slots[a] = i64_value(i64::from_le_bytes(*window::<8>(&mem.bytes, addr, o.x as u64)?));
                 }
                 K::StoreI32 => {
-                    let mem = store.memories.get_mut(data.maps.mem(0)).ok_or(Trap::NoMemory)?;
+                    let mem = store.memories.get_mut(mem0).ok_or(Trap::NoMemory)?;
                     let addr = if mem.is64 { as_i64(slots[a]) as u64 } else { u64::from(as_i32(slots[a]) as u32) };
-                    let at = mem_at(addr, o.x as u64, 4, mem.bytes.len())?;
-                    mem.bytes[at..at + 4].copy_from_slice(&as_i32(slots[b]).to_le_bytes());
+                    *window_mut::<4>(&mut mem.bytes, addr, o.x as u64)? = as_i32(slots[b]).to_le_bytes();
                 }
                 K::StoreI64 => {
-                    let mem = store.memories.get_mut(data.maps.mem(0)).ok_or(Trap::NoMemory)?;
+                    let mem = store.memories.get_mut(mem0).ok_or(Trap::NoMemory)?;
                     let addr = if mem.is64 { as_i64(slots[a]) as u64 } else { u64::from(as_i32(slots[a]) as u32) };
-                    let at = mem_at(addr, o.x as u64, 8, mem.bytes.len())?;
-                    mem.bytes[at..at + 8].copy_from_slice(&as_i64(slots[b]).to_le_bytes());
+                    *window_mut::<8>(&mut mem.bytes, addr, o.x as u64)? = as_i64(slots[b]).to_le_bytes();
                 }
                 // The rare and large arms run out of line (`#[cold]`), so the hot arms keep the loop to themselves.
                 K::Load => load_any(&o, &mut slots, store, data)?,
@@ -1683,12 +1715,10 @@ pub(super) fn run(
                     }
                 }
                 K::Return => {
-                    let mut out = store.take_values();
-                    if out.try_reserve(c).is_err() {
-                        return Err(Trap::CallStackExhausted);
-                    }
-                    out.extend_from_slice(&slots[b..b + c]);
-                    return Ok(out);
+                    // The frame's own vector carries the results back (W20): no second vector, no allocation.
+                    slots.copy_within(b..b + c, 0);
+                    slots.truncate(c);
+                    return Ok(core::mem::take(&mut slots));
                 }
                 K::Unreachable => return Err(Trap::Unreachable),
                 K::BrNull | K::BrNonNull => {
@@ -1724,8 +1754,33 @@ pub(super) fn run(
         }
     })();
     *pc_out = pc;
-    store.give_values(slots);
+    // Empty when a `Return` handed the frame's vector over as the results.
+    if slots.capacity() != 0 {
+        store.give_values(slots);
+    }
     r
+}
+
+/// The `N` bytes at `addr + off`, or the bounds trap (W20: one checked sum and one range check, where
+/// `mem_at` and then the slice checked twice). Out of bounds exactly when `mem_at` says so: the sum overflows, or
+/// the access runs past the end.
+#[inline(always)]
+fn window<const N: usize>(bytes: &[u8], addr: u64, off: u64) -> Result<&[u8; N]> {
+    addr.checked_add(off)
+        .and_then(|ea| usize::try_from(ea).ok())
+        .and_then(|i| bytes.get(i..))
+        .and_then(<[u8]>::first_chunk::<N>)
+        .ok_or(Trap::MemoryOutOfBounds)
+}
+
+/// [`window`], to write.
+#[inline(always)]
+fn window_mut<const N: usize>(bytes: &mut [u8], addr: u64, off: u64) -> Result<&mut [u8; N]> {
+    addr.checked_add(off)
+        .and_then(|ea| usize::try_from(ea).ok())
+        .and_then(|i| bytes.get_mut(i..))
+        .and_then(<[u8]>::first_chunk_mut::<N>)
+        .ok_or(Trap::MemoryOutOfBounds)
 }
 
 /// `K::Load`: any load, on any memory, by its opcode.

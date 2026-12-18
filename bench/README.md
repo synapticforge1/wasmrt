@@ -126,5 +126,8 @@ bun scripts/speed.ts --engine new=<wasmrt> --engine old=<another wasmrt> [--wasm
 
 Each workload (`sum.wat`, `loadstore.wat`, `fib.wat`, and the Rust `fib.rs` and `work.rs`, built for
 `wasm32-wasip1`) runs on every engine, alternating, for the given rounds; the script checks each run's output and
-reports process CPU time (best and median) and peak memory. `--wasmtime` runs the `wasmtime` on PATH; when that is a
-package manager's shim, its own process is timed too (W20 changes this). The register machine's gate (W16 item 6) was measured this way.
+reports process CPU time (best and median) and peak memory. `--wasmtime` runs the `wasmtime` on PATH, a package
+manager's shim (scoop's `.shim` file) resolved to the program it names so the shim is not timed with it;
+`--wasmtime-path <exe>` names one. ⚠️ On Windows CPU time comes in ~15.6 ms ticks: a workload of a few ticks says
+little, and wasmtime's compiled loops finish in one or two. The register machine's gate (W16 item 6) and W20 were
+measured this way.

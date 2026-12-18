@@ -32,7 +32,31 @@ const SPIN: &str = r#"(module
         (br_if $done (i32.ge_s (local.get $i) (local.get 0)))
         (local.set $i (i32.add (local.get $i) (i32.const 1)))
         (br $l)))
+      (local.get $i))
+    (func (export "count_nz") (param i32) (result i32)
+      (local $i i32)
+      (block $done (loop $l
+        (br_if $done (local.get 0))
+        (local.set $i (i32.add (local.get $i) (i32.const 1)))
+        (local.set 0 (i32.ge_s (local.get $i) (i32.const 100)))
+        (br $l)))
       (local.get $i)))"#;
+
+/// 🔒 The count is EXACT at the boundary: 100 iterations spend exactly 100 (W20). The register machine rotates
+/// these loops (the `br` back becomes the exit test, inverted, and spends the iteration on both outcomes); a
+/// rotation that spent it only when the loop went round would spend 99 on 100 iterations and pass a budget of 99.
+/// Both shapes it rotates: a compare-and-branch test and a plain `br_if` on a value. Measured with the CLI
+/// (`--max-iterations`) before rotation and after, 2026-12-18: 99 traps, 100 finishes, on both.
+#[test]
+fn the_count_is_exact_at_the_boundary() {
+    for f in ["count", "count_nz"] {
+        let arg = if f == "count" { 100 } else { 0 };
+        let mut at = with_budget(SPIN, 100);
+        assert_eq!(at.invoke(f, &[i32_value(arg)]), Ok(std::vec![i32_value(100)]), "{f}: a budget of 100");
+        let mut under = with_budget(SPIN, 99);
+        assert_eq!(under.invoke(f, &[i32_value(arg)]), Err(Trap::IterationLimitExceeded { limit: 99 }), "{f}: 99");
+    }
+}
 
 /// A loop that never exits is stopped, and the trap names the ceiling it hit.
 #[test]
@@ -64,7 +88,8 @@ fn an_endless_tail_call_chain_traps_on_the_same_budget() {
 /// must agree on. A run just under the ceiling finishes; one just over it traps.
 #[test]
 fn the_unit_is_one_back_edge_per_iteration() {
-    // 100 iterations => 100 back-edges, plus the one that exits the loop.
+    // 100 iterations => 100 back-edges; the `br_if` that leaves the loop is not one (the exact
+    // boundary: `the_count_is_exact_at_the_boundary`).
     let mut ok = with_budget(SPIN, 200);
     assert_eq!(ok.invoke("count", &[i32_value(100)]), Ok(std::vec![i32_value(100)]));
 

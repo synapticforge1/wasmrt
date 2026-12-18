@@ -4,9 +4,10 @@
 // frequency and background load is judged by the minimum, never one run).
 //
 //   bun scripts/speed.ts --engine new=<wasmrt> --engine old=<another wasmrt> [--wasmtime]
-//                        [--rounds 9] [--only sum,fib] [--json out.json]
+//                        [--wasmtime-path P] [--rounds 9] [--only sum,fib] [--json out.json]
 //
-// An engine is `name=path` to a wasmrt CLI, or `--wasmtime` (the `wasmtime` on PATH, `-C cache=n`). The workloads
+// An engine is `name=path` to a wasmrt CLI, or `--wasmtime` (the `wasmtime` on PATH, a package manager's shim
+// resolved to the program it names; `--wasmtime-path` names one; run with `-C cache=n`). The workloads
 // are bench/workloads/: the .wat ones are assembled by the first wasmrt engine (`wasmrt wat`), the .rs ones are
 // built for wasm32-wasip1 at opt-level 3 by the pinned toolchain into a scratch directory. Every run's output is
 // compared with the workload's expected output, so a fast wrong answer is a failure, not a result.
@@ -15,7 +16,7 @@
 // there); elsewhere from Bun's `resourceUsage`. Wall time is not reported: it is noise on this kind of machine.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -51,7 +52,26 @@ const engines: Engine[] = argList("--engine").map((s) => {
   if (eq < 1) throw new Error(`--engine ${s}: expected name=path`);
   return { name: s.slice(0, eq), kind: "wasmrt", path: s.slice(eq + 1) };
 });
-if (flag("--wasmtime")) engines.push({ name: "wasmtime", kind: "wasmtime", path: "wasmtime" });
+/**
+ * The wasmtime executable to time: `--wasmtime-path P` if given, else the `wasmtime` on PATH. A package manager's
+ * shim (scoop's `wasmtime.exe` beside a `wasmtime.shim` naming the real program) is resolved to its target, so the
+ * shim's own process is not timed with the engine (W20).
+ */
+function wasmtimePath(): string {
+  const given = argList("--wasmtime-path")[0];
+  const found = given ?? Bun.which("wasmtime");
+  if (!found) throw new Error("--wasmtime: no wasmtime on PATH; give --wasmtime-path");
+  const shim = found.replace(/(\.exe)?$/i, ".shim");
+  if (existsSync(shim)) {
+    const m = /^\s*path\s*=\s*"?([^"\r\n]+)"?/m.exec(readFileSync(shim, "utf8"));
+    if (!m || !existsSync(m[1])) throw new Error(`${shim}: no target program named in it`);
+    return m[1];
+  }
+  return found;
+}
+if (flag("--wasmtime") || argList("--wasmtime-path").length) {
+  engines.push({ name: "wasmtime", kind: "wasmtime", path: wasmtimePath() });
+}
 if (engines.length === 0) throw new Error("no engine: give --engine name=path and/or --wasmtime");
 const rounds = Number(argList("--rounds")[0] ?? "9");
 const only = argList("--only")[0]?.split(",");
@@ -146,7 +166,8 @@ for (const w of WORKLOADS) {
   const base = results[w.name][engines[0].name].min;
   const row = engines.map((e) => {
     const x = results[w.name][e.name];
-    const ratio = e === engines[0] ? "" : ` (${(x.min / base).toFixed(2)}x)`;
+    // Windows reports CPU time in ~15.6 ms ticks: a run under one tick reads 0, and no ratio is drawn from it.
+    const ratio = e === engines[0] ? "" : base > 0 ? ` (${(x.min / base).toFixed(2)}x)` : " (n/a: under one clock tick)";
     return `${e.name} ${x.min} ms min / ${x.median} med, ${x.peakKiB} KiB${ratio}`;
   });
   console.log(`${w.name.padEnd(14)} ${row.join(" | ")}`);
