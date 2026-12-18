@@ -1,10 +1,10 @@
-//! Execution: instantiate a validated module and run its functions with a switch-dispatched
-//! interpreter over the `opcode` IR (Option A — see `cmem/architecture.md`).
+//! Execution: instantiate a validated module and run its functions on the register machine
+//! (`regs.rs`, W16 item 6), which lowers each body from the `opcode` IR at its first call
+//! (see `cmem/architecture.md`).
 //!
-//! Ported from wazmrt `src/interp.zig` (T5). Values are untyped `u64` slots — validation has
-//! proven the types, so the stack carries raw bits and each opcode reinterprets. Control flow
-//! uses a per-call label stack + a branch-target table precomputed once per function (matching
-//! `end`/`else` for every `block`/`loop`/`if`).
+//! Ported from wazmrt `src/interp.zig` (T5) as a stack machine; its stack loop was replaced by
+//! the register machine in 5.2.0. Values are untyped slots — validation has proven the types,
+//! so a slot carries raw bits and each opcode reinterprets.
 //!
 //! **Scope this release (v0.6.0): integer compute.** i32/i64 arithmetic/comparison/bitwise,
 //! structured control flow, direct `call` (incl. recursion), locals, globals, and constants —
@@ -26,11 +26,11 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::module::{CompKind, CompType, Module, StorageType};
-use crate::opcode::{BlockType, Catch, CatchKind, HeapType, Imm, Instr, Op, RefType};
+use crate::opcode::{HeapType, Imm, Instr, Op, RefType};
 use crate::reader::Reader;
 use crate::types::{DecodeError, RefHeap};
 
-// W16 item 6, phase 0: the register machine for the functions it covers (`regs.rs`).
+// W16 item 6: the register machine, which runs every function (`regs.rs`).
 #[path = "regs.rs"]
 mod regs;
 
@@ -448,22 +448,6 @@ struct Exception {
     values: Vec<Value>,
 }
 
-/// One inline handler of a legacy `try`. `tag == None` is `catch_all`; `handler_pc` is the
-/// first instruction after the `catch`.
-#[derive(Clone, Copy)]
-struct LegacyCatch {
-    tag: Option<u32>,
-    handler_pc: usize,
-}
-
-/// The catch handlers (and optional `delegate` label) of a legacy `try`, precomputed per
-/// `try` instruction so unwinding can find them without rescanning the body.
-#[derive(Clone, Default)]
-struct LegacyTry {
-    handlers: Vec<LegacyCatch>,
-    delegate: Option<u32>,
-}
-
 /// Shared linear memory. `bytes` is `alloc_zeroed`-backed (demand-zero pages on mainstream
 /// OSes), so a large declared minimum costs address space, not resident memory.
 pub struct Memory {
@@ -588,7 +572,7 @@ struct Pools {
     /// Is a guest already running? Set at the outermost entry only, so a host callback that calls
     /// back in **inherits** the remaining budget instead of refilling it.
     in_guest: bool,
-    /// Bytes held by the guest frames that are waiting on a call: each one's locals, operand stack and labels, and
+    /// Bytes held by the guest frames that are waiting on a call: each one's slots (locals and operand stack), and
     /// the arguments it passed (letter C66, H2; contract v50). Charged by [`Pools::charge_frame`] at a wasm call
     /// and released when it returns, so it is 0 between invocations.
     stack_bytes: usize,
@@ -668,12 +652,11 @@ struct Pools {
     /// call whether or not anything ever traps, and calls are hot. This costs nothing until something
     /// actually goes wrong. Also placed last, for the reason above.
     backtrace: Vec<TrapFrame>,
-    /// Spare vectors for call frames — locals, value stacks, arguments, results — and their label stacks,
-    /// reused call after call: a call allocated eight times (efficiency review F1, 2026-11-24: 474 ns a call
-    /// measured; ≥ 2.5× with reuse). Bounded in number and in each one's capacity, so a deep recursion or a
-    /// huge frame does not keep its memory. Placed last, with the other fields not read per instruction.
+    /// Spare vectors for call frames — slots, arguments, results — reused call after call: a call allocated
+    /// eight times (efficiency review F1, 2026-11-24: 474 ns a call measured; ≥ 2.5× with reuse). Bounded in
+    /// number and in each one's capacity, so a deep recursion or a huge frame does not keep its memory. Placed
+    /// last, with the other fields not read per instruction.
     spare_values: Vec<Vec<Value>>,
-    spare_labels: Vec<Vec<Label>>,
 }
 
 /// The memory and table slots one instantiation defined — the unit [`ResourceLimits::max_memory_bytes`]
@@ -715,13 +698,11 @@ impl Pools {
         *total = total.saturating_sub(old).saturating_add(new);
     }
 
-    /// At most this many spares of each kind are kept…
+    /// At most this many spares are kept…
     const SPARE_MAX: usize = 256;
-    /// …and no value vector with more capacity than this: 4,096 values (16 B each) = 64 KiB…
+    /// …and none with more capacity than this: 4,096 values (16 B each) = 64 KiB. So a store keeps at most
+    /// 16 MiB of spares.
     const SPARE_CAP: usize = 4096;
-    /// …nor a label vector past 1,024 labels (≤ 64 B each) = 64 KiB. So a store keeps at most ~32 MiB of spares in all
-    /// (re-review N2, 2026-11-24: one count for both allowed ~16 MiB of values plus ~60 MiB of labels).
-    const SPARE_LABEL_CAP: usize = 1024;
 
     /// An empty value vector, reused if one is spare.
     #[inline]
@@ -735,21 +716,6 @@ impl Pools {
         if self.spare_values.len() < Self::SPARE_MAX && v.capacity() <= Self::SPARE_CAP {
             v.clear();
             self.spare_values.push(v);
-        }
-    }
-
-    /// An empty label vector, reused if one is spare.
-    #[inline]
-    fn take_labels(&mut self) -> Vec<Label> {
-        self.spare_labels.pop().unwrap_or_default()
-    }
-
-    /// Give a label vector back for reuse.
-    #[inline]
-    fn give_labels(&mut self, mut v: Vec<Label>) {
-        if self.spare_labels.len() < Self::SPARE_MAX && v.capacity() <= Self::SPARE_LABEL_CAP {
-            v.clear();
-            self.spare_labels.push(v);
         }
     }
 
@@ -767,14 +733,6 @@ impl Pools {
         }
         self.stack_bytes = total;
         Ok(())
-    }
-
-    /// Give a finished frame's three vectors back.
-    #[inline]
-    fn recycle(&mut self, frame: Frame<'_>) {
-        self.give_values(frame.locals);
-        self.give_values(frame.vstack);
-        self.give_labels(frame.labels);
     }
 
     /// Spend one iteration. Called on a **loop back-edge** and on a **tail-call hop** — the two
@@ -989,10 +947,6 @@ pub type Result<T> = core::result::Result<T, Trap>;
 /// Slim, because there is one per defined function (W5, item 5: 184 B with a clone of its `FuncType`,
 /// of which only the result count was read): counts as `u32`, tables as boxed slices.
 struct FuncBody {
-    /// How many results the function returns (its type's; the type itself is the module's).
-    n_results: u32,
-    /// params + declared locals (one `u64` slot each — no v128 in this slice).
-    num_locals: u32,
     /// Indices of declared locals whose default value is `ref.null`, not zero (§4.4.5: a local's
     /// default is `t.default`, and a reference type's is null).
     ///
@@ -1006,7 +960,7 @@ struct FuncBody {
     /// hot path keeps its `vec![0; n]` and pays one length check. Non-null reference locals are not
     /// defaultable at all, so the validator has already refused those.
     null_locals: Box<[u32]>,
-    /// The body's instructions and control-flow tables, made on the function's FIRST call and kept for
+    /// The body's instructions and their lowering, made on the function's FIRST call and kept for
     /// the instance's life (4.0.0, W5 item 9: a function that never runs costs its bytes, not ~40 B an
     /// instruction). A `OnceCell`: frames borrow it through `&InstanceData` while other frames run, and
     /// once set it never changes. `Store` and `Instance` were already `!Sync`, so this costs no auto trait.
@@ -1016,37 +970,19 @@ struct FuncBody {
     body_offset: u32,
 }
 
-/// A body ready to run: [`FuncBody::decoded`], made by [`Decoded::of`] on the function's first call.
+/// A body ready to run: [`FuncBody::decoded`], made by [`Decoded::first_call`] on the function's first call.
 struct Decoded {
     /// The body's instructions, decoded again from [`crate::module::Code::body`]. Held here, per
     /// instance, since the module keeps bytes only (before 4.0.0 every instance borrowed the module's).
     ir: Box<[Instr]>,
-    /// For each `block`/`loop`/`if`/`else` index: the matching `end` index. `u32`: a body's instruction
-    /// count is bounded by the function-size limit (efficiency review, 2026-11-24: `usize` cost 8 B more per
-    /// instruction).
-    end_of: Box<[u32]>,
-    /// For each `if` index: the `else` index, or `ir.len()` if none.
-    else_of: Box<[u32]>,
-    /// The legacy `try`s (EH, legacy encoding), by their index, ascending: each one's inline catch handlers
-    /// and optional `delegate` label. SPARSE — a dense per-instruction `Option` cost 32 B for every
-    /// instruction to describe the rare `try` (efficiency review); looked up only when a throw unwinds.
-    try_info: Box<[(u32, LegacyTry)]>,
-    /// W16 item 5, the SUPERINSTRUCTIONS: for each instruction, 0, or — on a `local.get` that starts a fusable
-    /// pattern — the pattern ([`FUSED_BIN`], [`FUSED_BIN_SET`], [`FUSED_BIN_BR_IF`]); see [`fuse`]. A side table,
-    /// one byte an instruction, because `Op` is the shared definitions' (H10: every variant is a D1 instruction)
-    /// and `Instr` is public.
-    fused: Box<[u8]>,
-    /// W16 item 6 (phase 0): the body lowered to slot ops, when [`regs::lower`] covers it; it then runs on
-    /// [`regs::run`] instead of [`run`].
-    lowered: Option<Box<regs::Lowered>>,
+    /// The body lowered to slot ops for [`regs::run`] (W16 item 6), which reads `ir` only for a generic op's
+    /// instruction and a trap's offset. Boxed, so a function never called (its `decoded` empty) costs a pointer.
+    lowered: Box<regs::Lowered>,
 }
 
-/// Lower defined function `defined` for the register machine (W16 item 6), or `None` when phase 0 does not
-/// cover it. Off with `WASMRT_NO_REGS` set, so the spike can be timed against the stack machine in one build.
+/// Lower defined function `defined` for the register machine (W16 item 6). `None` only for a body validation
+/// would refuse (an unvalidated, hand-built module): [`Decoded::first_call`] traps on it.
 fn lower_body(ir: &[Instr], module: &Module, defined: usize, code: &crate::module::Code, arity: &[(u32, u32)]) -> Option<regs::Lowered> {
-    if regs_disabled() {
-        return None;
-    }
     let ty = module.func_sig_ref(*module.functions.get(defined)?)?;
     let mut types = Vec::new();
     types.extend_from_slice(&ty.params);
@@ -1060,19 +996,6 @@ fn lower_body(ir: &[Instr], module: &Module, defined: usize, code: &crate::modul
     regs::lower(ir, module, arity, &types, &ty.results)
 }
 
-/// The register machine's switch: set `WASMRT_NO_REGS` to run every function on the stack machine (read once),
-/// so the two can be timed and tested against each other in one build. Without `std` (the freestanding build)
-/// there is no environment, and the register machine is always on.
-#[cfg(feature = "std")]
-fn regs_disabled() -> bool {
-    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *OFF.get_or_init(|| std::env::var_os("WASMRT_NO_REGS").is_some())
-}
-#[cfg(not(feature = "std"))]
-fn regs_disabled() -> bool {
-    false
-}
-
 impl Decoded {
     /// The first call's path: decode defined function `defined` and keep it in `body`. Out of line and
     /// cold, so the decoder stays out of `call_function`, which every call runs.
@@ -1080,27 +1003,13 @@ impl Decoded {
     #[inline(never)]
     fn first_call<'a>(body: &'a FuncBody, module: &Module, defined: usize, arity: &[(u32, u32)]) -> Result<&'a Decoded> {
         let code = module.code.get(defined).ok_or(Trap::UndefinedFunc)?;
-        let mut d = Decoded::of(code)?;
-        d.lowered = lower_body(&d.ir, module, defined, code, arity).map(Box::new);
-        Ok(body.decoded.get_or_init(|| d))
-    }
-
-    /// Decode `code`'s body and match its control flow. Neither step can fail for a body that was
-    /// loaded through `module::decode` or `Parsed::validate` (both read every body in full); a
-    /// hand-built one that fails traps here, on its call — where the control-flow tables of an
-    /// unvalidated body already trapped before 4.0.0, at instantiation.
-    fn of(code: &crate::module::Code) -> Result<Decoded> {
+        // Neither step can fail for a body loaded through `module::decode` or `Parsed::validate` (both read and
+        // check every body in full). A hand-built body that fails traps here, on its call: one that does not
+        // decode as "unbalanced control" (as before 5.2.0), one the lowering refuses (a stack it would underflow,
+        // a local or label out of range, a type that does not fit) as "unsupported instruction".
         let ir = code.decode_ir().map_err(|_| Trap::UnbalancedControl)?;
-        let cf = precompute_control_flow(&ir)?;
-        let fused = fuse(&ir);
-        Ok(Decoded {
-            ir: ir.into_boxed_slice(),
-            end_of: cf.end_of.into_boxed_slice(),
-            else_of: cf.else_of.into_boxed_slice(),
-            try_info: cf.try_info.into_boxed_slice(),
-            fused,
-            lowered: None,
-        })
+        let lowered = Box::new(lower_body(&ir, module, defined, code, arity).ok_or(Trap::UnsupportedInstruction)?);
+        Ok(body.decoded.get_or_init(|| Decoded { ir: ir.into_boxed_slice(), lowered }))
     }
 }
 
@@ -1763,8 +1672,6 @@ pub struct Instance {
 /// separately as `&mut` so a recursive `call` reborrows it cleanly.
 struct Ctx<'a> {
     module: &'a Module,
-    /// This instance's [`InstanceData::arity`].
-    arity: &'a [(u32, u32)],
     /// Where this instance's index spaces live in the shared store pools.
     maps: &'a IndexMaps,
     /// Every instance's code, so a `call` into an imported wasm function can reach the
@@ -2445,8 +2352,6 @@ impl Store {
             let type_index = module.functions[k];
             let ty = module.func_sig_ref(type_index).ok_or(Trap::UndefinedFunc)?;
             let code = &module.code[k];
-            // (validation holds params + locals to 50,000)
-            let num_locals = u32::try_from(ty.params.len() as u64 + code.local_count()).unwrap_or(u32::MAX);
             // Declared locals follow the parameters in the index space.
             let mut null_locals = Vec::new();
             let mut li = ty.params.len() as u32;
@@ -2457,10 +2362,8 @@ impl Store {
                 li += l.count;
             }
             let body_offset = code.body_offset;
-            // Instructions and control-flow tables are made on the first call (`Decoded::of`).
+            // Instructions and their lowering are made on the first call (`Decoded::first_call`).
             func_bodies.push(FuncBody {
-                n_results: ty.results.len() as u32,
-                num_locals,
                 null_locals: null_locals.into_boxed_slice(),
                 decoded: core::cell::OnceCell::new(),
                 body_offset,
@@ -2744,187 +2647,21 @@ impl Store {
     }
 }
 
-/// The per-body control-flow tables computed once at instantiation (see
-/// [`precompute_control_flow`]), each indexed by instruction pc.
-struct ControlFlow {
-    end_of: Vec<u32>,
-    else_of: Vec<u32>,
-    try_info: Vec<(u32, LegacyTry)>,
-}
-
-/// Match every `block`/`loop`/`if`/`try`/`try_table` with its `end`, every `if` with its
-/// `else`, and collect each legacy `try`'s inline `catch`/`catch_all` handlers.
-///
-/// The handler collection rides the same opener stack: when a `catch` is reached, the top
-/// opener is always its enclosing `try` (the body's nested blocks are balanced before the
-/// first `catch`). At the `try`'s `end` we also point `end_of` at that `end` for every one of
-/// its `catch` instructions, so a body — or a handler — that completes normally skips the
-/// remaining handlers instead of falling into them.
-fn precompute_control_flow(ir: &[Instr]) -> Result<ControlFlow> {
-    let mut end_of = vec![0usize; ir.len()];
-    let mut else_of = vec![ir.len(); ir.len()]; // sentinel = "no else"
-    let mut try_info: Vec<Option<LegacyTry>> = vec![None; ir.len()];
-    let mut stack: Vec<usize> = Vec::new();
-    // Parallel to `stack`: the handlers collected so far, and the pcs of their `catch`
-    // instructions (so `end_of` can be back-filled at the `end`).
-    let mut handlers: Vec<Vec<LegacyCatch>> = Vec::new();
-    let mut catch_pcs: Vec<Vec<usize>> = Vec::new();
-    for (i, instr) in ir.iter().enumerate() {
-        match instr.op {
-            Op::Block | Op::Loop | Op::If | Op::TryTable | Op::TryLegacy => {
-                stack.push(i);
-                handlers.push(Vec::new());
-                catch_pcs.push(Vec::new());
-            }
-            Op::Else => {
-                let &opener = stack.last().ok_or(Trap::UnbalancedControl)?;
-                else_of[opener] = i;
-            }
-            Op::CatchLegacy | Op::CatchAll => {
-                let top = handlers.last_mut().ok_or(Trap::UnbalancedControl)?; // bare catch
-                top.push(LegacyCatch {
-                    tag: if instr.op == Op::CatchLegacy {
-                        Some(tag_imm(instr)?)
-                    } else {
-                        None
-                    },
-                    handler_pc: i + 1,
-                });
-                catch_pcs
-                    .last_mut()
-                    .ok_or(Trap::UnbalancedControl)?
-                    .push(i);
-            }
-            Op::Delegate => {
-                // `delegate` terminates its `try` in place of an `end`.
-                let opener = stack.pop().ok_or(Trap::UnbalancedControl)?; // bare delegate
-                handlers.pop();
-                catch_pcs.pop();
-                end_of[opener] = i;
-                try_info[opener] = Some(LegacyTry {
-                    handlers: Vec::new(),
-                    delegate: Some(label_imm(instr)?),
-                });
-            }
-            Op::End => {
-                if let Some(opener) = stack.pop() {
-                    let hs = handlers.pop().unwrap_or_default();
-                    let cps = catch_pcs.pop().unwrap_or_default();
-                    end_of[opener] = i;
-                    if else_of[opener] != ir.len() {
-                        end_of[else_of[opener]] = i;
-                    }
-                    if ir[opener].op == Op::TryLegacy {
-                        for cp in cps {
-                            end_of[cp] = i; // a catch reached by normal flow skips to the end
-                        }
-                        try_info[opener] = Some(LegacyTry {
-                            handlers: hs,
-                            delegate: None,
-                        });
-                    }
-                }
-                // else: the function's implicit final `end`.
-            }
-            _ => {}
-        }
-    }
-    // Narrowed once here: every index is below the function-size limit, far below 2^32.
-    let narrow = |v: Vec<usize>| v.into_iter().map(|x| u32::try_from(x).unwrap_or(u32::MAX)).collect();
-    let mut sparse: Vec<(u32, LegacyTry)> = try_info
-        .into_iter()
-        .enumerate()
-        .filter_map(|(pc, t)| t.map(|t| (u32::try_from(pc).unwrap_or(u32::MAX), t)))
-        .collect();
-    sparse.shrink_to_fit();
-    Ok(ControlFlow {
-        end_of: narrow(end_of),
-        else_of: narrow(else_of),
-        try_info: sparse,
-    })
-}
-
-/// A control label on a frame's label stack.
-///
-/// The EH fields identify the construct by its **pc** rather than borrowing its immediate:
-/// the catch clauses live in `body.ir[try_pc]` and the legacy handlers in
-/// `body.try_info[try_pc]`, both immutable for the frame's lifetime, so the label stays cheap
-/// to push and free of a second borrow of the body.
-#[derive(Clone)]
-struct Label {
-    is_loop: bool,
-    /// Slots carried on a branch (results for block/if, params for loop).
-    arity: u32,
-    /// pc to jump to on a branch to this label.
-    target: usize,
-    /// Value-stack height below this construct's operands.
-    stack_base: usize,
-    /// `Some(pc)` only for a `try_table` label — its catch clauses are `body.ir[pc]`'s,
-    /// consulted when an exception unwinds through this frame.
-    try_table_pc: Option<usize>,
-    /// `Some(pc)` only for a legacy `try` label — its handlers are `body.try_info[pc]`'s.
-    legacy_pc: Option<usize>,
-    /// The exception currently being handled in this legacy try's catch block, kept so
-    /// `rethrow` can re-raise it. Set when a handler is entered.
-    caught: Option<Exception>,
-}
-
-/// A plain (non-EH) label — the common case for `block`/`loop`/`if`.
-fn plain_label(is_loop: bool, arity: u32, target: usize, stack_base: usize) -> Label {
-    Label {
-        is_loop,
-        arity,
-        target,
-        stack_base,
-        try_table_pc: None,
-        legacy_pc: None,
-        caught: None,
-    }
-}
-
-struct Frame<'a> {
-    /// The body's control-flow tables (its [`FuncBody::decoded`]).
-    body: &'a Decoded,
-    /// The body's instructions — `body.ir`, kept apart so the loop reads one field, not two.
-    ir: &'a [Instr],
-    locals: Vec<Value>,
+/// The operand stack a generic op ([`exec_fixed`]) runs on: the register machine fills it with the op's operands
+/// and reads its results back ([`regs`]' `fixed` and `exec`).
+struct Frame {
     vstack: Vec<Value>,
-    labels: Vec<Label>,
 }
 
-impl Frame<'_> {
-    /// What this frame holds on the heap, as charged while it waits on a call ([`Pools::charge_frame`]): its
-    /// vectors' capacity, which is what the allocator gave, not their length.
-    fn held_bytes(&self) -> usize {
-        (self.locals.capacity() + self.vstack.capacity()) * core::mem::size_of::<Value>()
-            + self.labels.capacity() * core::mem::size_of::<Label>()
-    }
+impl Frame {
     fn push(&mut self, v: Value) {
-        // The run loop keeps [`STACK_HEADROOM`] slots free before every instruction that can push more than it
-        // pops (C71, H5; see `room!`), so this never reallocates; if a path ever pushed past it, `Vec::push` would
-        // still grow (infallibly), never misbehave.
-        debug_assert!(self.vstack.len() < self.vstack.capacity(), "a push past the run loop's headroom");
+        // The register machine reserves room for an op's results before it runs it (C71, H5), so this never
+        // reallocates; if a path ever pushed past it, `Vec::push` would still grow (infallibly), never misbehave.
+        debug_assert!(self.vstack.len() < self.vstack.capacity(), "a push past the reserved room");
         self.vstack.push(v);
     }
-    /// Push a label, growing the label stack fallibly when it is full (C71, H5): "call stack exhausted" when the
-    /// host cannot give it, never an abort.
-    fn push_label(&mut self, l: Label) -> Result<()> {
-        if self.labels.len() == self.labels.capacity() {
-            grow_fallibly(&mut self.labels, 1)?;
-        }
-        self.labels.push(l);
-        Ok(())
-    }
-    /// Push several values at once (a call's results, an exception's payload), reserving them fallibly first.
-    fn extend_values(&mut self, vals: &[Value]) -> Result<()> {
-        if self.vstack.capacity() - self.vstack.len() < vals.len() {
-            grow_fallibly(&mut self.vstack, vals.len())?;
-        }
-        self.vstack.extend_from_slice(vals);
-        Ok(())
-    }
-    /// Pop one slot; a short stack (only reachable from an unvalidated body) yields a defined
-    /// 0 and is turned into a trap by `run` before the next instruction consumes it unsafely.
+    /// Pop one slot; a short stack (a defect: the register machine checks an op's count of operands and
+    /// results against the instruction's) yields a defined 0, and the count check refuses the op's results.
     fn pop(&mut self) -> Value {
         self.vstack.pop().unwrap_or(0)
     }
@@ -2987,244 +2724,6 @@ impl Frame<'_> {
         self.vstack.len().checked_sub(n).ok_or(Trap::StackUnderflow)
     }
 
-    #[inline]
-    fn branch(&mut self, n: u32, store: &mut Pools) -> Result<usize> {
-        if n as usize >= self.labels.len() {
-            return Err(Trap::UndefinedLabel);
-        }
-        // Read the scalars out first — `Label` owns a `caught` exception, so it is not `Copy`.
-        let (is_loop, arity, target, label_base) = {
-            let l = &self.labels[self.labels.len() - 1 - n as usize];
-            (l.is_loop, l.arity as usize, l.target, l.stack_base)
-        };
-        // W16 item 4: a branch that carries no values (most loop back-edges, most exits) only cuts the stack —
-        // the same checks, without the empty `copy_within`.
-        if arity == 0 {
-            if self.vstack.len() < label_base {
-                return Err(Trap::StackUnderflow);
-            }
-            self.vstack.truncate(label_base);
-        } else {
-            let from = self.stack_base(arity)?;
-            if from < label_base {
-                return Err(Trap::StackUnderflow);
-            }
-            self.vstack.copy_within(from..from + arity, label_base);
-            self.vstack.truncate(label_base + arity);
-        }
-        // 🔒 THE BACK-EDGE TICK. A loop-continue is one iteration of the execution budget
-        // (`interop.md` §3.7a) — the unit is the back-edge, not the instruction, because that is
-        // what the two runtimes must agree on to stay swappable.
-        if is_loop {
-            store.tick()?;
-        }
-        // A loop-continue keeps the loop's own label; a forward exit pops it too.
-        let keep = if is_loop {
-            self.labels.len() - n as usize
-        } else {
-            self.labels.len() - (n as usize + 1)
-        };
-        self.labels.truncate(keep);
-        Ok(target)
-    }
-
-    /// Try to catch `exn` in this frame: search the label stack innermost-out for a handler
-    /// that matches. Returns the resumption pc on a match, or `None` if nothing in this frame
-    /// handles it (the caller then propagates [`Trap::UncaughtException`]).
-    ///
-    /// The two encodings unwind differently, and the difference is load-bearing:
-    /// - a `try_table` clause branches **out of** the try_table to the clause's label;
-    /// - a legacy `catch` runs **inside** the try, whose label stays on the stack so
-    ///   `rethrow` can still name it.
-    ///
-    /// `tags` is the CATCHING instance's tag map: a clause names a tag by the index its own module
-    /// gave it, and the exception carries a store slot, so the two are only comparable once this
-    /// frame's index is resolved. Comparing the raw indices matched tag 0 against tag 0 across a
-    /// link.
-    fn throw_exception(
-        &mut self,
-        store: &mut Pools,
-        tags: &[usize],
-        exn: &Exception,
-    ) -> Result<Option<usize>> {
-        let (body, ir) = (self.body, self.ir);
-        let resolve = |t: u32| IndexMaps::get(tags, t as usize);
-        // Depths a `delegate` has skipped past. Kept as a floor rather than by advancing the loop
-        // variable, so every `continue` in the body below still steps outward by one on its own —
-        // a `while` here would have needed each of them to remember to.
-        let mut skip_below = 0usize;
-        for d in 0..self.labels.len() {
-            if d < skip_below {
-                continue;
-            }
-            let idx = self.labels.len() - 1 - d;
-
-            // --- try_table (exnref encoding) ---
-            if let Some(tpc) = self.labels[idx].try_table_pc {
-                let catches: &[Catch] = match &ir[tpc].imm {
-                    Imm::TryTable(tt) => &tt.catches,
-                    _ => &[],
-                };
-                for c in catches {
-                    let matches = match c.kind {
-                        CatchKind::Catch | CatchKind::CatchRef => resolve(c.tag) == exn.tag,
-                        CatchKind::CatchAll | CatchKind::CatchAllRef => true,
-                    };
-                    if !matches {
-                        continue;
-                    }
-                    // Discard everything the try_table body pushed (including any call
-                    // arguments in flight), back to its entry height. An unvalidated body may
-                    // have popped BELOW that base; truncating upward would resurrect stale
-                    // slots, so trap instead.
-                    let base = self.labels[idx].stack_base;
-                    if base > self.vstack.len() {
-                        return Err(Trap::StackUnderflow);
-                    }
-                    self.vstack.truncate(base);
-                    match c.kind {
-                        CatchKind::Catch | CatchKind::CatchRef => {
-                            self.extend_values(&exn.values)?;
-                        }
-                        CatchKind::CatchAll | CatchKind::CatchAllRef => {}
-                    }
-                    if matches!(c.kind, CatchKind::CatchRef | CatchKind::CatchAllRef) {
-                        let ei = store.exn_store.len();
-                        if ei >= store.limits.max_exn_boxes {
-                            return Err(Trap::ExnStoreExhausted);
-                        }
-                        store.exn_store.push(exn.clone());
-                        self.push(ei as Value);
-                    }
-                    // The clause's label is relative to the scope ENCLOSING the try_table
-                    // (§: `C ⊢ catch ok` is checked before the rule extends `C` with the
-                    // block's label), so label 0 is the block one level out. The try_table's
-                    // own label sits `d` deep, so branch to `d + 1 + c.label`.
-                    //
-                    // ⚠️ This read `d + c.label` — the same off-by-one the assembler and the
-                    // validator carried, which is why all three agreed and the suite stayed
-                    // green while the emitted bytes were rejected by wasmtime.
-                    //
-                    // `c.label` is an unvalidated `u32`, so widen before adding and reject an
-                    // over-`u32` total rather than wrapping.
-                    let target = d as u64 + 1 + u64::from(c.label);
-                    let target = u32::try_from(target).map_err(|_| Trap::UndefinedLabel)?;
-                    return self.branch(target, store).map(Some);
-                }
-            }
-
-            // --- legacy try/catch ---
-            let Some(lpc) = self.labels[idx].legacy_pc else {
-                continue;
-            };
-            let found = body.try_info.binary_search_by_key(&u32::try_from(lpc).unwrap_or(u32::MAX), |(pc, _)| *pc);
-            let Some(lt) = found.ok().map(|k| &body.try_info[k].1) else {
-                continue;
-            };
-            // `delegate l` re-raises **at label `l`**, skipping the handlers of every try
-            // between this one and the target. The unwind therefore JUMPS: `l` counts from the
-            // scope outside this try, whose own label sits at depth `d`, so the search resumes at
-            // `d + 1 + l`. A target that is not a try (a plain `block`, or past the function's own
-            // label) catches nothing and the walk simply continues outward from there — which is
-            // what `try_delegate.wast`'s `delegate-to-block` asserts.
-            //
-            // ⚠️ This trapped `UnsupportedInstruction` "matching the frozen oracle". The oracle
-            // retired on 2026-08-11; a construct refused because another engine refused it is a
-            // deliberate deviation, and T13 has none.
-            if let Some(l) = lt.delegate {
-                let target = d as u64 + 1 + u64::from(l);
-                let Ok(target) = usize::try_from(target) else {
-                    return Err(Trap::UndefinedLabel);
-                };
-                skip_below = target;
-                continue;
-            }
-            // A throw from WITHIN this try's own handler must propagate OUTWARD rather than
-            // re-match the same handler: once a handler is entered (`caught` set) we are past
-            // the `catch` clause, outside the protected region. Without this guard the legacy
-            // re-throw idiom `catch (e) { … throw e; }` loops forever. (`rethrow` sidesteps it
-            // by popping the try before re-raising.)
-            if self.labels[idx].caught.is_some() {
-                continue;
-            }
-            for h in &lt.handlers {
-                if h.tag.is_some_and(|t| resolve(t) != exn.tag) {
-                    continue;
-                }
-                let base = self.labels[idx].stack_base;
-                if base > self.vstack.len() {
-                    return Err(Trap::StackUnderflow);
-                }
-                self.vstack.truncate(base);
-                if h.tag.is_some() {
-                    self.extend_values(&exn.values)?; // catch binds the payload
-                }
-                // Drop the body's nested labels but KEEP this try, and record the caught
-                // exception so a `rethrow` naming this label can re-raise it.
-                self.labels.truncate(idx + 1);
-                self.labels[idx].caught = Some(exn.clone());
-                return Ok(Some(h.handler_pc));
-            }
-        }
-        Ok(None)
-    }
-
-    /// Raise `exn` from this frame: resume at the catching handler, or park it as the
-    /// instance's pending exception and unwind to the caller.
-    fn raise(&mut self, store: &mut Pools, tags: &[usize], exn: Exception) -> Result<usize> {
-        match self.throw_exception(store, tags, &exn)? {
-            Some(target) => Ok(target),
-            None => {
-                store.pending_exn = Some(exn);
-                Err(Trap::UncaughtException)
-            }
-        }
-    }
-
-    /// Handle an error propagating out of a `call`. If it is an unwinding exception this frame
-    /// catches, return the resumption pc; otherwise re-raise, so a real trap — or an exception
-    /// no handler here matches — keeps unwinding.
-    fn on_call_error(&mut self, store: &mut Pools, tags: &[usize], e: Trap) -> Result<usize> {
-        if e != Trap::UncaughtException {
-            return Err(e);
-        }
-        // Nothing here can catch an exception it never received (a `pending_exn` of `None`
-        // means the unwind did not originate from a throw on this store), so re-raise.
-        let Some(exn) = store.pending_exn.take() else {
-            return Err(e);
-        };
-        match self.throw_exception(store, tags, &exn)? {
-            Some(target) => {
-                // Caught here, so the frames this unwind recorded describe a failure that did not
-                // ultimately happen. Leaving them would make the NEXT trap's backtrace open with
-                // an unrelated call stack.
-                store.backtrace.clear();
-                Ok(target)
-            }
-            None => {
-                store.pending_exn = Some(exn); // keep unwinding outward
-                Err(e)
-            }
-        }
-    }
-}
-
-/// Branch/label arity in slots (compute slice: one slot per value).
-fn block_arity(ctx: &Ctx, bt: BlockType, want_params: bool) -> u32 {
-    match bt {
-        BlockType::Empty => 0,
-        // Both spell a single result and no parameters.
-        BlockType::Value(_) | BlockType::ConcreteRef { .. } | BlockType::ExactRef { .. } => {
-            u32::from(!want_params)
-        }
-        BlockType::TypeIndex(i) => ctx.module.func_sig(i).map_or(0, |ft| {
-            (if want_params {
-                ft.params.len()
-            } else {
-                ft.results.len()
-            }) as u32
-        }),
-    }
 }
 
 /// Call a function in instance `inst`.
@@ -3289,1345 +2788,45 @@ fn call_function(
         Some(d) => d,
         None => Decoded::first_call(body, &data.module, defined, &data.arity)?,
     };
-    let ir: &[Instr] = &dec.ir;
-
-    // W16 item 6, phase 0: a body the register machine covers runs there.
-    if let Some(lw) = dec.lowered.as_deref() {
-        let mut at = 0usize;
-        return match regs::run(dec, lw, args, code, host_funcs, store, inst, depth, &mut at) {
-            Ok(r) => Ok(r),
-            Err(e) => {
-                let offset = ir
-                    .get(lw.source_pc(at))
-                    .map_or(body.body_offset, |i| body.body_offset.saturating_add(i.offset));
-                store.backtrace.push(TrapFrame { instance: inst, func_index, offset });
-                Err(e)
-            }
-        };
-    }
-
-    // A frame the host cannot give is refused with the call-depth trap, as one past the budget is (letter C66,
-    // H3): `resize` alone aborted the process (49,990 locals a frame, 1,000 deep, under `ulimit -v`). The operand
-    // stack and labels get a first capacity here too, fallibly, so the first push of a frame cannot be the abort.
-    // ⚠️ Past that first capacity they grow by `push` in the dispatch loop, infallibly: bounded by the running
-    // frame's own validated code, and the frames waiting below it are charged (v50). Recorded as H1's residual is.
-    let mut locals = store.take_values();
-    let mut vstack = store.take_values();
-    let mut labels = store.take_labels();
-    // The capacity test inline, the reservation out of line: a recycled frame has the room already, and three
-    // `try_reserve` calls on every call cost 7% of a call-bound `fib(34)`.
-    if locals.capacity() < body.num_locals as usize
-        || vstack.capacity() < FIRST_STACK_SLOTS
-        || labels.capacity() < FIRST_LABELS
-    {
-        reserve_frame(&mut locals, &mut vstack, &mut labels, body.num_locals as usize)?;
-    }
-    locals.resize(body.num_locals as usize, 0 as Value);
-    let n_args = args.len().min(locals.len());
-    locals[..n_args].copy_from_slice(&args[..n_args]);
-    // A reference local defaults to `ref.null`, not zero — zero is GC heap object 0.
-    for &i in &body.null_locals {
-        if let Some(slot) = locals.get_mut(i as usize) {
-            *slot = NULL_REF;
-        }
-    }
-
-    labels.push(plain_label(false, body.n_results, ir.len(), 0));
-    let mut frame = Frame {
-        body: dec,
-        ir,
-        locals,
-        vstack,
-        labels,
-    };
-    let ctx = Ctx {
-        module: &data.module,
-        arity: &data.arity,
-        maps: &data.maps,
-        code,
-        host_funcs,
-        inst,
-    };
-    // The frame is recorded HERE, not inside `run`, because this is the level that knows which
-    // function is running: a `FuncBody` has no index of its own. `run` reports only the position.
-    let mut pc = 0usize;
+    // Every body runs on the register machine (W16 item 6).
+    let lw = &dec.lowered;
+    let mut at = 0usize;
     let mut tail: Option<TailCall> = None;
-    if let Err(e) = run(&mut frame, &ctx, store, depth, &mut pc, &mut tail) {
-        // `pc` can sit one past the end if the body ran off its own `end`; clamp rather than
-        // index, so a malformed frame degrades to a missing offset instead of a panic.
-        let offset = ir
-            .get(pc)
-            .map_or(body.body_offset, |i| body.body_offset.saturating_add(i.offset));
-        // Bounded: a backtrace cannot outgrow the call stack that produced it, and that is already
-        // capped by `max_call_depth`.
-        store.backtrace.push(TrapFrame {
-            instance: inst,
-            func_index,
-            offset,
-        });
-        store.recycle(frame);
-        return Err(e);
-    }
-
-    // A tail call: this frame is GONE. Rebind and go round — deliberately not a recursive call,
-    // and deliberately without `depth + 1`. ⚠️ The backtrace consequence is correct and worth
-    // stating: a replaced frame leaves no trace, so a trap deep in a tail-call chain reports the
-    // function that trapped and its real caller, not the thousands of frames that tail-called
-    // through. That is what the frame having been replaced MEANS; a runtime that listed them all
-    // would be describing a stack it did not keep.
-    if let Some(tc) = tail {
-        // 🔒 THE TAIL-CALL TICK. A hop replaces the frame instead of stacking one, so it grows no
-        // native stack and makes no back-edge — `(func $f (return_call $f))` would otherwise run
-        // forever past every other ceiling (`interop.md` §3.7a).
-        store.recycle(frame);
-        store.tick()?;
-        inst = tc.inst;
-        func_index = tc.func;
-        tail_args = Some(tc.args);
-        continue;
-    }
-
-    let n = body.n_results as usize;
-    let base = frame.stack_base(n)?;
-    let mut results = store.take_values();
-    results.extend_from_slice(&frame.vstack[base..]);
-    store.recycle(frame);
-    return Ok(results);
-    }
-}
-
-/// Run a frame to completion, reporting through `pc_out` **where** it stopped.
-///
-/// `pc_out` is written on every path, success or failure, and is what lets [`call_function`] name
-/// the trapping instruction. It is only meaningful on the error path; on success it is simply the
-/// end of the body.
-///
-/// `tail_out` is written **only** when the body ended in a tail call, and is how the frame gets
-/// replaced rather than stacked — see [`TailCall`]. An out-parameter rather than a richer return
-/// type on purpose: this function's return value is on the hot path of every call in the engine,
-/// and the one previous attempt to thread state through it cost 3.6% on the steady-state benchmark
-/// (see the note on `pc` below). Writing it on a cold path costs nothing.
-fn run(
-    frame: &mut Frame,
-    ctx: &Ctx,
-    store: &mut Pools,
-    depth: usize,
-    pc_out: &mut usize,
-    tail_out: &mut Option<TailCall>,
-) -> Result<()> {
-    let mut pc = 0usize;
-    // The loop is a closure, called once, purely so `pc` can stay a plain local while still being
-    // readable after *any* exit — there are 51 `return Err` sites plus a long tail of `?`, and
-    // recording the position at each is both churn and a standing invitation to add the 52nd
-    // without it. The obvious spelling — `pc: &mut usize` threaded through the loop — was tried and
-    // MEASURED: it cost 3.6% on the steady-state benchmark (2160 ms vs 2083 ms, A/B/A), because the
-    // deref does not survive the opaque calls in the loop body. Inlined, this form keeps `pc` in a
-    // register and the same benchmark does not move.
-    let mut body_loop = || -> Result<()> {
-        let body = frame.body;
-        let ir = frame.ir;
-        while pc < ir.len() {
-            let instr = &ir[pc];
-            // C71, H5: an instruction that can push more than it pops first finds STACK_HEADROOM free operand
-            // slots, so its pushes never reallocate; the stack grows here, fallibly, and a host that cannot give
-            // it fails the call as "call stack exhausted" (as a frame does, C66 H3) instead of aborting. One
-            // compare; the growth is out of line. Only those instructions pay it: every op of the big match
-            // below (the check sits before it), and of the hot match only the four arms that call `room!()`.
-            // Every other hot arm pops at least as many slots as it pushes, popping first, so it cannot reach
-            // past the capacity it found. Checked at the loop head, for every op, this cost 9% on `sum` (W16).
-            // A NEW HOT ARM THAT PUSHES MORE THAN IT POPS MUST CALL `room!()` FIRST.
-            macro_rules! room {
-                () => {
-                    if frame.vstack.capacity() - frame.vstack.len() < STACK_HEADROOM {
-                        grow_fallibly(&mut frame.vstack, STACK_HEADROOM)?;
-                    }
-                };
-            }
-            // W14 (owner, 2026-12-04: "Do W14 first, then release"; design cmem/design-w14-dispatch.md, option B):
-            // the ops that dominate real code are dispatched HERE, one small jump table whose arms do the whole job
-            // and `continue`; everything else falls through to the big match below. Two things follow. A hot op
-            // pays one dispatch, not the two or three of `_ => exec_numeric` -> `cmp_i32` / `bin_i32`. And the hot
-            // arms' speed no longer depends on where the big match's ~90 cold arms happen to land: an edit to a
-            // cold arm (W15's GC rewrite moved the plain `sum` loop by 5-10%) no longer moves the hot loop.
-            // The moved arms are the big match's own, unchanged but for `continue`; the numeric ones call the same
-            // `cmp_i32` / `bin_i32` / `cmp_i64` / `bin_i64` as `exec_numeric` (inlined, the constant opcode folds
-            // their switch away), so each op's semantics still live in one place.
-            macro_rules! cmp32 {
-                ($code:expr) => {{
-                    let b = frame.pop_i32();
-                    let a = frame.pop_i32();
-                    frame.push_i32(i32::from(cmp_i32($code, a, b)));
-                    pc += 1;
-                    continue;
-                }};
-            }
-            macro_rules! cmp64 {
-                ($code:expr) => {{
-                    let b = frame.pop_i64();
-                    let a = frame.pop_i64();
-                    frame.push_i32(i32::from(cmp_i64($code, a, b)));
-                    pc += 1;
-                    continue;
-                }};
-            }
-            macro_rules! bin32 {
-                ($code:expr) => {{
-                    let b = frame.pop_i32();
-                    let a = frame.pop_i32();
-                    frame.push_i32(bin_i32($code, a, b)?);
-                    pc += 1;
-                    continue;
-                }};
-            }
-            macro_rules! bin64 {
-                ($code:expr) => {{
-                    let b = frame.pop_i64();
-                    let a = frame.pop_i64();
-                    frame.push_i64(bin_i64($code, a, b)?);
-                    pc += 1;
-                    continue;
-                }};
-            }
-            // `load!(N, |bytes| push)`: read N bytes at (popped address + offset), then push them as the op says.
-            macro_rules! load {
-                ($n:literal, $push:expr) => {{
-                    let Imm::Mem(ma) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let b = mem_load::<$n>(frame, store, ctx.maps, ma)?;
-                    ($push)(b);
-                    pc += 1;
-                    continue;
-                }};
-            }
-            // `store!(bytes)`: the value is popped first (it is on top), then `mem_store` pops the address.
-            macro_rules! store {
-                ($bytes:expr) => {{
-                    let Imm::Mem(ma) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let b = $bytes;
-                    mem_store(frame, store, ctx.maps, ma, b)?;
-                    pc += 1;
-                    continue;
-                }};
-            }
-            match instr.op {
-                Op::Drop => {
-                    frame.pop();
-                    pc += 1;
-                    continue;
-                }
-                Op::I32Const => {
-                    let Imm::I32(x) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    room!();
-                    frame.push_i32(x);
-                    pc += 1;
-                    continue;
-                }
-                Op::I64Const => {
-                    let Imm::I64(x) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    room!();
-                    frame.push_i64(x);
-                    pc += 1;
-                    continue;
-                }
-                Op::LocalGet => {
-                    // W16 item 5: a superinstruction ([`fuse`]) does what its ops would do one by one and skips
-                    // them. If an operand cannot be read (a local out of range: an unvalidated body only), it runs
-                    // as the plain `local.get`, and the ops after it run unfused, so a trap happens at the same op
-                    // with the same offset as without fusion.
-                    room!();
-                    let kind = body.fused.get(pc).copied().unwrap_or(0);
-                    if kind != 0
-                        && let Some(next) = fused_step(frame, ir, pc, kind)?
-                    {
-                        pc = next;
-                        if kind == FUSED_BIN_BR_IF && ir[pc].op == Op::BrIf {
-                            pc = frame.branch(label_imm(&ir[pc])?, store)?;
-                        }
-                        continue;
-                    }
-                    let i = local_index(instr)?;
-                    let v = *frame.locals.get(i).ok_or(Trap::StackUnderflow)?;
-                    frame.push(v);
-                    pc += 1;
-                    continue;
-                }
-                Op::LocalSet => {
-                    let i = local_index(instr)?;
-                    let v = frame.pop();
-                    *frame.locals.get_mut(i).ok_or(Trap::StackUnderflow)? = v;
-                    pc += 1;
-                    continue;
-                }
-                Op::LocalTee => {
-                    let i = local_index(instr)?;
-                    let v = *frame.vstack.last().ok_or(Trap::StackUnderflow)?;
-                    *frame.locals.get_mut(i).ok_or(Trap::StackUnderflow)? = v;
-                    pc += 1;
-                    continue;
-                }
-                Op::Block => {
-                    let bt = block_type(instr)?;
-                    let params = block_arity(ctx, bt, true);
-                    let arity = block_arity(ctx, bt, false);
-                    let stack_base = frame.stack_base(params as usize)?;
-                    frame.push_label(plain_label(false, arity, body.end_of[pc] as usize + 1, stack_base))?;
-                    pc += 1;
-                    continue;
-                }
-                Op::Loop => {
-                    let bt = block_type(instr)?;
-                    let params = block_arity(ctx, bt, true);
-                    let stack_base = frame.stack_base(params as usize)?;
-                    frame.push_label(plain_label(true, params, pc + 1, stack_base))?;
-                    pc += 1;
-                    continue;
-                }
-                Op::End => {
-                    frame.labels.pop();
-                    pc += 1;
-                    continue;
-                }
-                Op::BrIf => {
-                    if frame.pop_i32() != 0 {
-                        pc = frame.branch(label_imm(instr)?, store)?;
-                    } else {
-                        pc += 1;
-                    }
-                    continue;
-                }
-                Op::Br => {
-                    pc = frame.branch(label_imm(instr)?, store)?;
-                    continue;
-                }
-                // W16 item 2: each load and store does its whole job here — no second `match` in `exec_memory`, and a
-                // fixed-width read or write (`mem_load` / `mem_store`) instead of a byte loop. The checks and their
-                // order are `exec_memory`'s as they were: the memory exists, the address is popped, then the
-                // offset and the end are checked for overflow and against the memory's length.
-                Op::I32Load => load!(4, |b| frame.push_i32(i32::from_le_bytes(b))),
-                Op::I64Load => load!(8, |b| frame.push_i64(i64::from_le_bytes(b))),
-                Op::F32Load => load!(4, |b| frame.push(Value::from(u32::from_le_bytes(b)))),
-                Op::F64Load => load!(8, |b| frame.push(Value::from(u64::from_le_bytes(b)))),
-                Op::I32Load8S => load!(1, |b: [u8; 1]| frame.push_i32(i32::from(b[0] as i8))),
-                Op::I32Load8U => load!(1, |b: [u8; 1]| frame.push_i32(i32::from(b[0]))),
-                Op::I32Load16S => load!(2, |b| frame.push_i32(i32::from(i16::from_le_bytes(b)))),
-                Op::I32Load16U => load!(2, |b| frame.push_i32(i32::from(u16::from_le_bytes(b)))),
-                Op::I64Load8S => load!(1, |b: [u8; 1]| frame.push_i64(i64::from(b[0] as i8))),
-                Op::I64Load8U => load!(1, |b: [u8; 1]| frame.push_i64(i64::from(b[0]))),
-                Op::I64Load16S => load!(2, |b| frame.push_i64(i64::from(i16::from_le_bytes(b)))),
-                Op::I64Load16U => load!(2, |b| frame.push_i64(i64::from(u16::from_le_bytes(b)))),
-                Op::I64Load32S => load!(4, |b| frame.push_i64(i64::from(i32::from_le_bytes(b)))),
-                Op::I64Load32U => load!(4, |b| frame.push_i64(i64::from(u32::from_le_bytes(b)))),
-                Op::I32Store => store!(frame.pop_i32().to_le_bytes()),
-                Op::I64Store => store!(frame.pop_i64().to_le_bytes()),
-                Op::F32Store => store!((frame.pop() as u32).to_le_bytes()),
-                Op::F64Store => store!((frame.pop() as u64).to_le_bytes()),
-                Op::I32Store8 => store!([frame.pop_i32() as u8]),
-                Op::I32Store16 => store!((frame.pop_i32() as u16).to_le_bytes()),
-                Op::I64Store8 => store!([frame.pop_i64() as u8]),
-                Op::I64Store16 => store!((frame.pop_i64() as u16).to_le_bytes()),
-                Op::I64Store32 => store!((frame.pop_i64() as u32).to_le_bytes()),
-                Op::MemorySize | Op::MemoryGrow => {
-                    room!();
-                    exec_memory(frame, store, ctx.maps, instr)?;
-                    pc += 1;
-                    continue;
-                }
-                Op::StructGet | Op::StructGetS | Op::StructGetU => {
-                    let Imm::GcField { type_index, field } = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    // The accessing module's type: a subtype's fields begin with its supertype's, so the
-                    // offsets it gives hold for the object's own (possibly another module's) type.
-                    let r = frame.pop();
-                    frame.push(gc_load(ctx.code, ctx.inst, store, r, type_index, field, 0, instr.op == Op::StructGetS)?);
-                    pc += 1;
-                    continue;
-                }
-                Op::StructSet => {
-                    let Imm::GcField { type_index, field } = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let v = frame.pop();
-                    let r = frame.pop();
-                    gc_store(ctx.code, ctx.inst, store, r, type_index, field, 0, v)?;
-                    pc += 1;
-                    continue;
-                }
-                Op::ArrayGet | Op::ArrayGetS | Op::ArrayGetU => {
-                    let Imm::GcType(ti) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let index = frame.pop_i32() as u32 as usize;
-                    let r = frame.pop();
-                    frame.push(gc_load(ctx.code, ctx.inst, store, r, ti, 0, index, instr.op == Op::ArrayGetS)?);
-                    pc += 1;
-                    continue;
-                }
-                Op::ArraySet => {
-                    let Imm::GcType(ti) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let v = frame.pop();
-                    let index = frame.pop_i32() as u32 as usize;
-                    let r = frame.pop();
-                    gc_store(ctx.code, ctx.inst, store, r, ti, 0, index, v)?;
-                    pc += 1;
-                    continue;
-                }
-                Op::I32Eq => cmp32!(0x46),
-                Op::I32Ne => cmp32!(0x47),
-                Op::I32LtS => cmp32!(0x48),
-                Op::I32LtU => cmp32!(0x49),
-                Op::I32GtS => cmp32!(0x4a),
-                Op::I32GtU => cmp32!(0x4b),
-                Op::I32LeS => cmp32!(0x4c),
-                Op::I32LeU => cmp32!(0x4d),
-                Op::I32GeS => cmp32!(0x4e),
-                Op::I32GeU => cmp32!(0x4f),
-                Op::I64Eq => cmp64!(0x51),
-                Op::I64Ne => cmp64!(0x52),
-                Op::I64LtS => cmp64!(0x53),
-                Op::I64LtU => cmp64!(0x54),
-                Op::I64GtS => cmp64!(0x55),
-                Op::I64GtU => cmp64!(0x56),
-                Op::I64LeS => cmp64!(0x57),
-                Op::I64LeU => cmp64!(0x58),
-                Op::I64GeS => cmp64!(0x59),
-                Op::I64GeU => cmp64!(0x5a),
-                Op::I32Add => bin32!(0x6a),
-                Op::I32Sub => bin32!(0x6b),
-                Op::I32Mul => bin32!(0x6c),
-                Op::I32And => bin32!(0x71),
-                Op::I32Or => bin32!(0x72),
-                Op::I32Xor => bin32!(0x73),
-                Op::I32Shl => bin32!(0x74),
-                Op::I32ShrS => bin32!(0x75),
-                Op::I32ShrU => bin32!(0x76),
-                Op::I64Add => bin64!(0x7c),
-                Op::I64Sub => bin64!(0x7d),
-                Op::I64Mul => bin64!(0x7e),
-                Op::I64And => bin64!(0x83),
-                Op::I64Or => bin64!(0x84),
-                Op::I64Xor => bin64!(0x85),
-                Op::I64Shl => bin64!(0x86),
-                Op::I64ShrS => bin64!(0x87),
-                Op::I64ShrU => bin64!(0x88),
-                Op::I32Eqz => {
-                    let v = frame.pop_i32();
-                    frame.push_i32(i32::from(v == 0));
-                    pc += 1;
-                    continue;
-                }
-                Op::I64Eqz => {
-                    let v = frame.pop_i64();
-                    frame.push_i32(i32::from(v == 0));
-                    pc += 1;
-                    continue;
-                }
-                Op::I64ExtendI32S => {
-                    let v = frame.pop_i32();
-                    frame.push_i64(i64::from(v));
-                    pc += 1;
-                    continue;
-                }
-                Op::I64ExtendI32U => {
-                    let v = frame.pop_i32();
-                    frame.push_i64(i64::from(v as u32));
-                    pc += 1;
-                    continue;
-                }
-                Op::I32WrapI64 => {
-                    let v = frame.pop_i64();
-                    frame.push_i32(v as i32);
-                    pc += 1;
-                    continue;
-                }
-                _ => {}
-            }
-            // C71, H5: every op of the big match finds its headroom (see `room!`).
-            room!();
-            // The big match: every op the hot match above does not take.
-            match instr.op {
-                Op::Nop => pc += 1,
-                Op::Unreachable => return Err(Trap::Unreachable),
-                Op::Select | Op::SelectT => {
-                    let c = frame.pop_i32();
-                    let b = frame.pop();
-                    let a = frame.pop();
-                    frame.push(if c != 0 { a } else { b });
-                    pc += 1;
-                }
-
-                // --- Constants ---
-                Op::F32Const => {
-                    let Imm::F32(bits) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    frame.push(Value::from(bits));
-                    pc += 1;
-                }
-                Op::F64Const => {
-                    let Imm::F64(bits) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    frame.push(Value::from(bits));
-                    pc += 1;
-                }
-
-                // --- Variables ---
-                Op::GlobalGet => {
-                    let Imm::Global(gi) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let v = *store.globals.get(ctx.maps.global(gi)).ok_or(Trap::UndefinedGlobal)?;
-                    frame.push(v);
-                    pc += 1;
-                }
-                Op::GlobalSet => {
-                    let Imm::Global(gi) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let v = frame.pop();
-                    *store.globals.get_mut(ctx.maps.global(gi)).ok_or(Trap::UndefinedGlobal)? = v;
-                    pc += 1;
-                }
-
-                // --- Structured control flow ---
-                Op::If => {
-                    let c = frame.pop_i32();
-                    let bt = block_type(instr)?;
-                    let params = block_arity(ctx, bt, true);
-                    let arity = block_arity(ctx, bt, false);
-                    let stack_base = frame.stack_base(params as usize)?;
-                    frame.push_label(plain_label(false, arity, body.end_of[pc] as usize + 1, stack_base))?;
-                    if c != 0 {
-                        pc += 1;
-                    } else {
-                        let else_idx = body.else_of[pc] as usize;
-                        pc = if else_idx != ir.len() {
-                            else_idx + 1
-                        } else {
-                            body.end_of[pc] as usize
-                        };
-                    }
-                }
-                Op::Else => pc = body.end_of[pc] as usize, // end of then-branch: skip to matching end
-
-                // --- Exception handling: try_table (exnref encoding) ---
-                Op::TryTable => {
-                    let Imm::TryTable(tt) = &instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let params = block_arity(ctx, tt.block_type, true);
-                    let arity = block_arity(ctx, tt.block_type, false);
-                    let stack_base = frame.stack_base(params as usize)?;
-                    frame.push_label(Label {
-                        is_loop: false,
-                        arity,
-                        target: body.end_of[pc] as usize + 1,
-                        stack_base,
-                        try_table_pc: Some(pc),
-                        legacy_pc: None,
-                        caught: None,
-                    })?;
-                    pc += 1;
-                }
-                Op::Throw => {
-                    let tag = tag_imm(instr)?;
-                    let ft = ctx.module.tag_type(tag).ok_or(Trap::UndefinedTag)?;
-                    let base = frame.stack_base(ft.params.len())?;
-                    let values = frame.vstack[base..].to_vec();
-                    frame.vstack.truncate(base);
-                    let tag = ctx.maps.tag(tag);
-                    pc = frame.raise(store, &ctx.maps.tags, Exception { tag, values })?;
-                }
-                Op::ThrowRef => {
-                    let r = frame.pop();
-                    if r == NULL_REF {
-                        return Err(Trap::NullReference);
-                    }
-                    let ei = usize::try_from(r).map_err(|_| Trap::NullReference)?;
-                    // An out-of-range exnref is only reachable from an unvalidated module.
-                    let exn = store
-                        .exn_store
-                        .get(ei)
-                        .ok_or(Trap::NullReference)?
-                        .clone();
-                    pc = frame.raise(store, &ctx.maps.tags, exn)?;
-                }
-
-                // --- Exception handling: the legacy try/catch encoding ---
-                Op::TryLegacy => {
-                    let bt = block_type(instr)?;
-                    let params = block_arity(ctx, bt, true);
-                    let arity = block_arity(ctx, bt, false);
-                    let stack_base = frame.stack_base(params as usize)?;
-                    frame.push_label(Label {
-                        is_loop: false,
-                        arity,
-                        target: body.end_of[pc] as usize + 1,
-                        stack_base,
-                        try_table_pc: None,
-                        legacy_pc: Some(pc),
-                        caught: None,
-                    })?;
-                    pc += 1;
-                }
-                // Reached only by normal control flow (the body, or a prior handler, completed):
-                // skip the remaining handlers to the `end`.
-                Op::CatchLegacy | Op::CatchAll => pc = body.end_of[pc] as usize,
-                // `delegate` reached by normal flow just ends its try, like `end`.
-                Op::Delegate => {
-                    frame.labels.pop();
-                    pc += 1;
-                }
-                Op::Rethrow => {
-                    // Re-raise the exception the try `n` levels out caught — **from HERE**, not
-                    // from outside that try.
-                    //
-                    // ⚠️ This truncated the label stack down to the named try before re-raising,
-                    // on the reasoning that the try "already had its turn at this exception". True
-                    // of that try, and it is already handled: `throw_exception` skips a legacy try
-                    // whose `caught` is set, which is the same guard that stops the
-                    // `catch (e) { throw e; }` idiom looping. Truncating additionally threw away
-                    // every try nested INSIDE the handler — and a `rethrow` inside one of those is
-                    // exactly what `legacy/rethrow.wast`'s `rethrow-recatch` does, so the
-                    // re-raised exception sailed past a handler that should have caught it and
-                    // left the function as `uncaught exception`.
-                    let n = label_imm(instr)? as usize;
-                    if n >= frame.labels.len() {
-                        return Err(Trap::UndefinedLabel);
-                    }
-                    let idx = frame.labels.len() - 1 - n;
-                    let exn = frame.labels[idx]
-                        .caught
-                        .clone()
-                        .ok_or(Trap::UncaughtException)?;
-                    pc = frame.raise(store, &ctx.maps.tags, exn)?;
-                }
-                Op::BrTable => {
-                    let Imm::BrTable(bt) = &instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let i = frame.pop_i32();
-                    let idx = if i >= 0 && (i as usize) < bt.labels.len() {
-                        bt.labels[i as usize]
-                    } else {
-                        bt.default
-                    };
-                    pc = frame.branch(idx, store)?;
-                }
-                Op::Return => pc = ir.len(),
-
-                // §4.4.8 `return_call x`. The frame is REPLACED: take the callee's arguments and end
-                // the body, reporting the target rather than calling it. `call_function` loops.
-                Op::ReturnCall => {
-                    let Imm::Func(f) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let &(np, _) = ctx.arity.get(f as usize).ok_or(Trap::UndefinedFunc)?;
-                    let base = frame.stack_base(np as usize)?;
-                    *tail_out = Some(TailCall {
-                        inst: ctx.inst,
-                        func: f,
-                        args: frame.vstack[base..].to_vec(),
-                    });
-                    pc = ir.len();
-                }
-                Op::Call => {
-                    let Imm::Func(f) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let &(np, _) = ctx.arity.get(f as usize).ok_or(Trap::UndefinedFunc)?;
-                    let base = frame.stack_base(np as usize)?;
-                    let mut args = store.take_values();
-                    args.extend_from_slice(&frame.vstack[base..]);
-                    let held = frame.held_bytes() + args.capacity() * core::mem::size_of::<Value>();
-                    store.charge_frame(held)?;
-                    let r = call_function(ctx.code, ctx.host_funcs, store, ctx.inst, f, &args, depth + 1);
-                    store.stack_bytes -= held;
-                    let results = match r {
-                        Ok(r) => r,
-                        Err(e) => {
-                            // An exception unwinding out of the callee may be caught here.
-                            pc = frame.on_call_error(store, &ctx.maps.tags, e)?;
-                            continue;
-                        }
-                    };
-                    frame.vstack.truncate(base);
-                    frame.extend_values(&results)?;
-                    store.give_values(results);
-                    store.give_values(args);
-                    pc += 1;
-                }
-
-                // --- Linear memory (loads/stores, size/grow) ---
-                Op::MemoryCopy => {
-                    exec_memory_copy(frame, store, ctx.maps, instr)?;
-                    pc += 1;
-                }
-                Op::MemoryFill => {
-                    exec_memory_fill(frame, store, ctx.maps, instr)?;
-                    pc += 1;
-                }
-
-                // --- wide arithmetic ---
-                //
-                // A 128-bit value travels as a PAIR of i64s, low half pushed first, and each of
-                // these returns two. 🔒 **Transposing a pair type-checks perfectly and returns
-                // wrong numbers** — every operand and every result here is an `i64`, so neither
-                // the validator nor the conformance score can see the mistake. The order is
-                // pinned by wrong-answer tests: a carry out of the low half, a borrow into it,
-                // and a signed/unsigned pair that differs ONLY in the high half.
-                Op::I64Add128 | Op::I64Sub128 => {
-                    let b_hi = frame.pop_i64();
-                    let b_lo = frame.pop_i64();
-                    let a_hi = frame.pop_i64();
-                    let a_lo = frame.pop_i64();
-                    let a = u128::from(a_lo as u64) | (u128::from(a_hi as u64) << 64);
-                    let b = u128::from(b_lo as u64) | (u128::from(b_hi as u64) << 64);
-                    let r = if instr.op == Op::I64Add128 {
-                        a.wrapping_add(b)
-                    } else {
-                        a.wrapping_sub(b)
-                    };
-                    frame.push_i64(r as u64 as i64);
-                    frame.push_i64((r >> 64) as u64 as i64);
-                    pc += 1;
-                }
-                Op::I64MulWideS | Op::I64MulWideU => {
-                    let b = frame.pop_i64();
-                    let a = frame.pop_i64();
-                    // ⚠️ The two differ only in the HIGH half: `mul_wide_u(-1, 1)` is
-                    // `(lo -1, hi 0)` while `mul_wide_s(-1, 1)` is `(lo -1, hi -1)`. A
-                    // sign-extension slip here is invisible in the low result.
-                    let r: u128 = if instr.op == Op::I64MulWideS {
-                        (i128::from(a).wrapping_mul(i128::from(b))) as u128
-                    } else {
-                        u128::from(a as u64).wrapping_mul(u128::from(b as u64))
-                    };
-                    frame.push_i64(r as u64 as i64);
-                    frame.push_i64((r >> 64) as u64 as i64);
-                    pc += 1;
-                }
-                Op::MemoryInit | Op::DataDrop => {
-                    exec_tables_and_segments(frame, ctx, store, instr)?;
-                    pc += 1;
-                }
-
-                // --- Reference types --- (funcref = function index; NULL_REF = null)
-                Op::RefNull => {
-                    frame.push(NULL_REF);
-                    pc += 1;
-                }
-                Op::RefIsNull => {
-                    let r = frame.pop();
-                    frame.push_i32(i32::from(r == NULL_REF));
-                    pc += 1;
-                }
-                Op::RefFunc => {
-                    let Imm::Func(f) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    // Stamped with the producing instance, so the reference stays callable correctly
-                    // after it is stored into a table another instance also holds.
-                    frame.push(pack_funcref(ctx.inst, f));
-                    pc += 1;
-                }
-                Op::RefAsNonNull => {
-                    let r = frame.pop();
-                    if r == NULL_REF {
-                        return Err(Trap::NullReference);
-                    }
-                    frame.push(r);
-                    pc += 1;
-                }
-                Op::BrOnNull => {
-                    let r = frame.pop();
-                    if r == NULL_REF {
-                        pc = frame.branch(label_imm(instr)?, store)?; // null → branch (ref dropped)
-                    } else {
-                        frame.push(r); // non-null → keep the ref, fall through
-                        pc += 1;
-                    }
-                }
-                Op::BrOnNonNull => {
-                    let r = frame.pop();
-                    if r == NULL_REF {
-                        pc += 1; // null → ref consumed, fall through
-                    } else {
-                        frame.push(r); // non-null → keep the ref for the label
-                        pc = frame.branch(label_imm(instr)?, store)?;
-                    }
-                }
-                Op::CallRef | Op::ReturnCallRef => {
-                    let f_ref = frame.pop();
-                    if f_ref == NULL_REF {
-                        return Err(Trap::NullReference);
-                    }
-                    // Resolved against the funcref's OWN instance, not the caller's. For a reference
-                    // produced in this instance the two are the same; for one that arrived through a
-                    // shared table they are not, and using the caller's would be the wrong function.
-                    let owner = funcref_instance(f_ref);
-                    let f = funcref_index(f_ref);
-                    let &(np, _) = ctx
-                        .code
-                        .get(owner)
-                        .and_then(|d| d.arity.get(f as usize))
-                        .ok_or(Trap::UndefinedFunc)?;
-                    let base = frame.stack_base(np as usize)?;
-                    // ⚠️ `return_call_ref` used to be implemented here as "call, then jump to the end
-                    // of the body" — which returns the right answer and is NOT a tail call: it
-                    // recursed into `call_function`, so the native stack grew exactly as it does for
-                    // an ordinary call, and unbounded mutual recursion still exhausted it. The whole
-                    // point of the proposal is that it does not. It now reports the target instead.
-                    if instr.op == Op::ReturnCallRef {
-                        *tail_out = Some(TailCall {
-                            inst: owner,
-                            func: f,
-                            args: frame.vstack[base..].to_vec(),
-                        });
-                        pc = ir.len();
-                        continue;
-                    }
-                    let mut args = store.take_values();
-                    args.extend_from_slice(&frame.vstack[base..]);
-                    let held = frame.held_bytes() + args.capacity() * core::mem::size_of::<Value>();
-                    store.charge_frame(held)?;
-                    let r = call_function(ctx.code, ctx.host_funcs, store, owner, f, &args, depth + 1);
-                    store.stack_bytes -= held;
-                    let results = match r {
-                        Ok(r) => r,
-                        Err(e) => {
-                            pc = frame.on_call_error(store, &ctx.maps.tags, e)?;
-                            continue;
-                        }
-                    };
-                    frame.vstack.truncate(base);
-                    frame.extend_values(&results)?;
-                    store.give_values(results);
-                    store.give_values(args);
-                    pc += 1;
-                }
-
-                // --- call_indirect: table lookup + runtime type check ---
-                // `return_call_indirect` shares every step — the table read, the null and bounds
-                // traps, and the type-identity check — and differs only in what it does with the
-                // resolved target, so it is deliberately the SAME arm rather than a copy.
-                Op::CallIndirect | Op::ReturnCallIndirect => {
-                    let Imm::CallIndirect(ci) = &instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let (owner, f, np) = indirect_target(ctx, store, ci, frame.pop())?;
-                    let base = frame.stack_base(np as usize)?;
-                    // The tail form replaces the frame instead of stacking one — and note it inherits
-                    // the cross-instance `owner` above, so a tail call THROUGH a shared table lands in
-                    // the reference's own instance, same as the non-tail form.
-                    if instr.op == Op::ReturnCallIndirect {
-                        *tail_out = Some(TailCall {
-                            inst: owner,
-                            func: f,
-                            args: frame.vstack[base..].to_vec(),
-                        });
-                        pc = ir.len();
-                        continue;
-                    }
-                    let mut args = store.take_values();
-                    args.extend_from_slice(&frame.vstack[base..]);
-                    let held = frame.held_bytes() + args.capacity() * core::mem::size_of::<Value>();
-                    store.charge_frame(held)?;
-                    // Into the funcref's OWN instance, so the callee runs against its own memory,
-                    // globals and tables. `ctx.inst` here was the silent-wrong-call.
-                    let r = call_function(ctx.code, ctx.host_funcs, store, owner, f, &args, depth + 1);
-                    store.stack_bytes -= held;
-                    let results = match r {
-                        Ok(r) => r,
-                        Err(e) => {
-                            pc = frame.on_call_error(store, &ctx.maps.tags, e)?;
-                            continue;
-                        }
-                    };
-                    frame.vstack.truncate(base);
-                    frame.extend_values(&results)?;
-                    store.give_values(results);
-                    store.give_values(args);
-                    pc += 1;
-                }
-
-                // --- Table access, and the element segments: `exec_tables_and_segments` ---
-                Op::TableGet | Op::TableSet | Op::TableSize | Op::TableGrow | Op::TableFill | Op::TableInit
-                | Op::ElemDrop | Op::TableCopy => {
-                    exec_tables_and_segments(frame, ctx, store, instr)?;
-                    pc += 1;
-                }
-
-                // --- WasmGC: the externref bridge (§4.4.7.3) ---
-                Op::AnyConvertExtern => {
-                    let r = frame.pop();
-                    frame.push(internalize(r));
-                    pc += 1;
-                }
-                Op::ExternConvertAny => {
-                    let r = frame.pop();
-                    frame.push(externalize(r));
-                    pc += 1;
-                }
-
-                // --- WasmGC: i31 (unboxed; i31_tag checked AFTER null_ref) ---
-                Op::RefI31 => {
-                    let x = frame.pop_i32() as u32;
-                    frame.push(I31_TAG | Value::from(x & 0x7fff_ffff)); // wrap to 31 bits, non-null
-                    pc += 1;
-                }
-                Op::I31GetS => {
-                    let r = frame.pop();
-                    if r == NULL_REF {
-                        return Err(Trap::NullReference);
-                    }
-                    let n = r as u32;
-                    frame.push_i32(((n << 1) as i32) >> 1); // sign-extend the 31-bit payload
-                    pc += 1;
-                }
-                Op::I31GetU => {
-                    let r = frame.pop();
-                    if r == NULL_REF {
-                        return Err(Trap::NullReference);
-                    }
-                    frame.push_i32((r as u32 & 0x7fff_ffff) as i32);
-                    pc += 1;
-                }
-                Op::RefEq => {
-                    let b = frame.pop();
-                    let a = frame.pop();
-                    frame.push_i32(i32::from(a == b));
-                    pc += 1;
-                }
-
-                // --- WasmGC: struct objects ---
-                Op::StructNew => {
-                    let Imm::GcType(ti) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let sf = ctx.module.struct_fields(ti).ok_or(Trap::UndefinedType)?;
-                    let base = frame.stack_base(sf.len())?;
-                    let obj: Vec<Value> = sf
-                        .iter()
-                        .enumerate()
-                        .map(|(k, f)| pack_field(f.storage, frame.vstack[base + k]))
-                        .collect();
-                    frame.vstack.truncate(base);
-                    let r = alloc_values(store, ctx.module, ctx.inst, ti, &obj)?;
-                    frame.push(r);
-                    pc += 1;
-                }
-                Op::StructNewDefault => {
-                    let Imm::GcType(ti) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let sf = ctx.module.struct_fields(ti).ok_or(Trap::UndefinedType)?;
-                    let obj: Vec<Value> = sf.iter().map(|f| default_field(f.storage)).collect();
-                    let r = alloc_values(store, ctx.module, ctx.inst, ti, &obj)?;
-                    frame.push(r);
-                    pc += 1;
-                }
-                // custom-descriptors allocation: the descriptor is on top and must not be null; it
-                // becomes the object's trailing slot (see `object_descriptor`).
-                Op::StructNewDesc | Op::StructNewDefaultDesc => {
-                    let Imm::GcType(ti) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let desc = frame.pop();
-                    if desc == NULL_REF {
-                        return Err(Trap::NullDescriptor);
-                    }
-                    let sf = ctx.module.struct_fields(ti).ok_or(Trap::UndefinedType)?;
-                    let mut obj: Vec<Value> = if instr.op == Op::StructNewDesc {
-                        let base = frame.stack_base(sf.len())?;
-                        let fields = sf
-                            .iter()
-                            .enumerate()
-                            .map(|(k, f)| pack_field(f.storage, frame.vstack[base + k]))
-                            .collect();
-                        frame.vstack.truncate(base);
-                        fields
-                    } else {
-                        sf.iter().map(|f| default_field(f.storage)).collect()
-                    };
-                    obj.push(desc);
-                    let r = alloc_values(store, ctx.module, ctx.inst, ti, &obj)?;
-                    frame.push(r);
-                    pc += 1;
-                }
-                Op::RefGetDesc => {
-                    let idx = gc_object_index(store, frame.pop())?;
-                    let d = object_descriptor(ctx.code, store, idx).ok_or(Trap::UndefinedType)?;
-                    frame.push(d);
-                    pc += 1;
-                }
-
-                // --- WasmGC: array objects ---
-                Op::ArrayNew => {
-                    let Imm::GcType(ti) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let f = ctx.module.array_field(ti).ok_or(Trap::UndefinedType)?;
-                    let len = frame.pop_i32() as u32 as usize;
-                    let init = pack_field(f.storage, frame.pop());
-                    gc_admit(store, gc_object_bytes(ctx.module, ti, len))?;
-                    let data = filled_array(&mut store.wide_hosts, f.storage, len, init)?;
-                    let r = alloc_object(store, ctx.module, ctx.inst, ti, len, data)?;
-                    frame.push(r);
-                    pc += 1;
-                }
-                Op::ArrayNewDefault => {
-                    let Imm::GcType(ti) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let f = ctx.module.array_field(ti).ok_or(Trap::UndefinedType)?;
-                    let len = frame.pop_i32() as u32 as usize;
-                    gc_admit(store, gc_object_bytes(ctx.module, ti, len))?;
-                    let data = filled_array(&mut store.wide_hosts, f.storage, len, default_field(f.storage))?;
-                    let r = alloc_object(store, ctx.module, ctx.inst, ti, len, data)?;
-                    frame.push(r);
-                    pc += 1;
-                }
-                Op::ArrayNewFixed => {
-                    let Imm::GcTypeN { type_index, n } = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let f = ctx.module.array_field(type_index).ok_or(Trap::UndefinedType)?;
-                    let base = frame.stack_base(n as usize)?;
-                    let obj: Vec<Value> = (0..n as usize)
-                        .map(|k| pack_field(f.storage, frame.vstack[base + k]))
-                        .collect();
-                    frame.vstack.truncate(base);
-                    let r = alloc_values(store, ctx.module, ctx.inst, type_index, &obj)?;
-                    frame.push(r);
-                    pc += 1;
-                }
-                Op::ArrayLen => {
-                    let idx = gc_object_index(store, frame.pop())?;
-                    frame.push_i32(array_len(ctx.code, store, idx)? as i32);
-                    pc += 1;
-                }
-                // --- WasmGC array bulk ops (added 2026-08-19) ---
-                Op::ArrayNewData | Op::ArrayNewElem => {
-                    exec_array_new_seg(frame, ctx, store, instr)?;
-                    pc += 1;
-                }
-                Op::ArrayFill => {
-                    let Imm::GcType(ti) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let f = ctx.module.array_field(ti).ok_or(Trap::UndefinedType)?;
-                    let n = frame.pop_i32() as u32 as usize;
-                    let v = pack_field(f.storage, frame.pop());
-                    let off = frame.pop_i32() as u32 as usize;
-                    let idx = gc_object_index(store, frame.pop())?;
-                    let w = gc_storage_bytes(f.storage);
-                    let len = store.gc_heap[idx].data.len() / w;
-                    // Bounds are checked BEFORE any write, so a partially-applied fill can
-                    // never be observed — the spec traps without side effects.
-                    if off.checked_add(n).is_none_or(|end| end > len) {
-                        return Err(Trap::GcOutOfBounds);
-                    }
-                    let mut one = [0u8; 16];
-                    write_slot(&mut one[..w], f.storage, v, &mut store.wide_hosts);
-                    for chunk in store.gc_heap[idx].data[off * w..(off + n) * w].chunks_exact_mut(w) {
-                        chunk.copy_from_slice(&one[..w]);
-                    }
-                    pc += 1;
-                }
-                Op::ArrayCopy => {
-                    let Imm::GcArrayCopy { dst, src } = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let df = ctx.module.array_field(dst).ok_or(Trap::UndefinedType)?;
-                    let sf = ctx.module.array_field(src).ok_or(Trap::UndefinedType)?;
-                    let n = frame.pop_i32() as u32 as usize;
-                    let soff = frame.pop_i32() as u32 as usize;
-                    let sidx = gc_object_index(store, frame.pop())?;
-                    let doff = frame.pop_i32() as u32 as usize;
-                    let didx = gc_object_index(store, frame.pop())?;
-                    // Validation makes the source's element type a subtype of the destination's: the
-                    // same width, and for a reference the same hierarchy, so the same stored layout —
-                    // the run is copied as bytes.
-                    let w = gc_storage_bytes(df.storage);
-                    debug_assert_eq!(w, gc_storage_bytes(sf.storage));
-                    let (dlen, slen) =
-                        (store.gc_heap[didx].data.len() / w, store.gc_heap[sidx].data.len() / w);
-                    if doff.checked_add(n).is_none_or(|e| e > dlen)
-                        || soff.checked_add(n).is_none_or(|e| e > slen)
-                    {
-                        return Err(Trap::GcOutOfBounds);
-                    }
-                    let (d, s) = (doff * w..(doff + n) * w, soff * w..(soff + n) * w);
-                    if didx == sidx {
-                        // the SAME object: an overlapping run moves as `memmove` does
-                        store.gc_heap[didx].data.copy_within(s, d.start);
-                    } else {
-                        let (dst, src) = if didx < sidx {
-                            let (a, b) = store.gc_heap.split_at_mut(sidx);
-                            (&mut a[didx], &b[0])
-                        } else {
-                            let (a, b) = store.gc_heap.split_at_mut(didx);
-                            (&mut b[0], &a[sidx])
-                        };
-                        dst.data[d].copy_from_slice(&src.data[s]);
-                    }
-                    pc += 1;
-                }
-                Op::ArrayInitData | Op::ArrayInitElem => {
-                    exec_array_init_seg(frame, ctx, store, instr)?;
-                    pc += 1;
-                }
-
-                // --- WasmGC: casts ---
-                Op::RefTest => {
-                    let Imm::RefCast(rt) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let v = frame.pop();
-                    frame.push_i32(i32::from(ref_matches(ctx.module, ctx.code, store, ctx.inst, v, rt)));
-                    pc += 1;
-                }
-                Op::RefCastOp => {
-                    let Imm::RefCast(rt) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let v = *frame.vstack.last().ok_or(Trap::StackUnderflow)?; // peek — value stays
-                    if !ref_matches(ctx.module, ctx.code, store, ctx.inst, v, rt) {
-                        return Err(Trap::CastFailure);
-                    }
-                    pc += 1;
-                }
-                Op::BrOnCast => {
-                    let Imm::BrCast(ref bc) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let crate::opcode::BrCast { label, dst, .. } = **bc;
-                    let v = *frame.vstack.last().ok_or(Trap::StackUnderflow)?;
-                    pc = if ref_matches(ctx.module, ctx.code, store, ctx.inst, v, dst) {
-                        frame.branch(label, store)?
-                    } else {
-                        pc + 1
-                    };
-                }
-                Op::BrOnCastFail => {
-                    let Imm::BrCast(ref bc) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let crate::opcode::BrCast { label, dst, .. } = **bc;
-                    let v = *frame.vstack.last().ok_or(Trap::StackUnderflow)?;
-                    pc = if ref_matches(ctx.module, ctx.code, store, ctx.inst, v, dst) {
-                        pc + 1
-                    } else {
-                        frame.branch(label, store)?
-                    };
-                }
-                // custom-descriptors casts: `[v, desc]` — the descriptor is popped (and must not be
-                // null), the value stays, and the match is `desc_eq_matches`'s identity test.
-                Op::RefCastDescEq => {
-                    let Imm::RefCast(rt) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let desc = frame.pop();
-                    if desc == NULL_REF {
-                        return Err(Trap::NullDescriptor);
-                    }
-                    let v = *frame.vstack.last().ok_or(Trap::StackUnderflow)?;
-                    if !desc_eq_matches(ctx.code, store, v, desc, rt) {
-                        return Err(Trap::CastFailure);
-                    }
-                    pc += 1;
-                }
-                Op::BrOnCastDescEq | Op::BrOnCastDescEqFail => {
-                    let Imm::BrCast(ref bc) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let crate::opcode::BrCast { label, dst, .. } = **bc;
-                    let desc = frame.pop();
-                    if desc == NULL_REF {
-                        return Err(Trap::NullDescriptor);
-                    }
-                    let v = *frame.vstack.last().ok_or(Trap::StackUnderflow)?;
-                    let matched = desc_eq_matches(ctx.code, store, v, desc, dst);
-                    pc = if matched == (instr.op == Op::BrOnCastDescEq) {
-                        frame.branch(label, store)?
-                    } else {
-                        pc + 1
-                    };
-                }
-
-                // --- SIMD (v128, 0xFD family) ---
-                Op::Simd => {
-                    let Imm::Simd(ref s) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    exec_simd(frame, store, ctx.maps, **s)?;
-                    pc += 1;
-                }
-
-                // --- Threads / atomics (0xFE family) ---
-                Op::Atomic => {
-                    let Imm::Atomic(ref at) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    exec_atomic(frame, store, ctx.maps, **at)?;
-                    pc += 1;
-                }
-
-                // Integer arithmetic / comparison / bitwise / conversion.
-                _ => {
-                    exec_numeric(frame, instr.op)?;
-                    pc += 1;
-                }
-            }
-        }
-        Ok(())
-    };
-    let r = body_loop();
-    *pc_out = pc;
-    r
-}
-
-/// The non-trapping i32 / i64 arithmetic and compare ops a superinstruction may end in (W16 item 5): the
-/// hot match's own `cmp32` / `cmp64` / `bin32` / `bin64` set. Division and remainder trap, so they are out.
-fn fusable_bin(op: Op) -> bool {
-    matches!(
-        op as u16,
-        0x46..=0x4f | 0x51..=0x5a | 0x6a..=0x6c | 0x71..=0x76 | 0x7c..=0x7e | 0x83..=0x88
-    )
-}
-
-/// `a op b` for a [`fusable_bin`] op, as the hot match computes it: the same `cmp_i32` / `cmp_i64` /
-/// `bin_i32` / `bin_i64`, on the same `as_i32` / `as_i64` views of the slots.
-#[inline]
-fn fused_bin(op: Op, a: Value, b: Value) -> Result<Value> {
-    let code = op as u16;
-    let c = code as u8;
-    Ok(match code {
-        0x46..=0x4f => i32_value(i32::from(cmp_i32(c, as_i32(a), as_i32(b)))),
-        0x51..=0x5a => i32_value(i32::from(cmp_i64(c, as_i64(a), as_i64(b)))),
-        0x6a..=0x78 => i32_value(bin_i32(c, as_i32(a), as_i32(b))?),
-        _ => i64_value(bin_i64(c, as_i64(a), as_i64(b))?),
-    })
-}
-
-/// Run the superinstruction `kind` that starts at `ir[pc]` ([`fuse`]): `Some(next pc)`, or `None` when an
-/// operand cannot be read, and the caller runs `ir[pc]` as the plain `local.get`.
-#[inline]
-fn fused_step(frame: &mut Frame<'_>, ir: &[Instr], pc: usize, kind: u8) -> Result<Option<usize>> {
-    let local = |imm: &Imm| match *imm {
-        Imm::Local(i) => frame.locals.get(i as usize).copied(),
-        _ => None,
-    };
-    let (Some(a), Some(nb), Some(bin)) = (local(&ir[pc].imm), ir.get(pc + 1), ir.get(pc + 2)) else {
-        return Ok(None);
-    };
-    let b = match nb.imm {
-        Imm::I32(x) => Some(i32_value(x)),
-        Imm::I64(x) => Some(i64_value(x)),
-        ref imm => local(imm),
-    };
-    let Some(b) = b else { return Ok(None) };
-    let r = fused_bin(bin.op, a, b)?;
-    match kind {
-        FUSED_BIN_SET => {
-            // `local.set z`, or — z out of range — leave `r` pushed and let the plain op trap.
-            let slot = match ir.get(pc + 3).map(|n| &n.imm) {
-                Some(&Imm::Local(z)) => frame.locals.get_mut(z as usize),
-                _ => None,
-            };
-            Ok(Some(match slot {
-                Some(slot) => {
-                    *slot = r;
-                    pc + 4
-                }
-                None => {
-                    frame.push(r);
-                    pc + 3
-                }
-            }))
-        }
-        FUSED_BIN_BR_IF => {
-            // Taken: the `br_if`'s index, and the caller branches from there, so a trap in the branch (the
-            // back-edge's fuel or interrupt check) reports the `br_if`'s offset, as unfused.
-            Ok(Some(if as_i32(r) == 0 { pc + 4 } else { pc + 3 }))
-        }
-        _ => {
-            frame.push(r);
-            Ok(Some(pc + 3))
-        }
-    }
-}
-
-/// [`Decoded::fused`]: `local.get x; local.get y | i32.const c | i64.const c; BIN` ([`fusable_bin`]) …
-const FUSED_BIN: u8 = 1;
-/// … then `local.set z` …
-const FUSED_BIN_SET: u8 = 2;
-/// … or then `br_if l`.
-const FUSED_BIN_BR_IF: u8 = 3;
-
-/// W16 item 5: mark each straight-line pattern's first op, a `local.get`, with its superinstruction. The ops
-/// themselves are not touched: the fused arm reads the absorbed ops' immediates where they are, so every
-/// index, branch target and trap offset is unchanged. Safe for branches because a branch lands only on an op
-/// right after a control op (`end`, `loop`, `else`, a handler) or at a body's start, and no pattern contains a
-/// control op, so nothing can enter a pattern in its middle.
-fn fuse(ir: &[Instr]) -> Box<[u8]> {
-    let mut fused = vec![0u8; ir.len()];
-    let mut pc = 0;
-    while pc + 2 < ir.len() {
-        let starts = ir[pc].op == Op::LocalGet
-            && matches!(ir[pc + 1].op, Op::LocalGet | Op::I32Const | Op::I64Const)
-            && fusable_bin(ir[pc + 2].op);
-        if !starts {
-            pc += 1;
+    match regs::run(dec, lw, args, &body.null_locals, code, host_funcs, store, inst, depth, &mut at, &mut tail) {
+        Ok(r) => {
+            let Some(tc) = tail else { return Ok(r) };
+            // A tail call: this frame is GONE. Rebind and go round — deliberately not a recursive call, and
+            // deliberately without `depth + 1`. ⚠️ The backtrace consequence is correct and worth stating: a
+            // replaced frame leaves no trace, so a trap deep in a tail-call chain reports the function that
+            // trapped and its real caller, not the thousands of frames that tail-called through.
+            store.give_values(r);
+            // 🔒 THE TAIL-CALL TICK. A hop replaces the frame instead of stacking one, so it grows no native
+            // stack and makes no back-edge — `(func $f (return_call $f))` would otherwise run forever past every
+            // other ceiling (`interop.md` §3.7a).
+            store.tick()?;
+            inst = tc.inst;
+            func_index = tc.func;
+            tail_args = Some(tc.args);
             continue;
         }
-        let (kind, len) = match ir.get(pc + 3).map(|i| i.op) {
-            Some(Op::LocalSet) => (FUSED_BIN_SET, 4),
-            Some(Op::BrIf) => (FUSED_BIN_BR_IF, 4),
-            _ => (FUSED_BIN, 3),
-        };
-        fused[pc] = kind;
-        pc += len;
+        Err(e) => {
+            // The frame is recorded HERE, not inside `run`, because this is the level that knows which function
+            // is running: a `FuncBody` has no index of its own. `run` reports only the position. Bounded: a
+            // backtrace cannot outgrow the call stack that produced it, capped by `max_call_depth`.
+            let offset = dec
+                .ir
+                .get(lw.source_pc(at))
+                .map_or(body.body_offset, |i| body.body_offset.saturating_add(i.offset));
+            store.backtrace.push(TrapFrame { instance: inst, func_index, offset });
+            return Err(e);
+        }
     }
-    fused.into_boxed_slice()
-}
-
-fn local_index(instr: &Instr) -> Result<usize> {
-    if let Imm::Local(i) = instr.imm {
-        Ok(i as usize)
-    } else {
-        Err(Trap::UnsupportedInstruction)
-    }
-}
-fn label_imm(instr: &Instr) -> Result<u32> {
-    if let Imm::Label(l) = instr.imm {
-        Ok(l)
-    } else {
-        Err(Trap::UnsupportedInstruction)
-    }
-}
-fn block_type(instr: &Instr) -> Result<BlockType> {
-    if let Imm::BlockType(bt) = instr.imm {
-        Ok(bt)
-    } else {
-        Err(Trap::UnsupportedInstruction)
     }
 }
 
 /// `call_indirect`'s callee: the table entry at `index` (the operand, in the table's index type), checked
 /// against type `ci.type_index` with subtyping, across instances; `(owner instance, function, parameter count)`.
-/// One place for both interpreters (W16 item 6): the stack loop pops the operand, the register machine reads it.
+/// The operand is read from its slot by the register machine's `call_indirect`, `return_call_indirect` alike.
 fn indirect_target(ctx: &Ctx, store: &Pools, ci: &crate::opcode::CallIndirect, index: Value) -> Result<(usize, u32, u32)> {
     let ti = ctx.maps.table(ci.table);
     let is64 = store.tables.get(ti).ok_or(Trap::NoTable)?.is64;
@@ -4706,13 +2905,6 @@ fn table_slot(i: u64) -> Result<usize> {
     usize::try_from(i).map_err(|_| Trap::TableOutOfBounds)
 }
 
-fn tag_imm(instr: &Instr) -> Result<u32> {
-    if let Imm::Tag(t) = instr.imm {
-        Ok(t)
-    } else {
-        Err(Trap::UnsupportedInstruction)
-    }
-}
 fn table_imm(instr: &Instr) -> Result<u32> {
     if let Imm::Table(t) = instr.imm {
         Ok(t)
@@ -4742,37 +2934,8 @@ fn mem_at(addr: u64, offset: u64, n: usize, len: usize) -> Result<usize> {
     Ok(ea as usize)
 }
 
-/// Read `N` bytes (little-endian, as stored) from memory `ma.memory` at the popped address + `ma.offset`.
-#[inline]
-fn mem_load<const N: usize>(frame: &mut Frame, store: &Pools, maps: &IndexMaps, ma: crate::opcode::MemArg) -> Result<[u8; N]> {
-    let mem = store.memories.get(maps.mem(ma.memory)).ok_or(Trap::NoMemory)?;
-    let addr = frame.pop_mem(mem.is64);
-    let at = mem_at(addr, ma.offset, N, mem.bytes.len())?;
-    let mut b = [0u8; N];
-    b.copy_from_slice(&mem.bytes[at..at + N]);
-    Ok(b)
-}
-
-/// Write `bytes` to memory `ma.memory` at the popped address + `ma.offset`. The value was already popped by
-/// the caller; this pops the address.
-#[inline]
-fn mem_store<const N: usize>(
-    frame: &mut Frame,
-    store: &mut Pools,
-    maps: &IndexMaps,
-    ma: crate::opcode::MemArg,
-    bytes: [u8; N],
-) -> Result<()> {
-    let mem = store.memories.get_mut(maps.mem(ma.memory)).ok_or(Trap::NoMemory)?;
-    let addr = frame.pop_mem(mem.is64);
-    let at = mem_at(addr, ma.offset, N, mem.bytes.len())?;
-    mem.bytes[at..at + N].copy_from_slice(&bytes);
-    Ok(())
-}
-
 /// The table instructions and the segment ones (`memory.init`, `data.drop`, `elem.drop`), on `frame`'s operand
-/// stack: moved here unchanged from `run`'s big match, which calls this, so the register machine's generic op
-/// (W16 item 6, phase 1; [`exec_fixed`]) runs the same code.
+/// stack, for [`exec_fixed`] (the register machine's generic op, W16 item 6).
 fn exec_tables_and_segments(frame: &mut Frame, ctx: &Ctx, store: &mut Pools, instr: &Instr) -> Result<()> {
     match instr.op {
         Op::MemoryInit => {
@@ -4930,30 +3093,419 @@ fn exec_tables_and_segments(frame: &mut Frame, ctx: &Ctx, store: &mut Pools, ins
     Ok(())
 }
 
-/// One instruction with a fixed stack signature, on `frame`'s operand stack: the register machine's generic op
-/// (W16 item 6, `regs::K::Fixed`), so each of these instructions keeps ONE implementation, this loop's. Only what
-/// `regs::fixed_effect` admits reaches it: the numeric classes, `memory.size` / `grow` / `copy` / `fill`, the
-/// table instructions and the segment ones.
+/// One DATA instruction (no control flow: it neither branches, calls nor throws) on `frame`'s operand stack. The
+/// register machine's generic ops (W16 item 6, `regs::K::Fixed` / `regs::K::Exec`) run theirs here on a scratch
+/// frame, so each of these instructions keeps ONE implementation. Only what `regs::effect` admits reaches it from the register machine:
+/// the numeric classes, wide arithmetic, the memory, table and segment instructions, references, i31, GC objects
+/// and casts, SIMD and atomics.
 fn exec_fixed(frame: &mut Frame, ctx: &Ctx, store: &mut Pools, instr: &Instr) -> Result<()> {
     match instr.op {
-        Op::MemorySize | Op::MemoryGrow => exec_memory(frame, store, ctx.maps, instr),
-        Op::MemoryCopy => exec_memory_copy(frame, store, ctx.maps, instr),
-        Op::MemoryFill => exec_memory_fill(frame, store, ctx.maps, instr),
-        Op::TableGet
-        | Op::TableSet
-        | Op::TableSize
-        | Op::TableGrow
-        | Op::TableFill
-        | Op::TableInit
-        | Op::ElemDrop
-        | Op::TableCopy
-        | Op::MemoryInit
-        | Op::DataDrop => exec_tables_and_segments(frame, ctx, store, instr),
-        op => exec_numeric(frame, op),
+        Op::MemorySize | Op::MemoryGrow => exec_memory(frame, store, ctx.maps, instr)?,
+        // The GC field accesses, through `gc_load` / `gc_store`, with the accessing module's type (see there).
+        Op::StructGet | Op::StructGetS | Op::StructGetU => {
+            let Imm::GcField { type_index, field } = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            let r = frame.pop();
+            frame.push(gc_load(ctx.code, ctx.inst, store, r, type_index, field, 0, instr.op == Op::StructGetS)?);
+        }
+        Op::StructSet => {
+            let Imm::GcField { type_index, field } = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            let v = frame.pop();
+            let r = frame.pop();
+            gc_store(ctx.code, ctx.inst, store, r, type_index, field, 0, v)?;
+        }
+        Op::ArrayGet | Op::ArrayGetS | Op::ArrayGetU => {
+            let Imm::GcType(ti) = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            let index = frame.pop_i32() as u32 as usize;
+            let r = frame.pop();
+            frame.push(gc_load(ctx.code, ctx.inst, store, r, ti, 0, index, instr.op == Op::ArrayGetS)?);
+        }
+        Op::ArraySet => {
+            let Imm::GcType(ti) = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            let v = frame.pop();
+            let index = frame.pop_i32() as u32 as usize;
+            let r = frame.pop();
+            gc_store(ctx.code, ctx.inst, store, r, ti, 0, index, v)?;
+        }
+        Op::Select | Op::SelectT => {
+            let c = frame.pop_i32();
+            let b = frame.pop();
+            let a = frame.pop();
+            frame.push(if c != 0 { a } else { b });
+        }
+
+        // --- Constants ---
+        Op::F32Const => {
+            let Imm::F32(bits) = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            frame.push(Value::from(bits));
+        }
+        Op::F64Const => {
+            let Imm::F64(bits) = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            frame.push(Value::from(bits));
+        }
+
+        // --- Variables ---
+        Op::GlobalGet => {
+            let Imm::Global(gi) = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            let v = *store.globals.get(ctx.maps.global(gi)).ok_or(Trap::UndefinedGlobal)?;
+            frame.push(v);
+        }
+        Op::GlobalSet => {
+            let Imm::Global(gi) = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            let v = frame.pop();
+            *store.globals.get_mut(ctx.maps.global(gi)).ok_or(Trap::UndefinedGlobal)? = v;
+        }
+
+        // --- Linear memory (loads/stores, size/grow) ---
+        Op::MemoryCopy => {
+            exec_memory_copy(frame, store, ctx.maps, instr)?;
+        }
+        Op::MemoryFill => {
+            exec_memory_fill(frame, store, ctx.maps, instr)?;
+        }
+
+        // --- wide arithmetic ---
+        //
+        // A 128-bit value travels as a PAIR of i64s, low half pushed first, and each of
+        // these returns two. 🔒 **Transposing a pair type-checks perfectly and returns
+        // wrong numbers** — every operand and every result here is an `i64`, so neither
+        // the validator nor the conformance score can see the mistake. The order is
+        // pinned by wrong-answer tests: a carry out of the low half, a borrow into it,
+        // and a signed/unsigned pair that differs ONLY in the high half.
+        Op::I64Add128 | Op::I64Sub128 => {
+            let b_hi = frame.pop_i64();
+            let b_lo = frame.pop_i64();
+            let a_hi = frame.pop_i64();
+            let a_lo = frame.pop_i64();
+            let a = u128::from(a_lo as u64) | (u128::from(a_hi as u64) << 64);
+            let b = u128::from(b_lo as u64) | (u128::from(b_hi as u64) << 64);
+            let r = if instr.op == Op::I64Add128 {
+                a.wrapping_add(b)
+            } else {
+                a.wrapping_sub(b)
+            };
+            frame.push_i64(r as u64 as i64);
+            frame.push_i64((r >> 64) as u64 as i64);
+        }
+        Op::I64MulWideS | Op::I64MulWideU => {
+            let b = frame.pop_i64();
+            let a = frame.pop_i64();
+            // ⚠️ The two differ only in the HIGH half: `mul_wide_u(-1, 1)` is
+            // `(lo -1, hi 0)` while `mul_wide_s(-1, 1)` is `(lo -1, hi -1)`. A
+            // sign-extension slip here is invisible in the low result.
+            let r: u128 = if instr.op == Op::I64MulWideS {
+                (i128::from(a).wrapping_mul(i128::from(b))) as u128
+            } else {
+                u128::from(a as u64).wrapping_mul(u128::from(b as u64))
+            };
+            frame.push_i64(r as u64 as i64);
+            frame.push_i64((r >> 64) as u64 as i64);
+        }
+        Op::MemoryInit | Op::DataDrop => {
+            exec_tables_and_segments(frame, ctx, store, instr)?;
+        }
+
+        // --- Reference types --- (funcref = function index; NULL_REF = null)
+        Op::RefNull => {
+            frame.push(NULL_REF);
+        }
+        Op::RefIsNull => {
+            let r = frame.pop();
+            frame.push_i32(i32::from(r == NULL_REF));
+        }
+        Op::RefFunc => {
+            let Imm::Func(f) = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            // Stamped with the producing instance, so the reference stays callable correctly
+            // after it is stored into a table another instance also holds.
+            frame.push(pack_funcref(ctx.inst, f));
+        }
+        Op::RefAsNonNull => {
+            let r = frame.pop();
+            if r == NULL_REF {
+                return Err(Trap::NullReference);
+            }
+            frame.push(r);
+        }
+        // --- Table access, and the element segments: `exec_tables_and_segments` ---
+        Op::TableGet | Op::TableSet | Op::TableSize | Op::TableGrow | Op::TableFill | Op::TableInit
+        | Op::ElemDrop | Op::TableCopy => {
+            exec_tables_and_segments(frame, ctx, store, instr)?;
+        }
+
+        // --- WasmGC: the externref bridge (§4.4.7.3) ---
+        Op::AnyConvertExtern => {
+            let r = frame.pop();
+            frame.push(internalize(r));
+        }
+        Op::ExternConvertAny => {
+            let r = frame.pop();
+            frame.push(externalize(r));
+        }
+
+        // --- WasmGC: i31 (unboxed; i31_tag checked AFTER null_ref) ---
+        Op::RefI31 => {
+            let x = frame.pop_i32() as u32;
+            frame.push(I31_TAG | Value::from(x & 0x7fff_ffff)); // wrap to 31 bits, non-null
+        }
+        Op::I31GetS => {
+            let r = frame.pop();
+            if r == NULL_REF {
+                return Err(Trap::NullReference);
+            }
+            let n = r as u32;
+            frame.push_i32(((n << 1) as i32) >> 1); // sign-extend the 31-bit payload
+        }
+        Op::I31GetU => {
+            let r = frame.pop();
+            if r == NULL_REF {
+                return Err(Trap::NullReference);
+            }
+            frame.push_i32((r as u32 & 0x7fff_ffff) as i32);
+        }
+        Op::RefEq => {
+            let b = frame.pop();
+            let a = frame.pop();
+            frame.push_i32(i32::from(a == b));
+        }
+
+        // --- WasmGC: struct objects ---
+        Op::StructNew => {
+            let Imm::GcType(ti) = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            let sf = ctx.module.struct_fields(ti).ok_or(Trap::UndefinedType)?;
+            let base = frame.stack_base(sf.len())?;
+            let obj: Vec<Value> = sf
+                .iter()
+                .enumerate()
+                .map(|(k, f)| pack_field(f.storage, frame.vstack[base + k]))
+                .collect();
+            frame.vstack.truncate(base);
+            let r = alloc_values(store, ctx.module, ctx.inst, ti, &obj)?;
+            frame.push(r);
+        }
+        Op::StructNewDefault => {
+            let Imm::GcType(ti) = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            let sf = ctx.module.struct_fields(ti).ok_or(Trap::UndefinedType)?;
+            let obj: Vec<Value> = sf.iter().map(|f| default_field(f.storage)).collect();
+            let r = alloc_values(store, ctx.module, ctx.inst, ti, &obj)?;
+            frame.push(r);
+        }
+        // custom-descriptors allocation: the descriptor is on top and must not be null; it
+        // becomes the object's trailing slot (see `object_descriptor`).
+        Op::StructNewDesc | Op::StructNewDefaultDesc => {
+            let Imm::GcType(ti) = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            let desc = frame.pop();
+            if desc == NULL_REF {
+                return Err(Trap::NullDescriptor);
+            }
+            let sf = ctx.module.struct_fields(ti).ok_or(Trap::UndefinedType)?;
+            let mut obj: Vec<Value> = if instr.op == Op::StructNewDesc {
+                let base = frame.stack_base(sf.len())?;
+                let fields = sf
+                    .iter()
+                    .enumerate()
+                    .map(|(k, f)| pack_field(f.storage, frame.vstack[base + k]))
+                    .collect();
+                frame.vstack.truncate(base);
+                fields
+            } else {
+                sf.iter().map(|f| default_field(f.storage)).collect()
+            };
+            obj.push(desc);
+            let r = alloc_values(store, ctx.module, ctx.inst, ti, &obj)?;
+            frame.push(r);
+        }
+        Op::RefGetDesc => {
+            let idx = gc_object_index(store, frame.pop())?;
+            let d = object_descriptor(ctx.code, store, idx).ok_or(Trap::UndefinedType)?;
+            frame.push(d);
+        }
+
+        // --- WasmGC: array objects ---
+        Op::ArrayNew => {
+            let Imm::GcType(ti) = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            let f = ctx.module.array_field(ti).ok_or(Trap::UndefinedType)?;
+            let len = frame.pop_i32() as u32 as usize;
+            let init = pack_field(f.storage, frame.pop());
+            gc_admit(store, gc_object_bytes(ctx.module, ti, len))?;
+            let data = filled_array(&mut store.wide_hosts, f.storage, len, init)?;
+            let r = alloc_object(store, ctx.module, ctx.inst, ti, len, data)?;
+            frame.push(r);
+        }
+        Op::ArrayNewDefault => {
+            let Imm::GcType(ti) = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            let f = ctx.module.array_field(ti).ok_or(Trap::UndefinedType)?;
+            let len = frame.pop_i32() as u32 as usize;
+            gc_admit(store, gc_object_bytes(ctx.module, ti, len))?;
+            let data = filled_array(&mut store.wide_hosts, f.storage, len, default_field(f.storage))?;
+            let r = alloc_object(store, ctx.module, ctx.inst, ti, len, data)?;
+            frame.push(r);
+        }
+        Op::ArrayNewFixed => {
+            let Imm::GcTypeN { type_index, n } = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            let f = ctx.module.array_field(type_index).ok_or(Trap::UndefinedType)?;
+            let base = frame.stack_base(n as usize)?;
+            let obj: Vec<Value> = (0..n as usize)
+                .map(|k| pack_field(f.storage, frame.vstack[base + k]))
+                .collect();
+            frame.vstack.truncate(base);
+            let r = alloc_values(store, ctx.module, ctx.inst, type_index, &obj)?;
+            frame.push(r);
+        }
+        Op::ArrayLen => {
+            let idx = gc_object_index(store, frame.pop())?;
+            frame.push_i32(array_len(ctx.code, store, idx)? as i32);
+        }
+        // --- WasmGC array bulk ops (added 2026-08-19) ---
+        Op::ArrayNewData | Op::ArrayNewElem => {
+            exec_array_new_seg(frame, ctx, store, instr)?;
+        }
+        Op::ArrayFill => {
+            let Imm::GcType(ti) = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            let f = ctx.module.array_field(ti).ok_or(Trap::UndefinedType)?;
+            let n = frame.pop_i32() as u32 as usize;
+            let v = pack_field(f.storage, frame.pop());
+            let off = frame.pop_i32() as u32 as usize;
+            let idx = gc_object_index(store, frame.pop())?;
+            let w = gc_storage_bytes(f.storage);
+            let len = store.gc_heap[idx].data.len() / w;
+            // Bounds are checked BEFORE any write, so a partially-applied fill can
+            // never be observed — the spec traps without side effects.
+            if off.checked_add(n).is_none_or(|end| end > len) {
+                return Err(Trap::GcOutOfBounds);
+            }
+            let mut one = [0u8; 16];
+            write_slot(&mut one[..w], f.storage, v, &mut store.wide_hosts);
+            for chunk in store.gc_heap[idx].data[off * w..(off + n) * w].chunks_exact_mut(w) {
+                chunk.copy_from_slice(&one[..w]);
+            }
+        }
+        Op::ArrayCopy => {
+            let Imm::GcArrayCopy { dst, src } = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            let df = ctx.module.array_field(dst).ok_or(Trap::UndefinedType)?;
+            let sf = ctx.module.array_field(src).ok_or(Trap::UndefinedType)?;
+            let n = frame.pop_i32() as u32 as usize;
+            let soff = frame.pop_i32() as u32 as usize;
+            let sidx = gc_object_index(store, frame.pop())?;
+            let doff = frame.pop_i32() as u32 as usize;
+            let didx = gc_object_index(store, frame.pop())?;
+            // Validation makes the source's element type a subtype of the destination's: the
+            // same width, and for a reference the same hierarchy, so the same stored layout —
+            // the run is copied as bytes.
+            let w = gc_storage_bytes(df.storage);
+            debug_assert_eq!(w, gc_storage_bytes(sf.storage));
+            let (dlen, slen) =
+                (store.gc_heap[didx].data.len() / w, store.gc_heap[sidx].data.len() / w);
+            if doff.checked_add(n).is_none_or(|e| e > dlen)
+                || soff.checked_add(n).is_none_or(|e| e > slen)
+            {
+                return Err(Trap::GcOutOfBounds);
+            }
+            let (d, s) = (doff * w..(doff + n) * w, soff * w..(soff + n) * w);
+            if didx == sidx {
+                // the SAME object: an overlapping run moves as `memmove` does
+                store.gc_heap[didx].data.copy_within(s, d.start);
+            } else {
+                let (dst, src) = if didx < sidx {
+                    let (a, b) = store.gc_heap.split_at_mut(sidx);
+                    (&mut a[didx], &b[0])
+                } else {
+                    let (a, b) = store.gc_heap.split_at_mut(didx);
+                    (&mut b[0], &a[sidx])
+                };
+                dst.data[d].copy_from_slice(&src.data[s]);
+            }
+        }
+        Op::ArrayInitData | Op::ArrayInitElem => {
+            exec_array_init_seg(frame, ctx, store, instr)?;
+        }
+
+        // --- WasmGC: casts ---
+        Op::RefTest => {
+            let Imm::RefCast(rt) = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            let v = frame.pop();
+            frame.push_i32(i32::from(ref_matches(ctx.module, ctx.code, store, ctx.inst, v, rt)));
+        }
+        Op::RefCastOp => {
+            let Imm::RefCast(rt) = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            let v = *frame.vstack.last().ok_or(Trap::StackUnderflow)?; // peek — value stays
+            if !ref_matches(ctx.module, ctx.code, store, ctx.inst, v, rt) {
+                return Err(Trap::CastFailure);
+            }
+        }
+        // custom-descriptors casts: `[v, desc]` — the descriptor is popped (and must not be
+        // null), the value stays, and the match is `desc_eq_matches`'s identity test.
+        Op::RefCastDescEq => {
+            let Imm::RefCast(rt) = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            let desc = frame.pop();
+            if desc == NULL_REF {
+                return Err(Trap::NullDescriptor);
+            }
+            let v = *frame.vstack.last().ok_or(Trap::StackUnderflow)?;
+            if !desc_eq_matches(ctx.code, store, v, desc, rt) {
+                return Err(Trap::CastFailure);
+            }
+        }
+        // --- SIMD (v128, 0xFD family) ---
+        Op::Simd => {
+            let Imm::Simd(ref s) = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            exec_simd(frame, store, ctx.maps, **s)?;
+        }
+
+        // --- Threads / atomics (0xFE family) ---
+        Op::Atomic => {
+            let Imm::Atomic(ref at) = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            exec_atomic(frame, store, ctx.maps, **at)?;
+        }
+
+        op => exec_numeric(frame, op)?,
     }
+    Ok(())
 }
 
-/// `memory.size` / `memory.grow` (the loads and stores are `run`'s own arms, through [`mem_load`] / [`mem_store`]).
+/// `memory.size` / `memory.grow` (the loads and stores are the register machine's own ops).
 fn exec_memory(frame: &mut Frame, store: &mut Pools, maps: &IndexMaps, instr: &Instr) -> Result<()> {
     match instr.op {
         Op::MemorySize => {
@@ -5016,38 +3568,6 @@ fn gc_admit(store: &Pools, bytes: usize) -> Result<()> {
         return Err(Trap::GcHeapExhausted);
     }
     Ok(())
-}
-
-/// The operand-stack slots and labels a frame reserves fallibly when it starts (letter C66, H3). Labels: 4, the
-/// capacity a `Vec` of 64-byte elements takes on its first push. Operand slots: 8 since C71 (H5), twice
-/// [`STACK_HEADROOM`], so a small function (most calls) never reaches the run loop's growth: at 4, every frame grew
-/// on its second push, and a call-bound `fib(32)` ran 9% slower. A waiting frame is charged 64 bytes more (v50).
-const FIRST_STACK_SLOTS: usize = 8;
-const FIRST_LABELS: usize = 4;
-
-/// The free operand slots the run loop keeps before each instruction that can push more than it pops (C71, H5,
-/// found by rsxtk on 5.1.2; see `room!` in [`run`]): no one instruction pushes more than two (`i64.add128`,
-/// `i64.mul_wide_*`); a call's results and an exception's payload go through [`Frame::extend_values`]. So a running
-/// frame's stack grows only in the run loop, fallibly.
-const STACK_HEADROOM: usize = 4;
-
-/// Grow `v` by at least `need` (doubling), fallibly: "call stack exhausted" when the host cannot give it (C71,
-/// H5). Out of line: the run loop and the label pushes call it only when full.
-#[cold]
-#[inline(never)]
-fn grow_fallibly<T>(v: &mut Vec<T>, need: usize) -> Result<()> {
-    v.try_reserve(need.max(v.capacity()).max(16)).map_err(|_| Trap::CallStackExhausted)
-}
-
-/// A new frame's vectors, reserved fallibly ([`FIRST_STACK_SLOTS`]): "call stack exhausted" when the host cannot
-/// give them (letter C66, H3).
-#[cold]
-#[inline(never)]
-fn reserve_frame(locals: &mut Vec<Value>, vstack: &mut Vec<Value>, labels: &mut Vec<Label>, n_locals: usize) -> Result<()> {
-    let ok = locals.try_reserve(n_locals).is_ok()
-        && vstack.try_reserve(FIRST_STACK_SLOTS).is_ok()
-        && labels.try_reserve(FIRST_LABELS).is_ok();
-    if ok { Ok(()) } else { Err(Trap::CallStackExhausted) }
 }
 
 /// `n` zero bytes for a new linear memory, or [`Trap::MemoryLimitExceeded`] when the host cannot allocate them
@@ -5414,7 +3934,7 @@ fn desc_eq_matches(code: &[InstanceData], store: &Pools, v: Value, desc: Value, 
 /// ⚠️ This type is the whole point of the tail-call proposal. `return_call f` must **replace** the
 /// current frame, not stack a new one on top of it — the feature exists so that mutual recursion can
 /// run unbounded, which is exactly what a "call then return" implementation fails to deliver while
-/// still producing correct answers on every conformance test. So instead of `run` recursing into
+/// still producing correct answers on every conformance test. So instead of `regs::run` recursing into
 /// `call_function`, it *reports* the intended callee and unwinds; [`call_function`] loops, reusing
 /// its own native stack frame. Native stack depth stays constant however long the chain runs.
 struct TailCall {
@@ -5736,8 +4256,8 @@ fn take<const N: usize>(d: &[u8], at: usize) -> [u8; N] {
 
 /// `struct.get*` / `array.get*`: field `field` of type `ti` (element `index` of an array) of the object
 /// `r` references, as the running instance `inst` reads it, widened as the instruction asks (`signed` for
-/// `_s`; a packed field otherwise zero-extends). The whole access is one call, so `run` keeps only a pop
-/// and a push per arm (see the note above [`RefLayout`]).
+/// `_s`; a packed field otherwise zero-extends). The whole access is one call, so [`exec_fixed`] keeps only a
+/// pop and a push per arm (see the note above [`RefLayout`]).
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn gc_load(code: &[InstanceData], inst: usize, store: &Pools, r: Value, ti: u32, field: u32, index: usize, signed: bool) -> Result<Value> {
@@ -10805,25 +9325,10 @@ mod backtrace_tests {
         }
     }
 
-    /// Letter C66, H3, the frame half (review B-F2): a frame the host cannot give is "call stack exhausted", not
-    /// an abort. Validation caps a body at 50,000 locals (~800 KB), which every test host gives, so the module
-    /// path cannot reach the refusal: this drives `reserve_frame` itself with a count no host can reserve, then
-    /// checks an ordinary frame gets the capacity `call_function` relies on (its `resize` then cannot allocate).
+    /// The patterns W16 item 5 fused on the stack machine (`local.get; local.get | const; bin; local.set | br_if`),
+    /// kept as a test of the register machine's folding of the same shapes.
     #[test]
-    fn a_frame_the_host_cannot_allocate_is_call_stack_exhausted() {
-        let (mut locals, mut vstack, mut labels) = (Vec::new(), Vec::new(), Vec::new());
-        assert_eq!(
-            reserve_frame(&mut locals, &mut vstack, &mut labels, usize::MAX / 32),
-            Err(Trap::CallStackExhausted)
-        );
-        reserve_frame(&mut locals, &mut vstack, &mut labels, 100).unwrap();
-        assert!(locals.capacity() >= 100 && vstack.capacity() >= FIRST_STACK_SLOTS && labels.capacity() >= FIRST_LABELS);
-    }
-
-    /// W16 item 5: each superinstruction pattern gives what its ops give one by one, and is in fact fused
-    /// (the side table marks it, so the test runs the fused arm and not the plain one).
-    #[test]
-    fn superinstructions_compute_what_their_ops_do() {
+    fn superinstruction_shapes_compute_what_their_ops_do() {
         let src = br#"(module
             (func (export "f") (param $a i32) (param $b i32) (param $x i64) (result i64) (local $t i32) (local $u i64)
               (local.set $t (i32.sub (local.get $a) (local.get $b)))         ;; L L bin set
@@ -10844,16 +9349,10 @@ mod backtrace_tests {
         assert_eq!(as_i64(r[0]), -85);
         let lp = func_index(&store, id, "loop");
         assert_eq!(store.invoke_index(id, lp, &[i32_value(1000)]).map(|r| as_i32(r[0])), Ok(1000));
-        let slot = store.slot(id).unwrap();
-        for (body, want) in [(0, 4), (1, 2)] {
-            let dec = store.code[slot].func_bodies[body].decoded.get().unwrap();
-            let marked = dec.fused.iter().filter(|&&k| k != 0).count();
-            assert_eq!(marked, want, "body {body}: patterns fused");
-        }
     }
 
-    /// W16 item 5: a fused compare + `br_if` loop that runs out of iterations traps at the `br_if`'s own
-    /// offset, as the unfused loop did (the back-edge tick is in the branch, taken from the `br_if`'s pc).
+    /// A compare + `br_if` loop that runs out of iterations traps at the `br_if`'s own offset, though the
+    /// register machine folds the compare into the branch (and the stack machine fused it, W16 item 5).
     #[test]
     fn a_fused_br_if_traps_at_its_own_offset() {
         let src = br#"(module

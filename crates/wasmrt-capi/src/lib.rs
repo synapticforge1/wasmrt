@@ -524,6 +524,9 @@ pub struct wasmrt_wasi_config {
     args: Vec<Vec<u8>>,
     env: Vec<(Vec<u8>, Vec<u8>)>,
     preopens: Vec<(String, String, bool)>,
+    /// TCP listeners bound by `wasmrt_wasi_config_tcplisten` (W18), in order. Each WASI context defined from this
+    /// config gets its own handle to the same socket (`try_clone`), after the preopened directories.
+    listeners: Vec<std::net::TcpListener>,
 }
 
 // =====================================================================================
@@ -1225,6 +1228,16 @@ capi! {
                 return err(format!("cannot preopen {host}: errno {e}"));
             }
         }
+        // Listeners after the directories (W18), as the CLI's `--tcplisten`: a libc finds its preopens by asking
+        // fd 3, 4, … until one is not a directory, so a listener first would hide them.
+        for l in &c.listeners {
+            match l.try_clone() {
+                Ok(l) => {
+                    ctx.preopen_listener(l);
+                }
+                Err(e) => return err(format!("cannot hand the guest a listener: {e}")),
+            }
+        }
         let shared = wasmrt_core::wasi::shared(ctx);
         // Namespaced, NOT a fallback: an embedder who also defines `env.foo` should still
         // get a link error for a typo, rather than a WASI stub answering NOSYS at runtime.
@@ -1394,6 +1407,40 @@ capi! {
             return err(format!("not a directory: {h}"));
         }
         c.preopens.push((h.to_string(), g.to_string(), read_only));
+        core::ptr::null_mut()
+    }
+}
+
+capi! {
+    fn wasmrt_wasi_config_tcplisten(
+        p: *mut wasmrt_wasi_config,
+        addr: *const c_char,
+        bound_port: *mut u16,
+    ) -> *mut wasmrt_error {
+        #[allow(unsafe_code, reason = "borrowing caller handles via the ffi primitives")]
+        let (c, a) = unsafe { (ffi::opt_mut(p), ffi::cstr(addr)) };
+        let (Some(c), Some(a)) = (c, a) else {
+            return err("wasmrt_wasi_config_tcplisten: a required argument was NULL or not UTF-8");
+        };
+        // The CLI's `--tcplisten` words: an IP address and a port, never a host name to resolve.
+        if a.parse::<std::net::SocketAddr>().is_err() {
+            return err(format!("{a}: expected an IP address and port, e.g. 127.0.0.1:8080"));
+        }
+        // Bound now, not at `wasmrt_linker_define_wasi`, so the caller learns the port (port 0 lets the OS pick)
+        // and an address in use is reported here.
+        let l = match std::net::TcpListener::bind(a) {
+            Ok(l) => l,
+            Err(e) => return err(format!("cannot listen on {a}: {e}")),
+        };
+        if !bound_port.is_null() {
+            let port = match l.local_addr() {
+                Ok(s) => s.port(),
+                Err(e) => return err(format!("cannot read the port bound on {a}: {e}")),
+            };
+            #[allow(unsafe_code, reason = "writing the caller's optional out-parameter via the ffi primitive")]
+            unsafe { ffi::out(bound_port, port) };
+        }
+        c.listeners.push(l);
         core::ptr::null_mut()
     }
 }

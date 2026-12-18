@@ -399,6 +399,16 @@ wasmrt_error_t *wasmrt_wasi_config_preopen_dir(wasmrt_wasi_config_t *,
                                                const char *host_path, const char *guest_path,
                                                bool read_only);
 
+/* Open a TCP listener on `addr`, an IP address and port ("127.0.0.1:8080"; port 0 lets the OS pick
+ * one), and hand it to the guest as a socket fd after the preopened directories, as the CLI's
+ * --tcplisten does (since 5.2.0). Preview 1 has no call that opens a socket, so this is the only way
+ * a guest reaches the network: it may accept connections on the listener and talk on them, nothing
+ * else. The listener is bound HERE, so an address in use is reported by this call; `bound_port`,
+ * when not NULL, receives the port bound. Each wasmrt_linker_define_wasi from this config hands its
+ * guest the same socket. Returns an error if `addr` does not parse or cannot be bound. */
+wasmrt_error_t *wasmrt_wasi_config_tcplisten(wasmrt_wasi_config_t *, const char *addr,
+                                             uint16_t *bound_port);
+
 /* The exit code a guest passed to `proc_exit`, if it called it. Read after instantiate or
  * a call returns. */
 bool wasmrt_wasi_exit_code(const wasmrt_linker_t *, int32_t *out);

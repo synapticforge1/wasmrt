@@ -1,13 +1,14 @@
 # STATE: wasmrt
 
-Updated: 2026-12-18: toward 5.2.0 (a MINOR): C71, W18 and the spike committed (`46b20ea`); the register machine's
-phase 1 built and checked, committed `0a21858` (2.3-2.6x vs 5.1.2) with the no_std fix to `46b20ea`; unpushed
+Updated: 2026-12-18: toward 5.2.0 (a MINOR). Pushed through `cf0bef4` (phase 1 `0a21858`). UNCOMMITTED in the tree
+(owner, 12-18: "fix the W18 gaps then fix the remaining items from W16, W17, and W19 before W20"): W18's two gaps,
+W16 phases 2-3 (the stack loop removed), W17 P0 met, W19's levers; all checked (open-work.md); surface: 2 new
 
 ## Version
 - Released: 5.1.2 on 2026-12-17 (UTC); tag `v5.1.2` on `5096869`, crates.io ×3, run `50180948052`; read back as a
   user (`wasmrt 5.1.2 (abi 1)`); released surface `392f1b9`
-- Previous: 5.1.1 on 2026-12-17 (tag on `ef636ea`). Working branch: `main`; pushed at `46b20ea`
-  (12-17: `a82560f` C71, W18, the spike; `d359d13` the surface, 20 new; `46b20ea` memory), read back
+- Previous: 5.1.1 on 2026-12-17 (tag on `ef636ea`). Working branch: `main`; pushed at `cf0bef4`
+  (12-17: `a82560f` C71, W18, the spike; `d359d13` the surface, 20 new; 12-18: `0a21858` phase 1; memory after each)
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -27,7 +28,8 @@ phase 1 built and checked, committed `0a21858` (2.3-2.6x vs 5.1.2) with the no_s
   `scripts/headers.ts` in the gate; the behaviour corpus has a generated PROVENANCE.md (licensing.md)
 ## Review
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md.
-  `v5.1.2..` (C71, W18, the register machine) is NOT reviewed yet; the release review covers it.
+  `v5.1.2..` (C71, W18, the register machine, now the only interpreter) is NOT reviewed yet; the release review
+  covers it.
   Earlier reviews (W12, W13, 5.0.0, 5.0.2, 5.1.0) are in release.md and review-issues.md.
 - The 5.1.2 review over `v5.1.1..7444f14` (W16 item 6's scope, H49's headers, C66 H3 / H4, contract v53): B-F1,
   B-F2, H-F1, H-F2, then HR-F1 (the path cap); re-review 2 EMPTY; full suite PASSED on both (gate 25 / 25, 694 and
@@ -37,13 +39,13 @@ phase 1 built and checked, committed `0a21858` (2.3-2.6x vs 5.1.2) with the no_s
 
 ## Next
 Owner, 12-17: "proceed with items 1 through 5 before we do the next release", W20 added as the sixth. Done: 1
-(W18), 5 (the below-floor notes), item 2's spike gate and its phase 1 (12-18, `0a21858`, unpushed, with the no_std
-fix to pushed `46b20ea`; open-work.md W16). Owner, 12-18: a new session before the wasmtime runs. Left:
-1. W20 next (owner): wasmrt against wasmtime over the test files (`scripts/speed.ts`; its `--wasmtime` must
+(W18, its two gaps 12-18), 5 (the below-floor notes), item 2 (W16 item 6, all phases, 12-18), W17 P0 (met by the
+register machine), W19's levers but step 3 (open-work.md). Left:
+1. Commit (on the owner's word): the work, then `surface.ts --update` (2 new) on its own
+2. W19 step 3 (WASI behind a JS backend; at most 103 KB of 601 KB) and steps 2, 4, 5: the owner's to decide
+3. W20 next (owner): wasmrt against wasmtime over the test files (`scripts/speed.ts`; its `--wasmtime` must
    name the real executable, not a package manager's shim), then the gaps and memory
-2. W16 phases 2-3 (design-w16-register-machine.md); W17 P0 (P1 waits on binaryang's tag, C67)
-3. W19's levers for `wasmrt-web` (loaders.md)
-4. Then: a full review, release 5.2.0 (level the owner's), C71's answer.
+4. Then: a full review, release 5.2.0 (level the owner's), C71's answer. W17 P1-P6 wait on binaryang's tag (C67).
    Waiting on others: C66 and C65 (rsxtk closes), C64 (wazmrt mirrors v48-v54), H47 (wazmrt's part), C72
 
 ## Waiting on owner

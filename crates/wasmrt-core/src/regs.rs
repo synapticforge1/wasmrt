@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! W16 item 6, phases 0 and 1: a **register machine** for the functions it covers.
+//! W16 item 6: the **register machine**, the interpreter every function runs on (since 5.2.0; the stack
+//! machine it replaced is gone).
 //!
-//! A covered function is lowered once, at its first call, from the stack IR into [`SOp`]s whose operands are
-//! **slots** in one per-frame array: the locals first, then one slot for each operand-stack height
-//! (`design-w16-register-machine.md` §4). Every other function runs on [`super::run`] as before; a lowered
-//! function calls them, and they call it, through [`super::call_function`], so the two mix freely.
+//! A function is lowered once, at its first call, from the stack IR into [`SOp`]s whose operands are **slots**
+//! in one per-frame array: the locals first, then one slot for each operand-stack height
+//! (`design-w16-register-machine.md` §4). Calls go through [`super::call_function`].
 //!
-//! **What it covers (phase 1, the core):** i32 / i64 / f32 / f64 locals, results and constants; `block`,
-//! `loop` and `if` / `else` with any numeric block type (parameters and multi-value included); `br`, `br_if`,
-//! `br_table`, `return`, `call`, `call_indirect`, `drop`, `select`, `nop`, `unreachable`; globals; every load and
-//! store, on any memory; and through one generic op ([`K::Fixed`]) every other instruction of the numeric
-//! classes (core, sign extension, saturating conversions), `memory.size` / `grow` / `copy` / `fill` / `init`,
-//! `data.drop`, the table instructions and `elem.drop`, run by the stack loop's own code ([`super::exec_fixed`])
-//! so each keeps one implementation. A body with anything else, or a local or result that is not a number, is
-//! not lowered ([`lower`] answers `None`) and runs on [`super::run`]; phase 2 takes the rest.
+//! **What it covers: the whole language.** Control flow (`block`, `loop`, `if`, branches, `br_table`, the
+//! `br_on_*` family, calls of every kind and tail calls, `try_table` and the legacy `try` / `catch` /
+//! `delegate`, `throw`, `throw_ref`, `rethrow`) is lowered to its own ops; locals, constants, globals and the
+//! common loads, stores and arithmetic too. Every other instruction is DATA (it neither branches, calls nor
+//! throws) and runs through a generic op ([`K::Fixed`], [`K::Exec`]) on [`super::exec_fixed`], so each keeps one
+//! implementation. [`lower`] answers `None` only for a body validation would refuse (a hand-built, unvalidated
+//! one), and its call traps.
 //!
 //! **The translation.** The operand stack becomes slot `locals + height`, so every value has a home that the
 //! lowering knows. A `local.get` or a constant emits nothing: it stays a reference to the local's slot or an
@@ -36,11 +35,11 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use super::{
-    as_i32, as_i64, bin_i32, bin_i64, cmp_i32, cmp_i64, i32_value, i64_value, mem_at, Ctx, Decoded, Frame, Pools,
-    Result, Trap, Value,
+    as_i32, as_i64, bin_i32, bin_i64, cmp_i32, cmp_i64, i32_value, i64_value, mem_at, Ctx, Decoded, Exception, Frame,
+    Pools, Result, TailCall, Trap, Value, NULL_REF,
 };
 use crate::module::Module;
-use crate::opcode::{BlockType, Imm, Instr, Op};
+use crate::opcode::{BlockType, CatchKind, Imm, Instr, Op};
 use crate::types::ValType;
 
 /// No destination: the `a` of an op that writes no slot, so no peephole can mistake it for one.
@@ -134,7 +133,34 @@ enum K {
     /// The stack IR's instruction at `pc`, run by [`super::exec_fixed`] on a scratch operand stack: its operands
     /// from slots `b`, `c`, `x` (`code & 0xf` of them), its result, when `code >> 4` is 1, into `a`
     Fixed,
+    /// The same for any operand and result count (phase 2): the `c` operands in slots `b..`, the `x` results
+    /// written back from slot `b`
+    Exec,
     Unreachable,
+    /// jump to `c` if slot `b` is null / not null (`br_on_null`, `br_on_non_null`)
+    BrNull,
+    BrNonNull,
+    /// jump to `c` if the reference in slot `a` matches the cast target of the stack IR's `br_on_cast*` at `pc`
+    /// (`code` 0), or does not (`code` 1)
+    BrCast,
+    /// the same for the descriptor casts, the descriptor in slot `b` (null traps)
+    BrCastDesc,
+    /// `call_ref` through the funcref in slot `a`, the `c` arguments in slots `b..`, results back to `b..`
+    CallRef,
+    /// The tail calls: function `x`; through the table (the instruction at `pc`) with the index in slot `a`; or
+    /// through the funcref in slot `a`; the `c` arguments in slots `b..`
+    TailCall,
+    TailCallIndirect,
+    TailCallRef,
+    /// throw tag `x` (the module's index) with the `c` values in slots `b..`
+    Throw,
+    /// throw the exception the exnref in slot `a` holds
+    ThrowRef,
+    /// throw again the exception the legacy `try` with catch slot `x` caught
+    Rethrow,
+    /// A handler's landing pad: when `b` is 1 (a `catch`, not a `catch_all`), the caught exception's `c` values
+    /// into slots `a..`; then, when `x` is 1, an exnref to it
+    CatchVals,
 }
 
 impl SOp {
@@ -143,7 +169,9 @@ impl SOp {
         match self.k {
             K::Br | K::BrNz | K::BrZ | K::BrCmp32 | K::BrCmp32Imm | K::BrCmp64 | K::BrCmp64Imm | K::Call
             | K::CallIndirect | K::BrTable | K::Return | K::Store | K::StoreI32 | K::StoreI64 | K::GlobalSet
-            | K::Unreachable => None,
+            | K::Unreachable | K::Exec | K::BrNull | K::BrNonNull | K::BrCast | K::BrCastDesc | K::CallRef
+            | K::TailCall | K::TailCallIndirect | K::TailCallRef | K::Throw | K::ThrowRef | K::Rethrow
+            | K::CatchVals => None,
             K::Fixed if self.code >> 4 == 0 => None,
             _ => Some(self.a),
         }
@@ -156,6 +184,31 @@ pub(super) struct Lowered {
     /// `br_table`'s jump tables, one after another: each entry the op index of a target's stub.
     tables: Box<[u32]>,
     n_slots: u32,
+    /// The exception handlers (`try_table`s and legacy `try`s), and for each op that can raise an exception
+    /// (a call or a throw) inside one, the innermost handler that sees it: `(op index, handler)`, by op index.
+    handlers: Box<[Handler]>,
+    sites: Box<[(u32, u32)]>,
+    /// How many legacy `try`s: each keeps the exception its `catch` caught, for `rethrow`.
+    n_caught: u32,
+}
+
+/// No handler: an exception raised here leaves the function.
+const NO_HANDLER: u32 = u32::MAX;
+
+/// One exception handler, and the one outside it that an exception it does not catch reaches next.
+struct Handler {
+    kind: HKind,
+    parent: u32,
+}
+
+enum HKind {
+    /// A `try_table`'s clauses, each with the op index of its landing pad (a [`K::CatchVals`], then the branch).
+    Table(Vec<(CatchKind, u32, u32)>),
+    /// A legacy `try`: its `catch` / `catch_all` clauses (`None` the tag of `catch_all`), each with the op index of
+    /// its handler's first op; `caught` its catch slot.
+    Legacy { clauses: Vec<(Option<u32>, u32)>, caught: u32 },
+    /// A legacy `try ... delegate l`: catches nothing here and hands the exception to handler `l` names.
+    Delegate(u32),
 }
 
 impl Lowered {
@@ -176,7 +229,23 @@ enum Opnd {
     Imm(i64),
 }
 
+/// What a construct is, for the exception handlers: which ones catch, and when.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CK {
+    Block,
+    TryTable,
+    /// A legacy `try` in its body: its `catch` clauses apply.
+    Try,
+    /// A legacy `try` in one of its `catch` blocks: its clauses no longer apply, and `rethrow` may name it.
+    Catch,
+}
+
 struct Ctrl {
+    kind: CK,
+    /// The construct's handler, for a `try_table` or a legacy `try`.
+    handler: u32,
+    /// A legacy `try`'s catch slot.
+    caught: u32,
     is_loop: bool,
     /// The stack height at the construct's start, below its parameters: its results go to the slots from here,
     /// and a `loop`'s parameters too, when a branch goes back to it.
@@ -209,6 +278,26 @@ struct Lowering<'m> {
     /// may merge it with the op before.
     label_at: usize,
     pc: u32,
+    handlers: Vec<Handler>,
+    sites: Vec<(u32, u32)>,
+    n_caught: u32,
+}
+
+/// A construct with no handler of its own.
+fn ctrl(is_loop: bool, height: u32, params: u32, results: u32, start: u32) -> Ctrl {
+    Ctrl {
+        kind: CK::Block,
+        handler: NO_HANDLER,
+        caught: 0,
+        is_loop,
+        height,
+        params,
+        results,
+        start,
+        fixups: Vec::new(),
+        else_fixup: None,
+        saved: None,
+    }
 }
 
 /// Why a body is not lowered: the register machine does not cover all of the language yet.
@@ -352,25 +441,26 @@ impl Lowering<'_> {
         }
     }
 
-    /// A block type's parameter and result counts, when every one is a number.
+    /// A block type's parameter and result counts (a slot holds a value of any type).
     fn block_sig(&self, bt: BlockType) -> L<(u32, u32)> {
         match bt {
             BlockType::Empty => Ok((0, 0)),
-            BlockType::Value(t) if numeric(&t) => Ok((0, 1)),
             BlockType::TypeIndex(ti) => {
                 let ft = self.module.func_sig_ref(ti).ok_or(NotCovered)?;
-                if !ft.params.iter().all(numeric) || !ft.results.iter().all(numeric) {
-                    return Err(NotCovered);
-                }
                 Ok((ft.params.len() as u32, ft.results.len() as u32))
             }
-            _ => Err(NotCovered),
+            // One result: a value type, or a concrete reference carried unresolved.
+            _ => Ok((0, 1)),
         }
     }
 
-    /// Move the top `n` values into the slots from height `to`, for a branch or a block's end.
-    fn move_results(&mut self, n: u32, to: u32) {
+    /// Move the top `n` values into the slots from height `to`, for a branch or a block's end. A stack with fewer
+    /// than `n` (an unvalidated body only) is not lowered.
+    fn move_results(&mut self, n: u32, to: u32) -> L<()> {
         let top = self.height();
+        if top < n {
+            return Err(NotCovered);
+        }
         for i in 0..n {
             let h = top - n + i;
             let dst = self.home(to + i);
@@ -388,6 +478,7 @@ impl Lowering<'_> {
                 }
             }
         }
+        Ok(())
     }
 
     /// A jump to label `depth`: its target, or a fixup to patch at the block's end.
@@ -449,15 +540,67 @@ impl Lowering<'_> {
         let mut depth = 0u32;
         while i < ir.len() {
             match ir[i].op {
-                Op::Block | Op::Loop | Op::If => depth += 1,
-                Op::Else if depth == 0 => return i,
-                Op::End if depth == 0 => return i,
-                Op::End => depth -= 1,
+                Op::Block | Op::Loop | Op::If | Op::TryTable | Op::TryLegacy => depth += 1,
+                Op::Else | Op::End | Op::CatchLegacy | Op::CatchAll | Op::Delegate if depth == 0 => return i,
+                Op::End | Op::Delegate => depth -= 1,
                 _ => {}
             }
             i += 1;
         }
         i
+    }
+
+    /// The innermost handler that sees an exception raised here: a `try_table`, or a legacy `try` in its body.
+    fn active_handler(&self) -> u32 {
+        Self::active_from(&self.ctrls)
+    }
+
+    fn active_from(ctrls: &[Ctrl]) -> u32 {
+        ctrls
+            .iter()
+            .rev()
+            .find(|c| matches!(c.kind, CK::TryTable | CK::Try) && c.handler != NO_HANDLER)
+            .map_or(NO_HANDLER, |c| c.handler)
+    }
+
+    /// Record op `at`, which can raise an exception, against the handler that sees it.
+    fn site(&mut self, at: usize) {
+        let h = self.active_handler();
+        if h != NO_HANDLER {
+            self.sites.push((at as u32, h));
+        }
+    }
+
+    /// The top `n` values into their homes, for an op that reads them as one run of slots: their first slot.
+    fn materialize_top(&mut self, n: u32) -> L<u32> {
+        let top = self.height();
+        let base = top.checked_sub(n).ok_or(NotCovered)?;
+        for h in base..top {
+            self.materialize(h);
+        }
+        Ok(self.home(base))
+    }
+
+    /// The slot of the value on top, written to its home first if it is an immediate (a reference never is).
+    fn top_slot(&mut self) -> L<u32> {
+        let h = self.height().checked_sub(1).ok_or(NotCovered)?;
+        if matches!(self.stack[h as usize], Opnd::Imm(_)) {
+            self.materialize(h);
+        }
+        let o = self.stack[h as usize];
+        Ok(self.reg(h, o))
+    }
+
+    /// A branch to label `d` taken when `skip` (a conditional jump, its target patched here) is NOT: `skip` jumps
+    /// over the moves the label's values need and the jump itself.
+    fn branch_unless(&mut self, skip: SOp, d: u32) -> L<()> {
+        let (n, to) = self.branch_arity(d)?;
+        let at = self.emit(skip);
+        self.move_results(n, to)?;
+        self.jump(op(K::Br, 0, 0, 0, 0, self.pc), d)?;
+        let here = self.bind_label();
+        self.ops[at].c = here;
+        Ok(())
     }
 
     fn end_block(&mut self, c: Ctrl, here: u32) {
@@ -531,7 +674,7 @@ fn compare(o: Op) -> Option<(u8, bool)> {
     })
 }
 
-/// Lower a body, or `None` when it uses anything phase 0 does not cover (it then runs on [`super::run`]).
+/// Lower a body, or `None` for one validation would refuse (its call then traps).
 /// `locals` counts the parameters; `local_types` are every local's types, parameters first.
 pub(super) fn lower(
     ir: &[Instr],
@@ -540,11 +683,8 @@ pub(super) fn lower(
     local_types: &[ValType],
     results: &[ValType],
 ) -> Option<Lowered> {
-    if !local_types.iter().all(numeric) || !results.iter().all(numeric) {
-        return None;
-    }
     let locals = u32::try_from(local_types.len()).ok()?;
-    let n_results = results.len() as u32;
+    let n_results = u32::try_from(results.len()).ok()?;
     let mut lw = Lowering {
         module,
         arity,
@@ -557,15 +697,22 @@ pub(super) fn lower(
         saves: 0,
         label_at: 0,
         pc: 0,
+        handlers: Vec::new(),
+        sites: Vec::new(),
+        n_caught: 0,
     };
     // The function itself is the outermost block: a branch to it returns.
-    lw.ctrls.push(Ctrl { is_loop: false, height: 0, params: 0, results: n_results, start: 0, fixups: Vec::new(), else_fixup: None, saved: None });
+    lw.ctrls.push(ctrl(false, 0, 0, n_results, 0));
     let mut i = 0usize;
     while i < ir.len() {
         lw.pc = i as u32;
         if lower_one(&mut lw, ir, &mut i).is_err() {
             return None;
         }
+    }
+    // A body that did not close its function block (only a hand-built one) ends in no `Return`.
+    if !lw.ctrls.is_empty() || lw.ops.last().is_none_or(|o| o.k != K::Return) {
+        return None;
     }
     // The save slots go above the operand stack's: renumber them now that its peak is known.
     let save_base = locals.checked_add(lw.max_height)?;
@@ -578,12 +725,79 @@ pub(super) fn lower(
             o.b = save_base + (o.b & !SAVE);
         }
     }
-    Some(Lowered { ops: lw.ops.into_boxed_slice(), tables: lw.tables.into_boxed_slice(), n_slots })
+    let n_ops = lw.ops.len() as u64;
+    // Every slot an op names is in the frame, every jump lands on an op and every catch slot exists: proved here
+    // once, so running never indexes past them (instantiation does not validate; a hand-built body gets here).
+    let fits = lw.ops.iter().all(|o| {
+        slot_bound(o) <= u64::from(n_slots)
+            && (!is_jump(o.k) || u64::from(o.c) < n_ops)
+            && (o.k != K::Rethrow || (o.x as u64) < u64::from(lw.n_caught))
+            && (o.k != K::BrTable || u64::from(o.b) + u64::from(o.c) < lw.tables.len() as u64)
+    }) && lw.tables.iter().all(|&t| u64::from(t) < n_ops)
+        && lw.handlers.iter().all(|h| match &h.kind {
+            HKind::Table(cl) => cl.iter().all(|c| u64::from(c.2) < n_ops),
+            HKind::Legacy { clauses, caught } => clauses.iter().all(|c| u64::from(c.1) < n_ops) && *caught < lw.n_caught,
+            HKind::Delegate(_) => true,
+        });
+    if !fits {
+        return None;
+    }
+    Some(Lowered {
+        ops: lw.ops.into_boxed_slice(),
+        tables: lw.tables.into_boxed_slice(),
+        n_slots,
+        handlers: lw.handlers.into_boxed_slice(),
+        sites: lw.sites.into_boxed_slice(),
+        n_caught: lw.n_caught,
+    })
 }
 
-/// A value the register machine holds in a slot: a number (a slot is untyped, as the stack loop's are).
-fn numeric(t: &ValType) -> bool {
-    matches!(*t, ValType::I32 | ValType::I64 | ValType::F32 | ValType::F64)
+/// Whether an op's `c` is a jump target.
+fn is_jump(k: K) -> bool {
+    matches!(
+        k,
+        K::Br | K::BrNz | K::BrZ | K::BrCmp32 | K::BrCmp32Imm | K::BrCmp64 | K::BrCmp64Imm | K::BrNull | K::BrNonNull
+            | K::BrCast | K::BrCastDesc
+    )
+}
+
+/// One past the highest slot op `o` reads or writes (a call's results are checked when they arrive: their count
+/// is the callee's).
+fn slot_bound(o: &SOp) -> u64 {
+    let (a, b, c, x) = (u64::from(o.a), u64::from(o.b), u64::from(o.c), o.x as u64);
+    let one = |s: u64| s + 1;
+    match o.k {
+        K::Br | K::Unreachable | K::Rethrow => 0,
+        K::Const | K::GlobalGet => one(a),
+        K::GlobalSet | K::BrNz | K::BrZ | K::BrNull | K::BrNonNull => one(b),
+        K::BrCmp32Imm | K::BrCmp64Imm | K::BrCast | K::ThrowRef | K::BrTable => one(a),
+        K::BrCmp32 | K::BrCmp64 | K::BrCastDesc => one(a).max(one(b)),
+        K::Copy | K::Add32Imm | K::Sub32Imm | K::Add64Imm | K::Sub64Imm | K::Bin32Imm | K::Bin64Imm | K::Cmp32Imm
+        | K::Cmp64Imm | K::Eqz32 | K::Eqz64 | K::ExtendU | K::ExtendS | K::Wrap | K::Load | K::LoadI32 | K::LoadI64
+        | K::Store | K::StoreI32 | K::StoreI64 => one(a).max(one(b)),
+        K::Add32 | K::Sub32 | K::Add64 | K::Sub64 | K::Bin32 | K::Bin64 | K::Cmp32 | K::Cmp64 => {
+            one(a).max(one(b)).max(one(c))
+        }
+        K::Select => one(a).max(one(b)).max(one(c)).max(one(x)),
+        K::Fixed => {
+            let n = o.code & 0xf;
+            let mut m = if o.code >> 4 == 1 { one(a) } else { 0 };
+            if n > 0 {
+                m = m.max(one(b));
+            }
+            if n > 1 {
+                m = m.max(one(c));
+            }
+            if n > 2 {
+                m = m.max(one(x));
+            }
+            m
+        }
+        K::Exec => b + c.max(x),
+        K::Call | K::Return | K::TailCall | K::Throw => b + c,
+        K::CallIndirect | K::CallRef | K::TailCallIndirect | K::TailCallRef => one(a).max(b + c),
+        K::CatchVals => a + c + x,
+    }
 }
 
 /// The stack effect of an instruction the generic op ([`K::Fixed`]) runs: `pops | pushes << 4`, or `None`: the
@@ -625,6 +839,84 @@ fn fixed_effect(o: Op) -> Option<u8> {
     })
 }
 
+/// The stack effect `(pops, pushes)` of a data instruction the generic ops run ([`super::exec_fixed`]), or `None`
+/// for anything else (control flow, which the lowering does itself). [`fixed_effect`]'s classes, then wide
+/// arithmetic, references, i31, GC objects and casts (their counts from the types they name), SIMD (the
+/// validator's own table, [`crate::validate::simd_sig`]) and atomics. Held to the shared definitions (D1) by
+/// `every_data_instructions_effect_is_its_signature`.
+fn effect(instr: &Instr, module: &Module) -> Option<(u32, u32)> {
+    if let Some(e) = fixed_effect(instr.op) {
+        return Some((u32::from(e & 0xf), u32::from(e >> 4)));
+    }
+    Some(match instr.op {
+        Op::I64Add128 | Op::I64Sub128 => (4, 2),
+        Op::I64MulWideS | Op::I64MulWideU => (2, 2),
+        Op::RefNull | Op::RefFunc | Op::StructNewDefault => (0, 1),
+        Op::RefIsNull
+        | Op::RefAsNonNull
+        | Op::AnyConvertExtern
+        | Op::ExternConvertAny
+        | Op::RefI31
+        | Op::I31GetS
+        | Op::I31GetU
+        | Op::RefGetDesc
+        | Op::StructNewDefaultDesc
+        | Op::StructGet
+        | Op::StructGetS
+        | Op::StructGetU
+        | Op::ArrayNewDefault
+        | Op::ArrayLen
+        | Op::RefTest
+        | Op::RefCastOp => (1, 1),
+        Op::RefEq
+        | Op::ArrayNew
+        | Op::ArrayNewData
+        | Op::ArrayNewElem
+        | Op::ArrayGet
+        | Op::ArrayGetS
+        | Op::ArrayGetU
+        | Op::RefCastDescEq => (2, 1),
+        Op::StructSet => (2, 0),
+        Op::ArraySet => (3, 0),
+        Op::ArrayFill | Op::ArrayInitData | Op::ArrayInitElem => (4, 0),
+        Op::ArrayCopy => (5, 0),
+        Op::StructNew | Op::StructNewDesc => {
+            let Imm::GcType(ti) = instr.imm else { return None };
+            let n = u32::try_from(module.struct_fields(ti)?.len()).ok()?;
+            (n.checked_add(u32::from(instr.op == Op::StructNewDesc))?, 1)
+        }
+        Op::ArrayNewFixed => {
+            let Imm::GcTypeN { n, .. } = instr.imm else { return None };
+            (n, 1)
+        }
+        Op::Simd => {
+            let Imm::Simd(s) = &instr.imm else { return None };
+            let sg = crate::validate::simd_sig(s.sub);
+            (sg.pop.len() as u32, sg.push.len() as u32)
+        }
+        Op::Atomic => {
+            let Imm::Atomic(a) = &instr.imm else { return None };
+            match a.sub {
+                0x03 => (0, 0),         // atomic.fence
+                0x00 => (2, 1),         // notify
+                0x01 | 0x02 => (3, 1),  // wait32 / wait64
+                0x10..=0x16 => (1, 1),  // loads
+                0x17..=0x1d => (2, 0),  // stores
+                0x1e..=0x47 => (2, 1),  // read-modify-write
+                0x48..=0x4e => (3, 1),  // cmpxchg
+                _ => return None,
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// How many values tag `t`'s exceptions carry.
+fn tag_params(module: &Module, t: u32) -> L<u32> {
+    let ft = module.tag_type(t).ok_or(NotCovered)?;
+    u32::try_from(ft.params.len()).map_err(|_| NotCovered)
+}
+
 /// A load's or store's width in bytes, by opcode.
 fn access_width(code: u8) -> usize {
     match code {
@@ -660,12 +952,19 @@ fn lower_one(lw: &mut Lowering, ir: &[Instr], i: &mut usize) -> L<()> {
     let mut after_jump = false;
     match instr.op {
         Op::Nop => {}
+        // A local past the function's (an unvalidated body only) would name an operand slot.
         Op::LocalGet => {
             let Imm::Local(l) = instr.imm else { return Err(NotCovered) };
+            if l >= lw.locals {
+                return Err(NotCovered);
+            }
             lw.push(Opnd::Local(l));
         }
         Op::LocalSet | Op::LocalTee => {
             let Imm::Local(l) = instr.imm else { return Err(NotCovered) };
+            if l >= lw.locals {
+                return Err(NotCovered);
+            }
             lw.set_local(l, instr.op == Op::LocalTee)?;
         }
         Op::I32Const => {
@@ -676,7 +975,7 @@ fn lower_one(lw: &mut Lowering, ir: &[Instr], i: &mut usize) -> L<()> {
             let Imm::I64(v) = instr.imm else { return Err(NotCovered) };
             lw.push(Opnd::Imm(v));
         }
-        // A float constant is its bits, as the stack loop pushes it (`Value::from(bits)`).
+        // A float constant is its bits (`Value::from(bits)`).
         Op::F32Const => {
             let Imm::F32(bits) = instr.imm else { return Err(NotCovered) };
             lw.push(Opnd::Imm(i64::from(bits)));
@@ -781,7 +1080,218 @@ fn lower_one(lw: &mut Lowering, ir: &[Instr], i: &mut usize) -> L<()> {
             let start = lw.bind_label();
             let height = lw.height().checked_sub(params).ok_or(NotCovered)?;
             let is_loop = instr.op == Op::Loop;
-            lw.ctrls.push(Ctrl { is_loop, height, params, results, start, fixups: Vec::new(), else_fixup: None, saved: None });
+            lw.ctrls.push(ctrl(is_loop, height, params, results, start));
+        }
+        // A `try_table` is a block whose clauses each get a landing pad, out of line before its body (a jump over
+        // them on the way in): the exception's values (and its exnref) into the clause label's slots, then the
+        // branch to it. The labels count from the scope outside the `try_table`, so the pads are made before
+        // its own construct is pushed.
+        Op::TryTable => {
+            let Imm::TryTable(tt) = &instr.imm else { return Err(NotCovered) };
+            let (params, results) = lw.block_sig(tt.block_type)?;
+            lw.canonical();
+            let over = lw.emit(op(K::Br, 0, 0, 0, 0, pc));
+            let mut clauses = Vec::new();
+            for c in &tt.catches {
+                let (n, to) = lw.branch_arity(c.label)?;
+                let vals = match c.kind {
+                    CatchKind::Catch | CatchKind::CatchRef => tag_params(lw.module, c.tag)?,
+                    CatchKind::CatchAll | CatchKind::CatchAllRef => 0,
+                };
+                let with_ref = u32::from(matches!(c.kind, CatchKind::CatchRef | CatchKind::CatchAllRef));
+                if vals + with_ref != n {
+                    return Err(NotCovered);
+                }
+                let pad = lw.bind_label();
+                let dst = lw.home(to);
+                let takes = u32::from(matches!(c.kind, CatchKind::Catch | CatchKind::CatchRef));
+                lw.emit(op(K::CatchVals, dst, takes, vals, i64::from(with_ref), pc));
+                lw.jump(op(K::Br, 0, 0, 0, 0, pc), c.label)?;
+                clauses.push((c.kind, c.tag, pad));
+            }
+            let start = lw.bind_label();
+            lw.ops[over].c = start;
+            let height = lw.height().checked_sub(params).ok_or(NotCovered)?;
+            let parent = lw.active_handler();
+            let handler = lw.handlers.len() as u32;
+            lw.handlers.push(Handler { kind: HKind::Table(clauses), parent });
+            let mut c = ctrl(false, height, params, results, start);
+            c.kind = CK::TryTable;
+            c.handler = handler;
+            lw.ctrls.push(c);
+        }
+        // A legacy `try`: a block whose handler's clauses are filled in as its `catch`es are lowered (each one's
+        // first op), or that `delegate` turns into a hand-on.
+        Op::TryLegacy => {
+            let Imm::BlockType(bt) = instr.imm else { return Err(NotCovered) };
+            let (params, results) = lw.block_sig(bt)?;
+            lw.canonical();
+            let start = lw.bind_label();
+            let height = lw.height().checked_sub(params).ok_or(NotCovered)?;
+            let parent = lw.active_handler();
+            let handler = lw.handlers.len() as u32;
+            let caught = lw.n_caught;
+            lw.n_caught = lw.n_caught.checked_add(1).ok_or(NotCovered)?;
+            lw.handlers.push(Handler { kind: HKind::Legacy { clauses: Vec::new(), caught }, parent });
+            let mut c = ctrl(false, height, params, results, start);
+            c.kind = CK::Try;
+            c.handler = handler;
+            c.caught = caught;
+            lw.ctrls.push(c);
+        }
+        // The end of the body or of the previous `catch` block, as an `else` is, then this clause's handler: the
+        // caught values in the slots the `catch` block starts from.
+        Op::CatchLegacy | Op::CatchAll => {
+            let c = lw.ctrls.last().ok_or(NotCovered)?;
+            if !matches!(c.kind, CK::Try | CK::Catch) {
+                return Err(NotCovered);
+            }
+            let (results, height, handler) = (c.results, c.height, c.handler);
+            if lw.height() >= height + results {
+                lw.move_results(results, height)?;
+                let at = lw.emit(op(K::Br, 0, 0, 0, 0, pc));
+                lw.ctrls.last_mut().ok_or(NotCovered)?.fixups.push(at);
+            }
+            let tag = match instr.imm {
+                Imm::Tag(t) if instr.op == Op::CatchLegacy => Some(t),
+                _ if instr.op == Op::CatchAll => None,
+                _ => return Err(NotCovered),
+            };
+            let vals = match tag {
+                Some(t) => tag_params(lw.module, t)?,
+                None => 0,
+            };
+            let pad = lw.bind_label();
+            match &mut lw.handlers.get_mut(handler as usize).ok_or(NotCovered)?.kind {
+                HKind::Legacy { clauses, .. } => clauses.push((tag, pad)),
+                _ => return Err(NotCovered),
+            }
+            lw.ctrls.last_mut().ok_or(NotCovered)?.kind = CK::Catch;
+            lw.stack.truncate(height as usize);
+            let dst = lw.home(height);
+            lw.emit(op(K::CatchVals, dst, u32::from(tag.is_some()), vals, 0, pc));
+            for _ in 0..vals {
+                lw.push(Opnd::Home);
+            }
+        }
+        // `try ... delegate l`: ends the `try` as `end` does, and its handler becomes a hand-on to the innermost
+        // handler at or outside label `l` (counted from outside the `try`) that still catches.
+        Op::Delegate => {
+            let Imm::Label(l) = instr.imm else { return Err(NotCovered) };
+            let c = lw.ctrls.pop().ok_or(NotCovered)?;
+            if c.kind != CK::Try || lw.ctrls.is_empty() {
+                return Err(NotCovered);
+            }
+            if lw.height() >= c.height + c.results {
+                lw.move_results(c.results, c.height)?;
+            }
+            let here = lw.bind_label();
+            let (height, results, handler) = (c.height, c.results, c.handler);
+            lw.end_block(c, here);
+            lw.stack.truncate(height as usize);
+            for _ in 0..results {
+                lw.push(Opnd::Home);
+            }
+            let next = match lw.ctrls.len().checked_sub(l as usize) {
+                Some(n) => Lowering::active_from(&lw.ctrls[..n]),
+                None => NO_HANDLER,
+            };
+            lw.handlers.get_mut(handler as usize).ok_or(NotCovered)?.kind = HKind::Delegate(next);
+        }
+        Op::Throw => {
+            let Imm::Tag(t) = instr.imm else { return Err(NotCovered) };
+            let n = tag_params(lw.module, t)?;
+            let start = lw.materialize_top(n)?;
+            let at = lw.emit(op(K::Throw, 0, start, n, i64::from(t), pc));
+            lw.site(at);
+            after_jump = true;
+        }
+        Op::ThrowRef => {
+            let (h, r) = lw.pop()?;
+            let rr = lw.reg(h, r);
+            let at = lw.emit(op(K::ThrowRef, rr, 0, 0, 0, pc));
+            lw.site(at);
+            after_jump = true;
+        }
+        Op::Rethrow => {
+            let Imm::Label(n) = instr.imm else { return Err(NotCovered) };
+            let t = lw.ctrls.len().checked_sub(1 + n as usize).ok_or(NotCovered)?;
+            if lw.ctrls[t].kind != CK::Catch {
+                return Err(NotCovered);
+            }
+            let caught = lw.ctrls[t].caught;
+            let at = lw.emit(op(K::Rethrow, 0, 0, 0, i64::from(caught), pc));
+            lw.site(at);
+            after_jump = true;
+        }
+        // `br_on_null l`: to `l` without the reference when it is null, on with it when it is not.
+        Op::BrOnNull => {
+            let Imm::Label(d) = instr.imm else { return Err(NotCovered) };
+            let r = lw.top_slot()?;
+            let (_, v) = lw.pop()?;
+            lw.branch_unless(op(K::BrNonNull, 0, r, 0, 0, pc), d)?;
+            lw.push(v);
+        }
+        // `br_on_non_null l`: to `l` with the reference when it is not null; on without it when it is.
+        Op::BrOnNonNull => {
+            let Imm::Label(d) = instr.imm else { return Err(NotCovered) };
+            let r = lw.top_slot()?;
+            lw.branch_unless(op(K::BrNull, 0, r, 0, 0, pc), d)?;
+            lw.pop()?;
+        }
+        // The cast branches: the value stays on both paths; the descriptor forms pop the descriptor first.
+        Op::BrOnCast | Op::BrOnCastFail | Op::BrOnCastDescEq | Op::BrOnCastDescEqFail => {
+            let Imm::BrCast(bc) = &instr.imm else { return Err(NotCovered) };
+            let d = bc.label;
+            let desc = matches!(instr.op, Op::BrOnCastDescEq | Op::BrOnCastDescEqFail);
+            let rd = if desc {
+                let (h, v) = lw.pop()?;
+                lw.reg(h, v)
+            } else {
+                0
+            };
+            let rv = lw.top_slot()?;
+            // The skip is taken when the branch is not: on a failed match for the plain forms, a match for `_fail`.
+            let skip_on_match = matches!(instr.op, Op::BrOnCastFail | Op::BrOnCastDescEqFail);
+            let mut s = op(if desc { K::BrCastDesc } else { K::BrCast }, rv, rd, 0, 0, pc);
+            s.code = u8::from(!skip_on_match);
+            lw.branch_unless(s, d)?;
+        }
+        Op::CallRef | Op::ReturnCallRef => {
+            let Imm::Func(ti) = instr.imm else { return Err(NotCovered) };
+            let ft = lw.module.func_sig_ref(ti).ok_or(NotCovered)?;
+            let (np, nr) = (ft.params.len() as u32, ft.results.len() as u32);
+            let (hr, r) = lw.pop()?;
+            let rr = lw.reg(hr, r);
+            let start = lw.materialize_top(np)?;
+            if instr.op == Op::ReturnCallRef {
+                lw.emit(op(K::TailCallRef, rr, start, np, 0, pc));
+                after_jump = true;
+            } else {
+                let at = lw.emit(op(K::CallRef, rr, start, np, 0, pc));
+                lw.site(at);
+                let base = lw.height() - np;
+                lw.stack.truncate(base as usize);
+                for _ in 0..nr {
+                    lw.push(Opnd::Home);
+                }
+            }
+        }
+        Op::ReturnCall => {
+            let Imm::Func(f) = instr.imm else { return Err(NotCovered) };
+            let &(np, _) = lw.arity.get(f as usize).ok_or(NotCovered)?;
+            let start = lw.materialize_top(np)?;
+            lw.emit(op(K::TailCall, 0, start, np, i64::from(f), pc));
+            after_jump = true;
+        }
+        Op::ReturnCallIndirect => {
+            let Imm::CallIndirect(ci) = &instr.imm else { return Err(NotCovered) };
+            let np = lw.module.func_sig_ref(ci.type_index).ok_or(NotCovered)?.params.len() as u32;
+            let (hi, idx) = lw.pop()?;
+            let ri = lw.reg(hi, idx);
+            let start = lw.materialize_top(np)?;
+            lw.emit(op(K::TailCallIndirect, ri, start, np, 0, pc));
+            after_jump = true;
         }
         Op::If => {
             let Imm::BlockType(bt) = instr.imm else { return Err(NotCovered) };
@@ -799,14 +1309,16 @@ fn lower_one(lw: &mut Lowering, ir: &[Instr], i: &mut usize) -> L<()> {
             }
             lw.saves = lw.saves.checked_add(params).filter(|&s| s < SAVE).ok_or(NotCovered)?;
             let at = lw.emit(j);
-            let else_fixup = Some(at);
-            lw.ctrls.push(Ctrl { is_loop: false, height, params, results, start: 0, fixups: Vec::new(), else_fixup, saved });
+            let mut c = ctrl(false, height, params, results, 0);
+            c.else_fixup = Some(at);
+            c.saved = saved;
+            lw.ctrls.push(c);
         }
         Op::Else => {
             let c = lw.ctrls.last().ok_or(NotCovered)?;
             let (results, height) = (c.results, c.height);
             if lw.height() >= height + results {
-                lw.move_results(results, height);
+                lw.move_results(results, height)?;
                 let at = lw.emit(op(K::Br, 0, 0, 0, 0, pc));
                 lw.ctrls.last_mut().ok_or(NotCovered)?.fixups.push(at);
             }
@@ -829,11 +1341,15 @@ fn lower_one(lw: &mut Lowering, ir: &[Instr], i: &mut usize) -> L<()> {
         Op::End => {
             let c = lw.ctrls.pop().ok_or(NotCovered)?;
             if lw.height() >= c.height + c.results {
-                lw.move_results(c.results, c.height);
+                lw.move_results(c.results, c.height)?;
             }
             if lw.ctrls.is_empty() {
-                // The function's own end: the fall-through and every branch to the function's label have
-                // moved the results home already, so both land on one return of those slots.
+                // The function's own end, which must be the body's last instruction (it is, but in a hand-built
+                // body): the fall-through and every branch to the function's label have moved the results home
+                // already, so both land on one return of those slots.
+                if *i + 1 != ir.len() {
+                    return Err(NotCovered);
+                }
                 let start = lw.home(c.height);
                 let here = lw.bind_label();
                 lw.emit(op(K::Return, 0, start, c.results, 0, pc));
@@ -851,7 +1367,7 @@ fn lower_one(lw: &mut Lowering, ir: &[Instr], i: &mut usize) -> L<()> {
         Op::Br => {
             let Imm::Label(d) = instr.imm else { return Err(NotCovered) };
             let (n, to) = lw.branch_arity(d)?;
-            lw.move_results(n, to);
+            lw.move_results(n, to)?;
             lw.jump(op(K::Br, 0, 0, 0, 0, pc), d)?;
             after_jump = true;
         }
@@ -865,7 +1381,7 @@ fn lower_one(lw: &mut Lowering, ir: &[Instr], i: &mut usize) -> L<()> {
                 // The values move only when the branch is taken: skip over the moves when it is not.
                 let skip = lw.cond_jump(false)?;
                 let at = lw.emit(skip);
-                lw.move_results(n, to);
+                lw.move_results(n, to)?;
                 lw.jump(op(K::Br, 0, 0, 0, 0, pc), d)?;
                 let here = lw.bind_label();
                 lw.ops[at].c = here;
@@ -873,7 +1389,7 @@ fn lower_one(lw: &mut Lowering, ir: &[Instr], i: &mut usize) -> L<()> {
         }
         Op::Return => {
             let n = lw.ctrls.first().ok_or(NotCovered)?.results;
-            lw.move_results(n, 0);
+            lw.move_results(n, 0)?;
             let start = lw.home(0);
             lw.emit(op(K::Return, 0, start, n, 0, pc));
             after_jump = true;
@@ -887,7 +1403,8 @@ fn lower_one(lw: &mut Lowering, ir: &[Instr], i: &mut usize) -> L<()> {
                 lw.materialize(h);
             }
             let start = lw.home(base);
-            lw.emit(op(K::Call, 0, start, np, i64::from(f), pc));
+            let at = lw.emit(op(K::Call, 0, start, np, i64::from(f), pc));
+            lw.site(at);
             lw.stack.truncate(base as usize);
             for _ in 0..nr {
                 lw.push(Opnd::Home);
@@ -910,7 +1427,7 @@ fn lower_one(lw: &mut Lowering, ir: &[Instr], i: &mut usize) -> L<()> {
                 }
                 let stub = lw.bind_label();
                 lw.tables.push(stub);
-                lw.move_results(n, to);
+                lw.move_results(n, to)?;
                 lw.jump(op(K::Br, 0, 0, 0, 0, pc), d)?;
             }
             after_jump = true;
@@ -927,7 +1444,8 @@ fn lower_one(lw: &mut Lowering, ir: &[Instr], i: &mut usize) -> L<()> {
                 lw.materialize(h);
             }
             let start = lw.home(base);
-            lw.emit(op(K::CallIndirect, ri, start, np, 0, pc));
+            let at = lw.emit(op(K::CallIndirect, ri, start, np, 0, pc));
+            lw.site(at);
             lw.stack.truncate(base as usize);
             for _ in 0..nr {
                 lw.push(Opnd::Home);
@@ -937,12 +1455,24 @@ fn lower_one(lw: &mut Lowering, ir: &[Instr], i: &mut usize) -> L<()> {
             lw.emit(op(K::Unreachable, 0, 0, 0, 0, pc));
             after_jump = true;
         }
-        o => {
-            // The generic op: any other instruction with a fixed stack effect the stack loop's code runs.
-            let effect = fixed_effect(o).ok_or(NotCovered)?;
-            let (pops, pushes) = (u32::from(effect & 0xf), u32::from(effect >> 4));
+        _ => {
+            // The generic ops: any other instruction, a data one, run by one shared implementation
+            // ([`super::exec_fixed`]). Up to three operands and one result read and write their slots where they
+            // are; more go through one run of slots.
+            let (pops, pushes) = effect(instr, lw.module).ok_or(NotCovered)?;
             let top = lw.height();
             let base = top.checked_sub(pops).ok_or(NotCovered)?;
+            if pops > 3 || pushes > 1 {
+                let start = lw.materialize_top(pops)?;
+                lw.stack.truncate(base as usize);
+                lw.emit(op(K::Exec, NO_SLOT, start, pops, i64::from(pushes), pc));
+                for _ in 0..pushes {
+                    lw.push(Opnd::Home);
+                }
+                *i += 1;
+                return Ok(());
+            }
+            let effect = (pops | pushes << 4) as u8;
             let mut src = [0u32; 3];
             for (k, h) in (base..top).enumerate() {
                 let o = lw.stack[h as usize];
@@ -974,18 +1504,22 @@ fn lower_one(lw: &mut Lowering, ir: &[Instr], i: &mut usize) -> L<()> {
     Ok(())
 }
 
-/// Run a lowered body to its end. `pc_out` is the op it stopped at, for the trap offset.
+/// Run a lowered body to its end. `pc_out` is the op it stopped at, for the trap offset. `null_locals` are the
+/// declared locals whose default is `ref.null`. A tail call ends the body with its callee in `tail_out` (and no
+/// results): [`super::call_function`] runs it in this frame's place.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run(
     dec: &Decoded,
     lw: &Lowered,
-    null_free_args: &[Value],
+    args: &[Value],
+    null_locals: &[u32],
     code: &[super::InstanceData],
     host_funcs: &[super::HostFunc],
     store: &mut Pools,
     inst: usize,
     depth: usize,
     pc_out: &mut usize,
+    tail_out: &mut Option<TailCall>,
 ) -> Result<Vec<Value>> {
     let data = code.get(inst).ok_or(Trap::UndefinedFunc)?;
     let n = lw.n_slots as usize;
@@ -996,14 +1530,23 @@ pub(super) fn run(
         return Err(Trap::CallStackExhausted);
     }
     slots.resize(n, 0);
-    let na = null_free_args.len().min(n);
-    slots[..na].copy_from_slice(&null_free_args[..na]);
+    let na = args.len().min(n);
+    slots[..na].copy_from_slice(&args[..na]);
+    // A reference local defaults to `ref.null`, not zero (zero is GC heap object 0).
+    for &i in null_locals {
+        if let Some(s) = slots.get_mut(i as usize) {
+            *s = NULL_REF;
+        }
+    }
     let ops = &lw.ops[..];
-    let ctx = Ctx { module: &data.module, arity: &data.arity, maps: &data.maps, code, host_funcs, inst };
+    let ctx = Ctx { module: &data.module, maps: &data.maps, code, host_funcs, inst };
     let mut pc = 0usize;
-    // The generic op's operand stack: a frame of the stack loop's shape, made at its first use (most bodies never
-    // need one), its four slots reserved fallibly (C71, H5); `exec_fixed` pops before it pushes, so it never grows.
+    // The generic op's operand stack, made at its first use (most bodies never need one), its room reserved
+    // fallibly (C71, H5); `exec_fixed` pops before it pushes, so it never grows.
     let mut scratch: Option<Frame> = None;
+    // The exception a landing pad is about to take, and the one each legacy `try` caught (for `rethrow`).
+    let mut pending: Option<Exception> = None;
+    let mut caught: Vec<Option<Exception>> = Vec::new();
     let r = (|| -> Result<Vec<Value>> {
         loop {
             let o = ops[pc];
@@ -1114,17 +1657,30 @@ pub(super) fn run(
                     continue;
                 }
                 K::Fixed => fixed(&o, &mut slots, &mut scratch, dec, &ctx, store)?,
-                K::CallIndirect => call_indirect(&o, &mut slots, dec, &ctx, store, depth)?,
+                K::Exec => exec(&o, &mut slots, &mut scratch, dec, &ctx, store)?,
+                K::CallIndirect => {
+                    if let Err(e) = call_indirect(&o, &mut slots, dec, &ctx, store, depth) {
+                        pc = on_call_error(e, pc, lw, &ctx, store, &mut caught, &mut pending)?;
+                        continue;
+                    }
+                }
                 K::Call => {
                     // A frame waiting on a call is charged what it holds (contract v50).
                     let held = slots.capacity() * core::mem::size_of::<Value>();
                     store.charge_frame(held)?;
                     let r = super::call_function(code, host_funcs, store, inst, o.x as u32, &slots[b..b + c], depth + 1);
                     store.stack_bytes -= held;
-                    let results = r?;
-                    let nr = results.len();
-                    slots[b..b + nr].copy_from_slice(&results);
-                    store.give_values(results);
+                    match r {
+                        Ok(results) => {
+                            let nr = results.len();
+                            slots.get_mut(b..b + nr).ok_or(Trap::StackUnderflow)?.copy_from_slice(&results);
+                            store.give_values(results);
+                        }
+                        Err(e) => {
+                            pc = on_call_error(e, pc, lw, &ctx, store, &mut caught, &mut pending)?;
+                            continue;
+                        }
+                    }
                 }
                 K::Return => {
                     let mut out = store.take_values();
@@ -1135,6 +1691,34 @@ pub(super) fn run(
                     return Ok(out);
                 }
                 K::Unreachable => return Err(Trap::Unreachable),
+                K::BrNull | K::BrNonNull => {
+                    if (slots[b] == NULL_REF) == (o.k == K::BrNull) {
+                        pc = c;
+                        continue;
+                    }
+                }
+                K::BrCast | K::BrCastDesc => {
+                    if cast_jumps(&o, &slots, dec, &ctx, store)? {
+                        pc = c;
+                        continue;
+                    }
+                }
+                K::CallRef => {
+                    if let Err(e) = call_ref(&o, &mut slots, &ctx, store, depth) {
+                        pc = on_call_error(e, pc, lw, &ctx, store, &mut caught, &mut pending)?;
+                        continue;
+                    }
+                }
+                K::TailCall | K::TailCallIndirect | K::TailCallRef => {
+                    *tail_out = Some(tail_call(&o, &slots, dec, &ctx, store)?);
+                    return Ok(Vec::new());
+                }
+                K::Throw | K::ThrowRef | K::Rethrow => {
+                    let exn = thrown(&o, &slots, &ctx, store, &caught)?;
+                    pc = unwind(lw, &ctx, store, pc, exn, &mut caught, &mut pending)?;
+                    continue;
+                }
+                K::CatchVals => catch_vals(&o, &mut slots, store, &mut pending)?,
             }
             pc += 1;
         }
@@ -1174,27 +1758,49 @@ fn store_any(o: &SOp, slots: &[Value], store: &mut Pools, data: &super::Instance
     Ok(())
 }
 
-/// `K::Fixed`: the stack IR's instruction at `o.pc` on the scratch operand stack (made at its first use).
+/// The generic ops' operand stack, empty, with room for `need` values: made at its first use (most bodies never
+/// need one) and grown only here, fallibly (C71, H5); `exec_fixed` then pushes no more than an op's results.
+fn scratch_frame(scratch: &mut Option<Frame>, need: usize) -> Result<&mut Frame> {
+    let f = scratch.get_or_insert_with(|| Frame { vstack: Vec::new() });
+    f.vstack.clear();
+    if f.vstack.capacity() < need {
+        f.vstack.try_reserve_exact(need).map_err(|_| Trap::CallStackExhausted)?;
+    }
+    Ok(f)
+}
+
+/// `K::Fixed`: the stack IR's instruction at `o.pc` on the scratch operand stack, its operands read from their
+/// slots, its result (if any) written to `a`.
 #[cold]
 #[inline(never)]
-fn fixed<'d>(
-    o: &SOp,
-    slots: &mut [Value],
-    scratch: &mut Option<Frame<'d>>,
-    dec: &'d Decoded,
-    ctx: &Ctx,
-    store: &mut Pools,
-) -> Result<()> {
-    let f = match scratch {
-        Some(f) => f,
-        None => {
-            let mut vstack = Vec::new();
-            vstack.try_reserve_exact(4).map_err(|_| Trap::CallStackExhausted)?;
-            scratch.insert(Frame { body: dec, ir: &dec.ir, locals: Vec::new(), vstack, labels: Vec::new() })
-        }
-    };
-    f.vstack.clear();
+fn fixed(o: &SOp, slots: &mut [Value], scratch: &mut Option<Frame>, dec: &Decoded, ctx: &Ctx, store: &mut Pools) -> Result<()> {
+    let instr = dec.ir.get(o.pc as usize).ok_or(Trap::UnsupportedInstruction)?;
     let n = o.code & 0xf;
+    let (a, b, c) = (o.a as usize, o.b as usize, o.c as usize);
+    // The GC field accesses straight to `gc_load` / `gc_store`, their operands where they are: through the
+    // scratch stack a loop of `struct.get` / `struct.set` ran 5% slower than the stack machine's own arms
+    // (measured for 5.2.0). Each shape is checked against the lowering's counts; any other goes the general way.
+    match (instr.op, &instr.imm, n, o.code >> 4) {
+        (Op::StructGet | Op::StructGetS | Op::StructGetU, &Imm::GcField { type_index, field }, 1, 1) => {
+            let signed = instr.op == Op::StructGetS;
+            slots[a] = super::gc_load(ctx.code, ctx.inst, store, slots[b], type_index, field, 0, signed)?;
+            return Ok(());
+        }
+        (Op::StructSet, &Imm::GcField { type_index, field }, 2, 0) => {
+            return super::gc_store(ctx.code, ctx.inst, store, slots[b], type_index, field, 0, slots[c]);
+        }
+        (Op::ArrayGet | Op::ArrayGetS | Op::ArrayGetU, &Imm::GcType(ti), 2, 1) => {
+            let index = as_i32(slots[c]) as u32 as usize;
+            slots[a] = super::gc_load(ctx.code, ctx.inst, store, slots[b], ti, 0, index, instr.op == Op::ArrayGetS)?;
+            return Ok(());
+        }
+        (Op::ArraySet, &Imm::GcType(ti), 3, 0) => {
+            let index = as_i32(slots[c]) as u32 as usize;
+            return super::gc_store(ctx.code, ctx.inst, store, slots[b], ti, 0, index, slots[o.x as usize]);
+        }
+        _ => {}
+    }
+    let f = scratch_frame(scratch, 4)?;
     if n > 0 {
         f.vstack.push(slots[o.b as usize]);
     }
@@ -1204,23 +1810,37 @@ fn fixed<'d>(
     if n > 2 {
         f.vstack.push(slots[o.x as usize]);
     }
-    let instr = dec.ir.get(o.pc as usize).ok_or(Trap::UnsupportedInstruction)?;
     super::exec_fixed(f, ctx, store, instr)?;
-    if o.code >> 4 == 1 {
-        slots[o.a as usize] = f.vstack.pop().unwrap_or(0);
+    let pushes = usize::from(o.code >> 4);
+    // The lowering's count and the instruction's own must agree; a difference is a defect, refused, not run on.
+    if f.vstack.len() != pushes {
+        return Err(Trap::StackUnderflow);
+    }
+    if pushes == 1 {
+        slots[o.a as usize] = f.vstack[0];
     }
     Ok(())
 }
 
-/// `K::CallIndirect`: the callee through the table, checked as the stack loop checks it, then called.
+/// `K::Exec`: the same for any count, the `c` operands from slots `b..` and the `x` results back to `b..`.
 #[cold]
 #[inline(never)]
-fn call_indirect(o: &SOp, slots: &mut Vec<Value>, dec: &Decoded, ctx: &Ctx, store: &mut Pools, depth: usize) -> Result<()> {
-    let Some(Imm::CallIndirect(ci)) = dec.ir.get(o.pc as usize).map(|i| &i.imm) else {
-        return Err(Trap::UnsupportedInstruction);
-    };
+fn exec(o: &SOp, slots: &mut [Value], scratch: &mut Option<Frame>, dec: &Decoded, ctx: &Ctx, store: &mut Pools) -> Result<()> {
+    let (b, n, m) = (o.b as usize, o.c as usize, o.x as usize);
+    let f = scratch_frame(scratch, n.max(m))?;
+    f.vstack.extend_from_slice(&slots[b..b + n]);
+    let instr = dec.ir.get(o.pc as usize).ok_or(Trap::UnsupportedInstruction)?;
+    super::exec_fixed(f, ctx, store, instr)?;
+    if f.vstack.len() != m {
+        return Err(Trap::StackUnderflow);
+    }
+    slots[b..b + m].copy_from_slice(&f.vstack);
+    Ok(())
+}
+
+/// Call function `f` of instance `owner` with the `c` arguments in slots `b..`; its results land in slots `b..`.
+fn call_into(o: &SOp, slots: &mut Vec<Value>, ctx: &Ctx, store: &mut Pools, depth: usize, owner: usize, f: u32) -> Result<()> {
     let (b, c) = (o.b as usize, o.c as usize);
-    let (owner, f, _) = super::indirect_target(ctx, store, ci, slots[o.a as usize])?;
     // A frame waiting on a call is charged what it holds (contract v50).
     let held = slots.capacity() * core::mem::size_of::<Value>();
     store.charge_frame(held)?;
@@ -1228,8 +1848,199 @@ fn call_indirect(o: &SOp, slots: &mut Vec<Value>, dec: &Decoded, ctx: &Ctx, stor
     store.stack_bytes -= held;
     let results = r?;
     let nr = results.len();
-    slots[b..b + nr].copy_from_slice(&results);
+    slots.get_mut(b..b + nr).ok_or(Trap::StackUnderflow)?.copy_from_slice(&results);
     store.give_values(results);
+    Ok(())
+}
+
+/// `K::CallIndirect`: the callee through the table, checked ([`super::indirect_target`]), then called.
+#[cold]
+#[inline(never)]
+fn call_indirect(o: &SOp, slots: &mut Vec<Value>, dec: &Decoded, ctx: &Ctx, store: &mut Pools, depth: usize) -> Result<()> {
+    let Some(Imm::CallIndirect(ci)) = dec.ir.get(o.pc as usize).map(|i| &i.imm) else {
+        return Err(Trap::UnsupportedInstruction);
+    };
+    let (owner, f, _) = super::indirect_target(ctx, store, ci, slots[o.a as usize])?;
+    call_into(o, slots, ctx, store, depth, owner, f)
+}
+
+/// The function a funcref names: its own instance's (a reference that came through a shared table belongs to
+/// another), or the null-reference trap.
+fn funcref_target(r: Value) -> Result<(usize, u32)> {
+    if r == NULL_REF {
+        return Err(Trap::NullReference);
+    }
+    Ok((super::funcref_instance(r), super::funcref_index(r)))
+}
+
+/// `K::CallRef`: `call_ref` through the funcref in slot `a`.
+#[cold]
+#[inline(never)]
+fn call_ref(o: &SOp, slots: &mut Vec<Value>, ctx: &Ctx, store: &mut Pools, depth: usize) -> Result<()> {
+    let (owner, f) = funcref_target(slots[o.a as usize])?;
+    call_into(o, slots, ctx, store, depth, owner, f)
+}
+
+/// The tail calls: the callee and its arguments, which [`super::call_function`] runs in this frame's place.
+#[cold]
+#[inline(never)]
+fn tail_call(o: &SOp, slots: &[Value], dec: &Decoded, ctx: &Ctx, store: &Pools) -> Result<TailCall> {
+    let (inst, func) = match o.k {
+        K::TailCall => (ctx.inst, o.x as u32),
+        K::TailCallIndirect => {
+            let Some(Imm::CallIndirect(ci)) = dec.ir.get(o.pc as usize).map(|i| &i.imm) else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            let (owner, f, _) = super::indirect_target(ctx, store, ci, slots[o.a as usize])?;
+            (owner, f)
+        }
+        _ => funcref_target(slots[o.a as usize])?,
+    };
+    let (b, c) = (o.b as usize, o.c as usize);
+    Ok(TailCall { inst, func, args: slots[b..b + c].to_vec() })
+}
+
+/// `K::BrCast` / `K::BrCastDesc`: whether the jump is taken, by the cast target of the `br_on_cast*` at `o.pc`.
+#[cold]
+#[inline(never)]
+fn cast_jumps(o: &SOp, slots: &[Value], dec: &Decoded, ctx: &Ctx, store: &Pools) -> Result<bool> {
+    let Some(Imm::BrCast(bc)) = dec.ir.get(o.pc as usize).map(|i| &i.imm) else {
+        return Err(Trap::UnsupportedInstruction);
+    };
+    let v = slots[o.a as usize];
+    let matched = if o.k == K::BrCastDesc {
+        let desc = slots[o.b as usize];
+        if desc == NULL_REF {
+            return Err(Trap::NullDescriptor);
+        }
+        super::desc_eq_matches(ctx.code, store, v, desc, bc.dst)
+    } else {
+        super::ref_matches(ctx.module, ctx.code, store, ctx.inst, v, bc.dst)
+    };
+    Ok(matched == (o.code == 0))
+}
+
+/// The exception `throw`, `throw_ref` or `rethrow` raises.
+#[cold]
+#[inline(never)]
+fn thrown(o: &SOp, slots: &[Value], ctx: &Ctx, store: &Pools, caught: &[Option<Exception>]) -> Result<Exception> {
+    match o.k {
+        K::Throw => {
+            let (b, c) = (o.b as usize, o.c as usize);
+            Ok(Exception { tag: ctx.maps.tag(o.x as u32), values: slots[b..b + c].to_vec() })
+        }
+        K::ThrowRef => {
+            let r = slots[o.a as usize];
+            if r == NULL_REF {
+                return Err(Trap::NullReference);
+            }
+            let ei = usize::try_from(r).map_err(|_| Trap::NullReference)?;
+            // An out-of-range exnref is only reachable from an unvalidated module.
+            Ok(store.exn_store.get(ei).ok_or(Trap::NullReference)?.clone())
+        }
+        _ => caught.get(o.x as usize).and_then(Clone::clone).ok_or(Trap::UncaughtException),
+    }
+}
+
+/// Raise `exn` from op `at`: the landing pad of the first handler outward that catches it, with the exception
+/// left in `pending` for the pad (and, for a legacy `try`, kept in its catch slot for `rethrow`); or, when no
+/// handler here catches it, the exception parked on the store and [`Trap::UncaughtException`], which unwinds
+/// to the caller. The search is the one the stack machine made (its `Frame::throw_exception`, until 5.2.0):
+/// `try_table` clauses and legacy `catch`es by tag (the catching instance's tag map), `catch_all`, and `delegate` handing on past the handlers
+/// between it and its label.
+#[cold]
+#[inline(never)]
+fn unwind(
+    lw: &Lowered,
+    ctx: &Ctx,
+    store: &mut Pools,
+    at: usize,
+    exn: Exception,
+    caught: &mut Vec<Option<Exception>>,
+    pending: &mut Option<Exception>,
+) -> Result<usize> {
+    let mut e = lw.sites.binary_search_by_key(&(at as u32), |s| s.0).map_or(NO_HANDLER, |k| lw.sites[k].1);
+    while let Some(h) = lw.handlers.get(e as usize) {
+        match &h.kind {
+            HKind::Table(clauses) => {
+                for &(kind, tag, pad) in clauses {
+                    let matches = match kind {
+                        CatchKind::Catch | CatchKind::CatchRef => ctx.maps.tag(tag) == exn.tag,
+                        CatchKind::CatchAll | CatchKind::CatchAllRef => true,
+                    };
+                    if matches {
+                        *pending = Some(exn);
+                        return Ok(pad as usize);
+                    }
+                }
+                e = h.parent;
+            }
+            HKind::Legacy { clauses, caught: slot } => {
+                for &(tag, pad) in clauses {
+                    if tag.is_none_or(|t| ctx.maps.tag(t) == exn.tag) {
+                        if caught.len() < lw.n_caught as usize {
+                            caught.resize(lw.n_caught as usize, None);
+                        }
+                        caught[*slot as usize] = Some(exn.clone());
+                        *pending = Some(exn);
+                        return Ok(pad as usize);
+                    }
+                }
+                e = h.parent;
+            }
+            HKind::Delegate(next) => e = *next,
+        }
+    }
+    store.pending_exn = Some(exn);
+    Err(Trap::UncaughtException)
+}
+
+/// An error out of a call at op `at`: an exception a handler here catches resumes at its landing pad (and the
+/// frames the unwind recorded are dropped: the failure did not happen); anything else keeps unwinding.
+#[cold]
+#[inline(never)]
+fn on_call_error(
+    e: Trap,
+    at: usize,
+    lw: &Lowered,
+    ctx: &Ctx,
+    store: &mut Pools,
+    caught: &mut Vec<Option<Exception>>,
+    pending: &mut Option<Exception>,
+) -> Result<usize> {
+    if e != Trap::UncaughtException || lw.sites.is_empty() {
+        return Err(e);
+    }
+    // Nothing here can catch an exception it never received.
+    let Some(exn) = store.pending_exn.take() else {
+        return Err(e);
+    };
+    let pad = unwind(lw, ctx, store, at, exn, caught, pending)?;
+    store.backtrace.clear();
+    Ok(pad)
+}
+
+/// `K::CatchVals`: a landing pad takes the pending exception: its values into slots `a..`, then its exnref.
+#[cold]
+#[inline(never)]
+fn catch_vals(o: &SOp, slots: &mut [Value], store: &mut Pools, pending: &mut Option<Exception>) -> Result<()> {
+    let exn = pending.take().ok_or(Trap::UncaughtException)?;
+    let (a, c) = (o.a as usize, o.c as usize);
+    // A `catch_all` takes none of the values (`b` 0); a `catch` takes all of them, its tag's count.
+    if o.b == 1 {
+        if exn.values.len() != c {
+            return Err(Trap::StackUnderflow);
+        }
+        slots[a..a + c].copy_from_slice(&exn.values);
+    }
+    if o.x == 1 {
+        let ei = store.exn_store.len();
+        if ei >= store.limits.max_exn_boxes {
+            return Err(Trap::ExnStoreExhausted);
+        }
+        store.exn_store.push(exn);
+        slots[a + c] = ei as Value;
+    }
     Ok(())
 }
 

@@ -719,8 +719,8 @@ fn dispatcher(ctx: &SharedCtx, name: &str, p0: bool) -> crate::interp::HostFunc 
 /// - a `filestat` is 56 bytes: `nlink` is a u32 at 20, and size and the times follow at 24;
 /// - a clock subscription is 56 bytes: an `identifier` (u64) comes before the clock id.
 ///
-/// Checked against wasmtime 51 with `-S preview0` on hand-written guests (no toolchain on this machine emits
-/// preview 0 any longer).
+/// Checked against wasmtime 51 with `-S preview0` on hand-written guests and on a rustc-built one
+/// (`tests/wasi-p0/p0_guest.rs`, run by the CLI test `cli_wasi_preview0.rs`; no libc emits preview 0 any longer).
 fn dispatch_p0(
     ctx: &SharedCtx,
     name: &str,

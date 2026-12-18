@@ -96,6 +96,7 @@ static const any_fn SYMBOLS[] = {
     (any_fn)wasmrt_wasi_config_set_args,
     (any_fn)wasmrt_wasi_config_set_env,
     (any_fn)wasmrt_wasi_config_preopen_dir,
+    (any_fn)wasmrt_wasi_config_tcplisten,
     (any_fn)wasmrt_wasi_exit_code,
 
     /* instance exports */

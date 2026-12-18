@@ -1,6 +1,6 @@
 # open-work.md — the open items, and nothing else
 
-Every item still to do, one per entry. Last verified: 2026-12-17 (after W18, the W16 spike and the headroom fix). Done items leave this file for
+Every item still to do, one per entry. Last verified: 2026-12-18 (after W16 phases 2-3, W18's two gaps, W17 P0 measured and W19's levers). Done items leave this file for
 `archive/` (the file up to 2026-11-23, and items closed since: [archive/open-work-to-2026-11-23.md](archive/open-work-to-2026-11-23.md));
 where the project stands: [STATE.md](STATE.md); each release's record: [release.md](release.md).
 
@@ -25,7 +25,7 @@ the review's fixes (release.md).
   alternating; vision.md's method), then profile the largest gaps and fix them; measure memory too. Builds on C65 /
   W16's figures (design-w16-interpreter-speed.md).
 - **C71 — rsxtk on 5.1.2: H5, C1, C2, C3** (owner, 12-17: "yes"): FIXED, unreleased: H5 the operand stack grows
-  fallibly (`room!`), C1 the decode and validation reports, C2 every WASI result slot checked before any I/O, C3
+  fallibly (`room!`; since W16 phase 3 the whole frame is reserved at entry, nothing grows), C1 the decode and validation reports, C2 every WASI result slot checked before any I/O, C3
   the core crate's licence expression. After the release: C71's answer bullet naming the version. C72 (wasmrt to
   wazmrt, 12-17) tells wazmrt the same four apply to it; uncommitted in the workspace.
 - **W17 — a Rust toolkit aligned with binaryang** (owner, 2026-12-04: "route B", "align the wat->wasm, wasm->wat,
@@ -33,14 +33,22 @@ the review's fixes (release.md).
   [design-w17-toolkit.md](design-w17-toolkit.md) §5 has phases P0 (fuse the `if`-shaped loop; optimized `sum` ran
   38% slower), P1 (assembler: binaryang's sections; contract v51), P2 (printer), P3-P6 (the optimizer, by -O level).
   C67 answered (binaryang, 12-04: all agreed); P1 waits on binaryang's release and section specification,
-  whose tag it will send. P0 can start now.
+  whose tag it will send (none by 12-18: its latest tag v4.2.0, no letter after C67). **P0 MET by the register
+  machine, 12-18** (owner: "fix the remaining items from W16, W17, and W19"; no code of its own): the `-Oz`
+  shapes run as fast as the plain ones (release, CPU best of 7: `sum` 359 / `sum-Oz` 359 ms, `ldst` 766 /
+  `ldst-Oz` 734), where the stack loop ran `sum-Oz` 33% slower (906 / 1,203); the stack loop is gone (W16 phase 3).
+  ⚠️ For W19: binaryang's `wasm-opt` refuses `wasmrt_web.wasm` ("nests deeper than 256 levels, binaryang's limit
+  on every runtime"); binaryen 132's `-Oz` makes it 532,036 B from 600,896 (−11.5%), speed level (not adopted).
 - **W18 — complete WASI preview 0 and preview 1** (owner, 2026-12-17: "after we have included all of the preview 0
   and 1 features"; then "proceed with items 1 through 5 before we do the next release"). **BUILT 2026-12-17,
   uncommitted:** every preview-1 call answers (`poll_oneoff`, both set-times, rights narrowing, `proc_raise` /
   `fd_allocate` NOTSUP, clocks by id, sockets on `--tcplisten` listeners), preview 0's three layouts, contract v54
   (`interop-wasi.md`, measured against wasmtime 51; four ⚖️ choices). Tests in `wasi/mod.rs` and
-  `cli_tcplisten.rs`; WASI tests also pass on linux. Not done: a toolchain-made preview 0 guest (none on
-  this machine emits one; wasmtime `-S preview0` was the oracle instead); a C ABI setter for a listener (not asked).
+  `cli_tcplisten.rs`; WASI tests also pass on linux. **Both gaps closed 12-18, uncommitted** (owner: "fix the W18
+  gaps"): a preview 0 guest made by `rustc` (`tests/wasi-p0/p0_guest.rs` → `.wasm`, no_std, its imports from
+  `wasi_unstable`; byte-identical to wasmtime `-S preview0`; with preview 1 names 9 of 14 lines differ), run by
+  `cli_wasi_preview0.rs`; and the C ABI's `wasmrt_wasi_config_tcplisten(config, addr, &port)` (binds at once,
+  after the directories; two tests, the wiring's removal fails one; C gate PASSED; loaders.md). Surface to re-baseline.
 - **W19 — later, after W18: wasmrt in wasm for browsers** (owner, 2026-12-17: "flesh this idea out further later
   on … This would be a real benefit for browsers specifically"). wasmrt compiled to wasm hosts preview 0/1 guests
   and links module to module, giving browsers part of what preview 2 / 3 offer: a shared module-to-module conversion
@@ -53,8 +61,13 @@ the review's fixes (release.md).
   about its own memory plus 0.5 MiB).
   **Built 2026-12-17 (owner: "lets create that added crate and test what it can do"): `crates/wasmrt-web`**, step 1
   of the shape below, experimental and unpublished: 561 KB (−44%, by LTO alone), 1.3-1.6× native wasmrt on V8
-  and JSC, 1 MiB at rest (loaders.md, phase 4). Linking added the same day (573,232 B). Next levers: the wasm stack size (most of the 1 MiB), the WASI
-  backend split (step 3), a browser page, and the register machine for speed.
+  and JSC, 1 MiB at rest (loaders.md, phase 4). Linking added the same day (573,232 B).
+  **Levers done 12-18, uncommitted** (owner: "fix the remaining items from … W19"; loaders.md, phase 5): the
+  stack 256 KiB (`build.rs`; measured per call level, 1,088 → 320 KiB at rest), the register machine (V8: `sum(1e7)`
+  149 ms vs 183 at HEAD and 298 at 5.1; JSC 94 vs 255), a browser page (`js/index.html`, checked in headless
+  Edge), and `scripts/web-check.ts` (builds and checks it; `--browser`). 600,896 B. Left, the owner's to decide:
+  step 3, WASI behind a JS backend: WASI is 102,766 B of the runner (17%: 498,130 without it), the most it
+  could save, and one layer per WASI call; steps 2, 4, 5 not started; `-Oz` (W17's note above).
   Proposed shape (2026-12-17, not decided): one engine, a separate lean build. (1) A runner crate, e.g.
   `crates/wasmrt-web`, exporting only load / instantiate / call / memory to a JS host. (2) Cargo features in
   `wasmrt-core`, which has only `std` today: the assembler (`wat.rs`, `sexpr.rs`) and `.wast` runner, about 28% of
@@ -68,7 +81,7 @@ the review's fixes (release.md).
   the wasmrt-web for loading modules"): CLI flag, contract v51 (§2.2 row, §2.4a's thirteenth name), tests
   `cli_preload.rs`, wasmtime 51 agrees; `wasmrt-web` links the same way (`wr_define`, one store, `wr_reset`).
   Released in 5.1.0 (C68 told, 12-17). wazmrt builds v51 (C64).
-- **C65 / W16 — interpreter speed** (owner, 2026-12-04: "figure out where the extra slow down occurs, then
+- **C65 / W16 — interpreter speed** (**phases 2-3 BUILT 12-18, uncommitted**: see the end of this entry) (owner, 2026-12-04: "figure out where the extra slow down occurs, then
   recommend"; then "I want all items that increase the speed"): [design-w16-interpreter-speed.md](design-w16-interpreter-speed.md).
   Items 1-5 built and measured (§5), `8d5eb38`, in 5.1.0: `sum` −26%, load/store −35%, sort + map −31% vs 5.0.3.
   Next: item 6, the register machine: SCOPED 2026-12-17 (owner: "scope the design"),
@@ -89,6 +102,17 @@ the review's fixes (release.md).
   ⚠️ `46b20ea` (pushed) breaks the gate's no_std build (`regs_disabled` used `std`): FIXED in this tree.
   Noted for W20: peak memory ~0.3-0.8 MiB above 5.1.2 on these workloads, cause not found yet; `TableCopy`
   between two tables copies through an infallible `to_vec()` (an H5-class abort, pre-existing).
+  **Phase 2 BUILT 12-18** (design §8): everything else lowers (control flow of every kind, `br_on_*`, calls,
+  tail calls, both exception encodings via handler tables and landing pads; every data instruction through
+  `K::Fixed` / `K::Exec` on `exec_fixed`; a final "fits" check). 0 spec bodies unlowered. **Phase 3 BUILT 12-18**:
+  the stack loop, fusion, labels, control-flow tables and `WASMRT_NO_REGS` removed (interp.rs −2,000 lines); a
+  body that does not lower (unvalidated only) traps `UnsupportedInstruction` at its first call; `fixed` goes
+  straight to `gc_load` / `gc_store` for the struct / array field ops (a struct loop was 5% slower than the
+  stack loop through the scratch stack; now 813 ms vs 1,031). `regs-diff.ts` replaced by `exec-diff.ts`
+  (this build vs another CLI). vs 5.1.2 (speed.ts, best of 7): `sum` 375 / 1,031, `ldst` 750 / 1,828, `fib` 63 /
+  156, rust fib 16 / 31, rust work 188 / 359; SIMD loop level (188); CLI 1,280,512 B (+3.1%). Checked: 711 tests,
+  spec 64,603/0/0, clippy std and no_std, the no_std build, the C gate, Miri gate, headers, `exec-diff.ts` vs
+  5.1.2: 500 modules, 2,323 calls, 0 differences. Peak memory vs 5.1.2: +0.2 MiB (`ldst`, `fib`), −0.2 (`sum`).
 - **C66 — rsxtk's S1 and H1** (owner, 2026-12-04: "review and fix the found items"): both fixed with tests that
   fail on 5.0.3 (`8d5eb38`); `security-model.md` corrected. H2, added later (frames' memory unbounded): fixed, frames
   waiting on calls charged against `max_memory_bytes` (contract v50), and the grow regression H1 had made fixed with
@@ -97,4 +121,5 @@ the review's fixes (release.md).
   "go ahead"), tests `a_table_the_host_cannot_allocate_is_refused_not_an_abort` and `file_write_streams.rs` fail
   on 5.1.1; the table-entry accounting kept at 8 and written as contract v53 (owner). The 5.1.2 review added
   bounded file reads and stdio writes, fallible GC arrays and a 128 KiB path cap. RELEASED in 5.1.2 (12-17);
-  answered in C66 with the version; rsxtk verifies and closes. Residual: a running frame's operand stack past its first 4 slots grows infallibly.
+  answered in C66 with the version; rsxtk verifies and closes. Residual: a running frame's operand stack past its
+  first 4 slots grows infallibly (fixed by C71 H5; since W16 phase 3 a frame is reserved whole at entry).

@@ -163,6 +163,9 @@ C-ABI surface must expose it.
   wasm→wasm import whose signature or global type disagrees with the declaration fails to link instead of
   running. Host callbacks are unaffected — a `HostFunc` carries no declared signature, so the C ABI's
   `wasmrt_linker_define_func` is still trusted to match what the guest declared.
+- 🆕 **A listener for the guest (W18, 2026-12-18, since 5.2.0):** `wasmrt_wasi_config_tcplisten(config, "addr:port",
+  &bound_port)` binds at once (an error names the address), reports the port (`:0` takes a free one), and the
+  guest gets it after the preopened directories, as the CLI's `--tcplisten`. Not asked by a loader; W18's gap.
 
 Three substrates today; **all 10 loaders are eventual targets, phased by effort:**
 
@@ -206,3 +209,19 @@ Not yet in a browser page; not in any gate; `publish = false`.
 publishes an instance under a name for later modules to import, `wr_reset` empties the store (`wr_drop` only forgets
 a handle). Checked on Deno and Bun: a module refused without its library, `go(21)` = 42 through it, a WASI command's
 status through it, memory steady over 200 resets. 573,232 B (+11,874 for the linker); timings unchanged.
+🆕 **Phase 5, W19 levers (2026-12-18; owner: "fix the remaining items from … W19"), uncommitted:**
+- **Stack: 256 KiB** (`crates/wasmrt-web/build.rs`, wasm targets only; was the toolchain's 1 MiB). Measured on Bun with
+  builds at 64 / 128 / 256 KiB, a fresh runner per probe: a guest call level costs the runner ~242 B (`call`),
+  ~305 B (`call_indirect`; the same with a WASI write at the bottom), so the 512-deep cap needs ~156 KB. At 128 KiB
+  `call_indirect` overran at 430 deep, an out-of-bounds access in the host after which the runner is unusable;
+  at 256 KiB every shape traps "call stack exhausted" at the cap. Memory at rest: 1,088 → 320 KiB.
+- **Speed** (the register machine, W16 phase 3), median of 5, runner loaded once: V8 (Deno 2.9.9) `sum(1e7)` 149 ms
+  (HEAD `cf0bef4` 183, 5.1 298), Rust fib 23 (30); JSC (Bun 1.4.5) `sum(1e7)` 94 (98; 5.1 255), Rust fib 18 (17).
+- **A browser page,** `crates/wasmrt-web/js/index.html`: pick a module, call an export or run a WASI command;
+  query parameters run it without a click and can post the output back (`report=`). Checked in headless Edge.
+- **`scripts/web-check.ts`** builds the runner and checks it in Bun (memory at rest ≤ 384 KiB; 4,096-deep recursion
+  in four shapes traps at the cap and leaves the runner sound; `sum`, linking, a WASI command and its argv), with
+  `--browser <chrome or edge>` the page too. A 128 KiB runner fails it (6 checks). Not in the release gate.
+- **Size: 600,896 B.** WASI is 102,766 B of it (498,130 with the guest's WASI unlinked): the most step 3 (a JS
+  WASI backend) could save. binaryang's `wasm-opt` refuses the runner (nesting past its 256 levels); binaryen 132
+  `-Oz` gives 532,036 (−11.5%), the same speed; not adopted (W17 aligns with binaryang). Steps 2-5 are the owner's.

@@ -1604,3 +1604,93 @@ fn echo_stdin_through_the_c_abi() {
     assert!(e.is_null(), "call failed: {}", msg_of_err(e));
     assert!(trap.is_null(), "trap: {}", msg_of_trap(trap));
 }
+
+/// W18's C ABI gap: `wasmrt_wasi_config_tcplisten` binds a listener, reports its port, and hands it to the guest
+/// AFTER the preopened directory (fd 3 the directory, fd 4 the listener); the guest accepts, reads 5 bytes and
+/// echoes them back after "echo:". Without the wiring in `wasmrt_linker_define_wasi`, fd 4 is BADF and `go`
+/// answers 1008.
+#[test]
+#[cfg_attr(miri, ignore = "Miri has no sockets")]
+fn wasi_config_tcplisten_hands_the_guest_a_listener_after_the_directories() {
+    use std::io::{Read as _, Write as _};
+    let f = Fixture::new(
+        r#"(module
+          (import "wasi_snapshot_preview1" "fd_fdstat_get" (func $stat (param i32 i32) (result i32)))
+          (import "wasi_snapshot_preview1" "sock_accept" (func $accept (param i32 i32 i32) (result i32)))
+          (import "wasi_snapshot_preview1" "sock_recv" (func $recv (param i32 i32 i32 i32 i32 i32) (result i32)))
+          (import "wasi_snapshot_preview1" "sock_send" (func $send (param i32 i32 i32 i32 i32) (result i32)))
+          (import "wasi_snapshot_preview1" "sock_shutdown" (func $shut (param i32 i32) (result i32)))
+          (memory (export "memory") 1)
+          (data (i32.const 400) "echo:")
+          (func (export "go") (result i32) (local $e i32) (local $c i32)
+            ;; fd 3 the directory (filetype 3), fd 4 the listener (a stream socket, 6)
+            (if (local.tee $e (call $stat (i32.const 3) (i32.const 200))) (then (return (i32.add (i32.const 1000) (local.get $e)))))
+            (if (i32.ne (i32.load8_u (i32.const 200)) (i32.const 3)) (then (return (i32.const 2000))))
+            (if (local.tee $e (call $stat (i32.const 4) (i32.const 200))) (then (return (i32.add (i32.const 1000) (local.get $e)))))
+            (if (i32.ne (i32.load8_u (i32.const 200)) (i32.const 6)) (then (return (i32.const 3000))))
+            (if (local.tee $e (call $accept (i32.const 4) (i32.const 0) (i32.const 300))) (then (return (i32.add (i32.const 4000) (local.get $e)))))
+            (local.set $c (i32.load (i32.const 300)))
+            (i32.store (i32.const 500) (i32.const 405)) (i32.store (i32.const 504) (i32.const 5))
+            (if (local.tee $e (call $recv (local.get $c) (i32.const 500) (i32.const 1) (i32.const 2) (i32.const 304) (i32.const 308)))
+              (then (return (i32.add (i32.const 5000) (local.get $e)))))
+            (i32.store (i32.const 500) (i32.const 400)) (i32.store (i32.const 504) (i32.const 10))
+            (if (local.tee $e (call $send (local.get $c) (i32.const 500) (i32.const 1) (i32.const 0) (i32.const 304)))
+              (then (return (i32.add (i32.const 6000) (local.get $e)))))
+            (call $shut (local.get $c) (i32.const 3))))"#,
+    );
+    let dir = std::env::temp_dir();
+    let cfg = wasmrt_wasi_config_new();
+    let (h, g) = (cs(dir.to_str().expect("a UTF-8 temp dir")), cs("/"));
+    let e = wasmrt_wasi_config_preopen_dir(cfg, h.as_ptr(), g.as_ptr(), true);
+    assert!(e.is_null(), "preopen failed: {}", msg_of_err(e));
+    let mut port: u16 = 0;
+    let a = cs("127.0.0.1:0");
+    let e = wasmrt_wasi_config_tcplisten(cfg, a.as_ptr(), &raw mut port);
+    assert!(e.is_null(), "tcplisten failed: {}", msg_of_err(e));
+    assert_ne!(port, 0, "the OS-picked port is reported");
+    let e = wasmrt_linker_define_wasi(f.linker, cfg);
+    assert!(e.is_null(), "define_wasi failed: {}", msg_of_err(e));
+    wasmrt_wasi_config_delete(cfg);
+    let client = std::thread::spawn(move || {
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        s.write_all(b"hello").unwrap();
+        let mut got = Vec::new();
+        s.read_to_end(&mut got).unwrap();
+        got
+    });
+    let inst = f.instantiate();
+    let go = f.func(inst, "go");
+    let mut results = [i32v(-1)];
+    let mut trap: *mut wasmrt_trap = core::ptr::null_mut();
+    let e = wasmrt_func_call(f.store, go, core::ptr::null(), 0, results.as_mut_ptr(), 1, &raw mut trap);
+    assert!(e.is_null(), "call failed: {}", msg_of_err(e));
+    assert!(trap.is_null(), "trap: {}", msg_of_trap(trap));
+    assert_eq!(as_i32v(&results[0]), 0, "1000 * step + errno: the step that answered wrongly");
+    assert_eq!(client.join().unwrap(), b"echo:hello");
+}
+
+/// The refusals: an address that is not an IP and port (a host name is not resolved, as the CLI), a port already
+/// taken, and a NULL argument. NULL for `bound_port` is allowed.
+#[test]
+#[cfg_attr(miri, ignore = "Miri has no sockets")]
+fn wasi_config_tcplisten_refuses_what_it_cannot_bind() {
+    let cfg = wasmrt_wasi_config_new();
+    for bad in ["localhost:8080", "127.0.0.1", "nonsense"] {
+        let a = cs(bad);
+        let e = wasmrt_wasi_config_tcplisten(cfg, a.as_ptr(), core::ptr::null_mut());
+        assert_eq!(msg_of_err(e), format!("{bad}: expected an IP address and port, e.g. 127.0.0.1:8080"));
+        wasmrt_error_delete(e);
+    }
+    let held = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let taken = cs(&held.local_addr().unwrap().to_string());
+    let e = wasmrt_wasi_config_tcplisten(cfg, taken.as_ptr(), core::ptr::null_mut());
+    assert!(msg_of_err(e).starts_with("cannot listen on 127.0.0.1:"), "{}", msg_of_err(e));
+    wasmrt_error_delete(e);
+    let e = wasmrt_wasi_config_tcplisten(cfg, core::ptr::null(), core::ptr::null_mut());
+    assert_eq!(msg_of_err(e), "wasmrt_wasi_config_tcplisten: a required argument was NULL or not UTF-8");
+    wasmrt_error_delete(e);
+    let a = cs("127.0.0.1:0");
+    let e = wasmrt_wasi_config_tcplisten(cfg, a.as_ptr(), core::ptr::null_mut());
+    assert!(e.is_null(), "a NULL bound_port is allowed: {}", msg_of_err(e));
+    wasmrt_wasi_config_delete(cfg);
+}

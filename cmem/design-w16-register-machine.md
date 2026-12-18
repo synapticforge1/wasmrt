@@ -1,7 +1,8 @@
 # W16 item 6 — a register machine: the scope
 
 Status (2026-12-18): phase 0 BUILT and past its gate (12-17: `sum` 2.87x, load/store 2.29x vs 5.1.2, `a82560f`);
-phase 1 BUILT, `0a21858` (§8). Decided 2026-12-17 (§7). Follows
+phase 1 BUILT, `0a21858`; phases 2 and 3 BUILT 12-18, uncommitted: the register machine runs every function and the
+stack loop is gone (§8, §9). §1-§8 describe the two-path state they were written in. Decided 2026-12-17 (§7). Follows
 [design-w16-interpreter-speed.md](design-w16-interpreter-speed.md) §4 item 6 and §5 (items 1-5 built: `sum` −26%,
 load/store −35%, sort + map −31%, `fib` level against 5.0.3). Facts below are from the tree at `dbc6e21`.
 
@@ -122,3 +123,23 @@ The questions as asked:
   identical output (straight-line modules for values, full ones for control flow and traps). A planted defect in
   the generic op was caught in 7 modules; one in `add`-with-immediate was not (random code rarely makes it): the
   spec suite and the workloads cover what the generator does not.
+
+## 9. What phases 2 and 3 built (2026-12-18)
+
+- **Phase 2, the rest of the language:** new op kinds for `br_on_null` / `non_null` / `cast` / `cast_desc`,
+  `call_ref`, the three tail calls, `throw` / `throw_ref` / `rethrow`, and `CatchVals` (a landing pad). Exceptions:
+  each `try_table` and legacy `try` is a `Handler` (its clauses, or its `catch`es, or a `delegate`'s target) with
+  its parent; every op that can raise inside one is a `site` (op index → innermost handler, sorted); `unwind`
+  mirrors the stack loop's `throw_exception` and parks an uncaught exception on the store as before. Landing pads
+  sit out of line behind a jump. Every other instruction is data and goes through `K::Fixed` (≤ 3 operands, ≤ 1
+  result, in place) or `K::Exec` (a contiguous run) on `exec_fixed`, admitted by `effect(instr, module)`.
+- **Guards for unvalidated bodies** (instantiation does not validate): locals, labels, stack depth and the
+  function's own `end` are checked while lowering, and a final "fits" check bounds every slot, jump target, table
+  entry, pad and rethrow slot. A body that fails it is `None`.
+- **Phase 3:** lowering is mandatory (`Decoded::lowered: Box<Lowered>`; `None` traps `UnsupportedInstruction`
+  at the first call); `run`, fusion (`fused`), `Label`, `precompute_control_flow`, `LegacyTry`, the spare label
+  vectors, `reserve_frame` and `WASMRT_NO_REGS` deleted; `Frame` is now only the generic op's operand stack.
+- **Measured:** the generic op made a struct get/set loop 5% slower than the stack loop's own arms; `fixed` now
+  calls `gc_load` / `gc_store` directly for those shapes (21% faster than 5.1.2). A SIMD loop is level with 5.1.2.
+- **Checking now:** there is one path, so `exec-diff.ts` compares this build with ANOTHER CLI (5.1.2's stack
+  machine: 0 differences, 2,323 calls); the spec suite on the one path; testing.md.

@@ -1,22 +1,26 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// W16 item 6: the register machine against the stack machine, on generated modules, in one build.
+// Execution against another wasmrt build, on generated modules: this build's register machine against an
+// oracle CLI, by default the stack machine of a release before 5.2.0 (W16 item 6; it replaces `regs-diff.ts`,
+// which compared the two machines in one build while both existed).
 //
 // `wasm-tools smith` generates a valid module that always terminates (`--ensure-termination`), every function
-// exported. Each exported function is called with the same arguments twice: with the register machine on, and
-// with `WASMRT_NO_REGS` set (every function on the stack loop). Exit status, stdout and stderr must be
-// identical: the stack loop is the oracle, and the two must not differ in a result, a trap or its offset.
+// exported. Each exported function is called with the same arguments by both CLIs. Exit status, stdout and
+// stderr must be identical: the two must not differ in a result, a trap or its offset.
 //
 // Two shapes, alternating: every other module is straight-line code (`--allowed-instructions` without control),
 // whose calls return values to compare; the rest use every kind, so control flow, calls, traps and their
 // offsets are compared (random code with calls mostly recurses to "call stack exhausted", which compares the
 // whole backtrace). Traps are disallowed in both (`--disallow-traps`), so a call runs on past its first load.
 //
-//   bun scripts/regs-diff.ts [modules] [path/to/wasmrt] [--all-features]
+//   bun scripts/exec-diff.ts --oracle path/to/old/wasmrt [modules] [path/to/wasmrt] [--all-features]
 //
-// By default the generator keeps to what phase 1 lowers (the core, multi-value, sign extension, saturating
-// conversions, bulk memory), so most functions run on the register machine; `--all-features` adds SIMD,
-// references, exceptions, tail calls and GC, so lowered and stack functions call each other. Needs
-// `wasm-tools` on PATH. Exits non-zero on a difference and keeps that module in the scratch directory it names.
+// The oracle is any other wasmrt CLI: build the last release's tag into its own target directory. By default
+// the generator keeps to the core, multi-value, sign extension, saturating conversions and bulk memory;
+// `--all-features` adds SIMD, references, exceptions and tail calls. Needs `wasm-tools` on PATH. Exits non-zero
+// on a difference and keeps that module in the scratch directory it names.
+//
+// ⚠️ A difference is a defect in one of the two, or a change of wording between them: read the message before
+// calling it either.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
@@ -26,11 +30,17 @@ import { releaseWasmrt } from "./target-dir.ts";
 
 const argv = process.argv.slice(2);
 const all = argv.includes("--all-features");
-const pos = argv.filter((a) => !a.startsWith("--"));
+const oi = argv.indexOf("--oracle");
+if (oi < 0 || !argv[oi + 1]) {
+  console.error("exec-diff: --oracle <path to another wasmrt CLI> is required");
+  process.exit(2);
+}
+const oracle = resolve(argv[oi + 1]);
+const pos = argv.filter((a, i) => !a.startsWith("--") && i !== oi + 1);
 const N = Number(pos[0] ?? 200);
 const wasmrt = resolve(pos[1] ?? releaseWasmrt());
 
-const PHASE1 = [
+const CORE = [
   "--simd-enabled=false",
   "--relaxed-simd-enabled=false",
   "--reference-types-enabled=false",
@@ -61,19 +71,16 @@ const SMITH = [
   "--canonicalize-nans=true",
   "--disallow-traps=true",
   "--fuel=20000",
-  ...(all ? ALL : PHASE1),
+  ...(all ? ALL : CORE),
 ];
 // The straight-line shape: values come back.
 const VALUES = ["--allowed-instructions", "numeric,variable,parametric,memory"];
 // The same small integers for every call: each parses as any numeric parameter.
 const ARGS = ["3", "7", "-2", "100", "0", "1", "65535", "-1", "12", "5", "2", "9"];
 
-const dir = mkdtempSync(join(tmpdir(), "wasmrt-regs-diff-"));
-const run = (wasm: string, fn: string, args: string[], off: boolean) => {
-  const env = { ...process.env };
-  if (off) env.WASMRT_NO_REGS = "1";
-  else delete env.WASMRT_NO_REGS;
-  const r = spawnSync(wasmrt, [wasm, fn, ...args], { encoding: "utf8", env, timeout: 60_000 });
+const dir = mkdtempSync(join(tmpdir(), "wasmrt-exec-diff-"));
+const run = (cli: string, wasm: string, fn: string, args: string[]) => {
+  const r = spawnSync(cli, [wasm, fn, ...args], { encoding: "utf8", timeout: 60_000 });
   return { status: r.status, out: r.stdout ?? "", err: r.stderr ?? "", timedOut: r.error !== undefined };
 };
 
@@ -100,24 +107,24 @@ for (let i = 0; i < N && diffs.length === 0; i++) {
   let differed = false;
   for (const fn of exports) {
     // The CLI names a function's parameter count when it is called with the wrong one.
-    const probe = run(wasm, fn, ["x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x"], false);
+    const probe = run(wasmrt, wasm, fn, ["x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x"]);
     const n = /takes (\d+) argument/.exec(probe.err);
     if (!n || Number(n[1]) > ARGS.length) {
       skipped++;
       continue;
     }
     const args = ARGS.slice(0, Number(n[1]));
-    const on = run(wasm, fn, args, false);
-    const off = run(wasm, fn, args, true);
+    const now = run(wasmrt, wasm, fn, args);
+    const old = run(oracle, wasm, fn, args);
     calls++;
-    if (on.timedOut || off.timedOut) {
-      if (on.timedOut !== off.timedOut) diffs.push(`${wasm} \`${fn}\`: only one side timed out`);
+    if (now.timedOut || old.timedOut) {
+      if (now.timedOut !== old.timedOut) diffs.push(`${wasm} \`${fn}\`: only one side timed out`);
       continue;
     }
-    if (on.status !== off.status || on.out !== off.out || on.err !== off.err) {
+    if (now.status !== old.status || now.out !== old.out || now.err !== old.err) {
       diffs.push(
-        `${wasm} \`${fn}\` ${args.join(" ")}\n  regs:  rc=${on.status} out=${JSON.stringify(on.out)} err=${JSON.stringify(on.err)}\n` +
-          `  stack: rc=${off.status} out=${JSON.stringify(off.out)} err=${JSON.stringify(off.err)}`,
+        `${wasm} \`${fn}\` ${args.join(" ")}\n  this:   rc=${now.status} out=${JSON.stringify(now.out)} err=${JSON.stringify(now.err)}\n` +
+          `  oracle: rc=${old.status} out=${JSON.stringify(old.out)} err=${JSON.stringify(old.err)}`,
       );
       differed = true;
       break;
@@ -126,8 +133,8 @@ for (let i = 0; i < N && diffs.length === 0; i++) {
   if (!differed) rmSync(wasm, { force: true });
 }
 
-console.log(`regs-diff: ${modules} modules, ${calls} calls compared, ${skipped} skipped, ${diffs.length} differences` +
-  (all ? " (all features)" : " (phase 1's features)"));
+console.log(`exec-diff: ${modules} modules, ${calls} calls compared, ${skipped} skipped, ${diffs.length} differences` +
+  (all ? " (all features)" : " (core features)"));
 if (diffs.length > 0) {
   for (const d of diffs) console.log(d);
   console.log(`kept in ${dir}`);

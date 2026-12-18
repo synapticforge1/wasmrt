@@ -1,0 +1,113 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- EXPERIMENTAL (W19): run a wasm module on wasmrt-web in a browser. Serve this folder with wasmrt_web.wasm
+     beside it (any static server). Query parameters run without a click, as scripts/web-check.ts does:
+     ?guest=URL&invoke=NAME&args=1,2   call an export (i32/i64 arguments; the results are printed)
+     ?guest=URL&wasi=1&args=a,b         run a WASI command's _start (args are its argv after the name)
+     &report=/PATH                      then POST the output to that same-origin path -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wasmrt-web</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { max-width: 46rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+  fieldset { border: 1px solid #8884; border-radius: 6px; display: grid; gap: .6rem; padding: 1rem; }
+  label { display: grid; gap: .2rem; }
+  input[type=text] { font: inherit; padding: .3rem .4rem; }
+  pre { background: #8881; border-radius: 6px; padding: .8rem; white-space: pre-wrap; min-height: 3rem; }
+  .row { display: flex; gap: 1rem; align-items: center; }
+  small { color: #888; }
+</style>
+</head>
+<body>
+<h1>wasmrt-web</h1>
+<p><small>Experimental: wasmrt, compiled to wasm, running another wasm module in this page.</small></p>
+<fieldset>
+  <label>Module (.wasm)<input type="file" id="file" accept=".wasm,application/wasm"></label>
+  <div class="row">
+    <label><span><input type="checkbox" id="wasi"> WASI command (runs <code>_start</code>)</span></label>
+  </div>
+  <label>Export to call (ignored for a WASI command)<input type="text" id="invoke" placeholder="e.g. sum"></label>
+  <label>Arguments, comma-separated<input type="text" id="args" placeholder="e.g. 10000000"></label>
+  <div class="row"><button id="run">Run</button><small id="status"></small></div>
+</fieldset>
+<h2>Output</h2>
+<pre id="out"></pre>
+<script type="module">
+import { loadRunner, WasiExit } from "./wasmrt-web.mjs";
+
+const $ = (id) => document.getElementById(id);
+const status = (s) => ($("status").textContent = s);
+let runner;
+
+async function getRunner() {
+  if (!runner) {
+    const t = performance.now();
+    runner = await loadRunner(await (await fetch("wasmrt_web.wasm")).arrayBuffer());
+    status(`runner loaded in ${(performance.now() - t).toFixed(1)} ms`);
+  }
+  return runner;
+}
+
+/** Run `guest` (bytes); returns the text to show. */
+async function run(guest, { wasi, invoke, args }) {
+  const r = await getRunner();
+  r.reset();
+  r.wasi.clear();
+  const t = performance.now();
+  let text;
+  if (wasi) {
+    const h = r.instantiate(guest, { wasi: true, args: ["guest", ...args] });
+    let code = 0;
+    try {
+      r.call(h, "_start");
+    } catch (e) {
+      if (!(e instanceof WasiExit)) throw e;
+      code = e.code;
+    }
+    text = r.wasi.text(1) + r.wasi.text(2) + `[exit ${code}]`;
+  } else {
+    const h = r.instantiate(guest);
+    text = r.call(h, invoke, args.map((a) => BigInt(a))).join(" ");
+  }
+  return `${text}\n[${(performance.now() - t).toFixed(1)} ms]`;
+}
+
+const fields = () => ({
+  wasi: $("wasi").checked,
+  invoke: $("invoke").value.trim(),
+  args: $("args").value.split(",").map((s) => s.trim()).filter(Boolean),
+});
+
+$("run").onclick = async () => {
+  const f = $("file").files[0];
+  if (!f) return status("choose a module first");
+  try {
+    $("out").textContent = await run(new Uint8Array(await f.arrayBuffer()), fields());
+  } catch (e) {
+    $("out").textContent = `error: ${e.message}`;
+  }
+};
+
+// Run from the query, without a click (for scripts and links).
+const q = new URLSearchParams(location.search);
+if (q.has("guest")) {
+  $("wasi").checked = q.get("wasi") === "1";
+  $("invoke").value = q.get("invoke") ?? "";
+  $("args").value = q.get("args") ?? "";
+  try {
+    const guest = new Uint8Array(await (await fetch(q.get("guest"))).arrayBuffer());
+    $("out").textContent = await run(guest, fields());
+  } catch (e) {
+    $("out").textContent = `error: ${e.message}`;
+  }
+  document.title = "wasmrt-web: done";
+  // `report=PATH`: post the output there (same origin only), for a script driving a headless browser.
+  const report = q.get("report");
+  if (report?.startsWith("/")) await fetch(report, { method: "POST", body: $("out").textContent });
+}
+</script>
+</body>
+</html>

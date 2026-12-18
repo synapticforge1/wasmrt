@@ -3561,9 +3561,9 @@ fn subtype_of<T: TypeSpace + ?Sized>(module: &T, sub: V, sup: V) -> bool {
     sub.ref_heap().is_subtype_of(sup.ref_heap())
 }
 
-struct Sig {
-    pop: &'static [V],
-    push: &'static [V],
+pub(crate) struct Sig {
+    pub(crate) pop: &'static [V],
+    pub(crate) push: &'static [V],
 }
 const fn sig(pop: &'static [V], push: &'static [V]) -> Sig {
     Sig { pop, push }
@@ -3598,7 +3598,7 @@ const STORE_F64: &[V] = &[V::I32, V::F64];
 ///
 /// The arity here must match the interpreter's, since both sides agree that a `v128` is a
 /// single operand (wasmrt's 128-bit value slot — see `interp.rs`).
-fn simd_sig(sub: u32) -> Sig {
+pub(crate) fn simd_sig(sub: u32) -> Sig {
     match sub {
         0x00..=0x0a | 0x5c | 0x5d => sig(I32_1, V128_1), // loads: addr -> v128
         0x0b => sig(ADDR_V128, EMPTY),                   // v128.store

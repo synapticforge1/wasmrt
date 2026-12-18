@@ -31,12 +31,15 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
   - `clock_time_get` / `clock_res_get` by clock id: the monotonic clock is now really monotonic (it read the wall
     clock), and the CPU-time clocks are `BADF`.
   - Sockets on listeners the host opened: `sock_accept`, `sock_recv`, `sock_send`, `sock_shutdown`, and
-    `fd_read` / `fd_write` / `fd_fdstat_*` on them. The CLI flag is `--tcplisten <addr>`, and the API is
-    `WasiCtx::preopen_listener` / `with_listener`. A listener comes after the preopened directories, so a libc
-    still finds those. A guest can accept connections and talk on them, never connect out.
+    `fd_read` / `fd_write` / `fd_fdstat_*` on them. The CLI flag is `--tcplisten <addr>`, the API is
+    `WasiCtx::preopen_listener` / `with_listener`, and the C ABI's is `wasmrt_wasi_config_tcplisten(config, addr,
+    &port)`, which binds when it is called and reports the port (`:0` asks for a free one). A listener comes after
+    the preopened directories, so a libc still finds those. A guest can accept connections and talk on them, never
+    connect out.
   - Preview 0: a guest importing `wasi_unstable` gets preview 0's `fd_seek` whence order, 56-byte `filestat` and
     56-byte clock subscription. Before this it got preview 1's layouts, and a `filestat` overran its buffer by
-    8 bytes. With the same guest, the output is byte-identical to wasmtime's `-S preview0`.
+    8 bytes. With the same guest, the output is byte-identical to wasmtime's `-S preview0`, and a test now runs a
+    preview 0 guest built by `rustc` (`tests/wasi-p0/`).
   - `WasiCtx::close_fds()`: closes every fd the guest holds. The CLI calls it before exiting, so a connection the
     guest left open closes cleanly rather than being reset on Windows.
   - New errno constants: `AGAIN`, `NOTCONN`, `NOTSOCK` and `NOTSUP`. `fs::fstflags` names the set-times flags.
@@ -50,11 +53,10 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 - **A running frame's operand stack the host cannot grow fails the call instead of aborting** (C71, H5). Past its
   first slots a frame's stack grew by `Vec::push`, which aborts the process when the host cannot give the memory,
-  within any `--max-memory` (rsxtk: 16,000 frames of 2,000 values under `ulimit -v`). The run loop now keeps four
-  slots free before every instruction that can push more than it pops and grows the stack there, fallibly, and a label stack, a call's results and
-  an exception's payload likewise; a refusal is "call stack exhausted", as a frame the host cannot give is since
-  5.1.2. A new frame starts with 8 operand slots (was 4), so a waiting frame is charged 64 bytes more against
-  `--max-memory`. Measured: loops level; a call-bound `fib` up to about 5% slower, within the code-placement spread.
+  within any `--max-memory` (rsxtk: 16,000 frames of 2,000 values under `ulimit -v`). A frame is now reserved
+  whole when the function is entered, its size known from the function's code, fallibly, and nothing grows while
+  it runs; a refusal is "call stack exhausted", as a frame the host cannot give is since 5.1.2. A frame waiting on
+  a call is charged its slots against `--max-memory`, as before.
 - **A wild result pointer is `FAULT` before any I/O** (C71, C2). `fd_write` to stdout whose `nwritten` lay outside
   memory wrote its bytes and then returned `FAULT`, so a guest that retried wrote twice. The count's slot is now
   checked with the iovecs, before anything is written or read, in `fd_write`, `fd_pwrite`, `fd_read`, `fd_pread` and
@@ -64,15 +66,18 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ### Changed
 
-- **Functions run on a register machine, about twice as fast** (W16 item 6, phases 0 and 1). A function is
-  translated at its first call into operations on slots (its locals and one per operand-stack height) instead
-  of pushing and popping a stack. It covers the core instruction set, floats, multi-value, every load and store,
-  globals, `br_table`, `call_indirect`, bulk memory and the table instructions; a function using anything else
-  (references, SIMD, exceptions, tail calls, GC, atomics) runs on the stack interpreter as before, and the two
-  call each other freely. Results, traps, trap offsets, the iteration budget, the call-depth cap and the frame
-  memory charge are unchanged. Measured against 5.1.2 (CPU time, best of 9): `sum` 2.6x, a load/store loop
-  2.3x, `fib` 1.8x, a Rust program 2.2x; the CLI is 5% larger. Checked with the spec suite on both paths and
-  `scripts/regs-diff.ts` (generated modules, the two paths compared).
+- **Every function runs on a register machine, about twice as fast** (W16 item 6). A function is translated at
+  its first call into operations on slots (its locals and one per operand-stack height) instead of pushing and
+  popping a stack. It covers the whole language: control flow, calls of every kind and tail calls, exceptions
+  (both encodings) and the `br_on_*` branches have their own operations; every other instruction runs through
+  one shared implementation, with direct paths for the GC field accesses. The stack interpreter it replaced is
+  removed. Results, traps, trap offsets, the iteration budget, the call-depth cap and the frame memory charge are
+  unchanged. Measured against 5.1.2 (CPU time, best of 7 or 9, win-x64): `sum` 2.8x, a load/store loop 2.4x,
+  `fib` 2.5x, two Rust programs 1.9x, a GC field loop 1.3x, a SIMD loop level; the CLI is 3% larger. A
+  hand-built module that was never validated now traps "instruction not executed in this release" at a function
+  whose code validation would refuse, at its first call. Checked: the spec suite (64,603 / 0 / 0) and
+  `scripts/exec-diff.ts`, which runs generated modules on this build and on another (5.1.2: 0 differences over
+  2,323 calls).
 - **`wasmrt-core` declares `(MIT OR Apache-2.0) AND Apache-2.0`** (C71, C3): its two wabt-derived data files,
   `tables.rs` (shipped) and `definitions.rs` (tests), are Apache-2.0 only, as `NOTICE` said; `MIT OR Apache-2.0`
   alone offered them under MIT, and a licence tool that reads only the declaration could not see it. The other
