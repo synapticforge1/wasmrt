@@ -27,8 +27,14 @@ the review's fixes (release.md).
   compute gap, floor subtracted, `sum` ~29x, `ldst` ~42x, `fib` ~17x, rust `work` ~7x; wasmrt ahead on start-up
   and rust `fib`, 3-7x less memory. Built: loop rotation (exact budget, new test), memory 0 looked up once, one range
   check per load / store, `Return` reuses the frame, cross-memory / cross-table copies without a temporary; `sum`
-  −20%, `ldst` / `fib` −5%, `work` −2%. All checks green, `exec-diff` 0 differences. Left (§5, owner's): calls
-  without recursion, 8-byte slots (a MAJOR), superinstructions, a JIT.
+  −20%, `ldst` / `fib` −5%, `work` −2%. All checks green, `exec-diff` 0 differences. Left (§5): calls
+  without recursion, 8-byte slots (a MAJOR), superinstructions, a JIT. 🔒 Owner, 12-18: "A: calls without
+  recursion", then "start all of the structural options that prove to provide speed gains": each built as a
+  measured spike, kept only on a measured gain; B's public-type change asked before it ships (a MAJOR); D not
+  started (`forbid(unsafe_code)`; the owner's to lift). **Measured 12-18** (design-w20-speed.md §6): A no gain,
+  reverted; C kept (two fused pairs, `work` −2..−5%; `fe68918`, all checks green); B proved by a spike (`sum`
+  −16%, `fib` −15%) and buildable with NO public change (slots narrow inside the register machine only): the
+  build proposed; owner, 12-18: "start building B": IN PROGRESS.
 - **🆕 W21 — buffer a guest's stdout by default when it is not a terminal** (owner, 2026-12-18: "buffered by
   default when output isn't a terminal"). Not started, not scheduled. Measured (loaders.md, phase 5): unbuffered
   `fd_write` costs 372 ns (NUL), 1,605 (pipe), 13,691 (file); buffered ~110 in all three. Shape, as C's stdio: a

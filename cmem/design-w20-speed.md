@@ -66,7 +66,7 @@ differences (200 of them `--all-features`).
   phase 1 found).
 - No sampling profiler on this machine (only `wpr`, no analyser; perf not in WSL): every change was an A/B build.
 
-## 5. What is left: the gap is structural (owner to decide; none started)
+## 5. What is left: the gap is structural (the options as listed 12-18; results in §6)
 
 | option | what it buys | cost |
 | --- | --- | --- |
@@ -77,3 +77,31 @@ differences (200 of them `--all-features`).
 
 The safe-Rust interpreter has no computed goto and no guaranteed tail dispatch on stable (MSRV 1.100), which is
 where faster interpreters get their next 1.5-2x.
+
+## 6. The options measured (owner, 12-18: "A: calls without recursion", then "start all of the structural options that prove to provide speed gains")
+
+Each built as a spike on top of `8c942d5` and timed against it (wall time, best of 11-21, both orders; the
+noisiest runs repeated).
+
+- **A, calls without native recursion: NOT KEPT** (no gain). Two designs: frames on one slot stack with the run
+  loop left and re-entered per call (`fib(32)` 200-246 ms vs 187), and one loop owning the frame switch (209 vs
+  189; the loops 4-7% slower too: more live state in the loop). A call's ~19 ns is not the native call: it is
+  the work both designs share (the depth check, the frame charge, laying out and zeroing the frame, the
+  argument and result copies).
+- **C, superinstructions: KEPT, `fe68918`** (`regs::fuse`): `add` then a load from the sum, and a load then a
+  store of the loaded value (memory 0, offsets under 2^32), fused when nothing jumps to the second op, which stays
+  in place for a trap's offset. `work` −2..−5% (164-168 vs 172-177), the rest level. Two more pairs (shift then
+  add, add-immediate then load) added nothing on `work` and cost the loops 1-4%: dropped. Test `fused_pairs.rs`
+  (offsets measured on `8c942d5`; it fails when the step to the second op is removed); gate green (725 tests),
+  spec 64,603 / 0 / 0, `exec-diff` against `8c942d5`: 600 modules, 2,883 calls, 0 differences.
+- **B, 8-byte slots: PROVED** by a spike (not kept): bodies using only the hot integer ops ran on a copy of the
+  loop with `u64` slots, converting at calls. vs `8c942d5`: `sum` −16%, `ldst` −10%, `fib(32)` −15%, rust `fib`
+  −5..−9%, `work` −1..−5% (few of its bodies qualified). The same small loop on 16-byte values was SLOWER than
+  today's (`sum` 1,454 vs 1,210), so the width is the gain, not the smaller loop.
+  **The build (owner, 12-18: "start building B"; in progress):** no public change: `Value` stays `u128` at every API (invoke, host
+  functions, the C ABI); only the register machine's slots narrow. `run` generic over the slot type, compiled
+  twice: `u64` for a body with no `v128` anywhere, `u128` otherwise. Needs a SOUND test for "no `v128`": the
+  lowering would have to know each operand's type, or prove it from the signatures (locals, params, results,
+  block types, every call's type, globals, tags, GC fields, the SIMD opcodes); one missed case truncates a value
+  silently, so it gets its own differential runs with `--all-features`. Size: the run loop twice (measured then).
+- **D, a JIT: not started** (`forbid(unsafe_code)`; the owner's to lift).

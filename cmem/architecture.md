@@ -204,6 +204,10 @@ every body, on its first call, to slot ops over the locals plus one slot per ope
 `call_function` runs it there. The stack loop is gone; data instructions keep one implementation in `exec_fixed`,
 run on a scratch operand stack (`Frame`). A frame's slots are reserved whole at entry, fallibly (C71 H5).
 1.9-2.8x vs 5.1.2; design-w16-register-machine.md §8-§9.)*
+🆕 *(12-18, W20: after lowering, `rotate_loops` turns a loop's `br` back into its exit test, inverted (the
+iteration still spent on both outcomes, `exit_tick`), and `fuse` makes `add` + load and load + store one op when
+nothing jumps to the second, which stays for a trap's offset. A `Return` hands the frame's vector back as the
+results. Calls still recurse natively: a frame stack measured slower (design-w20-speed.md §6).)*
 **Not a JIT/AOT** — a native codegen backend violates smallest-binary *and* can't run on the
 `wasm32`-freestanding self-embed target. 🆕 *(2026-10-23, owner: the long-run target is wasmtime, so
 the perf ladder is now the plan. A JIT stays out unless the owner decides otherwise once the A.5 and B
