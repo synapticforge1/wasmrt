@@ -1,8 +1,8 @@
 # STATE: wasmrt
 
-Updated: 2026-12-18: toward 5.2.0 (a MINOR). Pushed through `cf0bef4` (phase 1 `0a21858`). UNCOMMITTED in the tree
-(owner, 12-18: "fix the W18 gaps then fix the remaining items from W16, W17, and W19 before W20"): W18's two gaps,
-W16 phases 2-3 (the stack loop removed), W17 P0 met, W19's levers; all checked (open-work.md); surface: 2 new
+Updated: 2026-12-18: toward 5.2.0 (a MINOR). Pushed through `cf0bef4` (phase 1 `0a21858`). Committed, UNPUSHED:
+`b23055b` (owner, 12-18: "fix the W18 gaps then fix the remaining items from W16, W17, and W19 before W20"): W18's two gaps,
+W16 phases 2-3 (the stack loop removed), W17 P0 met, W19's levers; all checked (open-work.md); `5041d28` the surface (2 new)
 
 ## Version
 - Released: 5.1.2 on 2026-12-17 (UTC); tag `v5.1.2` on `5096869`, crates.io ×3, run `50180948052`; read back as a
@@ -41,7 +41,7 @@ W16 phases 2-3 (the stack loop removed), W17 P0 met, W19's levers; all checked (
 Owner, 12-17: "proceed with items 1 through 5 before we do the next release", W20 added as the sixth. Done: 1
 (W18, its two gaps 12-18), 5 (the below-floor notes), item 2 (W16 item 6, all phases, 12-18), W17 P0 (met by the
 register machine), W19's levers but step 3 (open-work.md). Left:
-1. Commit (on the owner's word): the work, then `surface.ts --update` (2 new) on its own
+1. Push (on the owner's word): `b23055b`, `5041d28` and the memory after them
 2. W19 step 3 (WASI behind a JS backend; at most 103 KB of 601 KB) and steps 2, 4, 5: the owner's to decide
 3. W20 next (owner): wasmrt against wasmtime over the test files (`scripts/speed.ts`; its `--wasmtime` must
    name the real executable, not a package manager's shim), then the gaps and memory

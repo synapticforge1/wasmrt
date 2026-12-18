@@ -44,11 +44,11 @@ the review's fixes (release.md).
   uncommitted:** every preview-1 call answers (`poll_oneoff`, both set-times, rights narrowing, `proc_raise` /
   `fd_allocate` NOTSUP, clocks by id, sockets on `--tcplisten` listeners), preview 0's three layouts, contract v54
   (`interop-wasi.md`, measured against wasmtime 51; four ⚖️ choices). Tests in `wasi/mod.rs` and
-  `cli_tcplisten.rs`; WASI tests also pass on linux. **Both gaps closed 12-18, uncommitted** (owner: "fix the W18
+  `cli_tcplisten.rs`; WASI tests also pass on linux. **Both gaps closed 12-18, `b23055b`** (owner: "fix the W18
   gaps"): a preview 0 guest made by `rustc` (`tests/wasi-p0/p0_guest.rs` → `.wasm`, no_std, its imports from
   `wasi_unstable`; byte-identical to wasmtime `-S preview0`; with preview 1 names 9 of 14 lines differ), run by
   `cli_wasi_preview0.rs`; and the C ABI's `wasmrt_wasi_config_tcplisten(config, addr, &port)` (binds at once,
-  after the directories; two tests, the wiring's removal fails one; C gate PASSED; loaders.md). Surface to re-baseline.
+  after the directories; two tests, the wiring's removal fails one; C gate PASSED; loaders.md). Surface re-baselined, `5041d28`.
 - **W19 — later, after W18: wasmrt in wasm for browsers** (owner, 2026-12-17: "flesh this idea out further later
   on … This would be a real benefit for browsers specifically"). wasmrt compiled to wasm hosts preview 0/1 guests
   and links module to module, giving browsers part of what preview 2 / 3 offer: a shared module-to-module conversion
@@ -62,7 +62,7 @@ the review's fixes (release.md).
   **Built 2026-12-17 (owner: "lets create that added crate and test what it can do"): `crates/wasmrt-web`**, step 1
   of the shape below, experimental and unpublished: 561 KB (−44%, by LTO alone), 1.3-1.6× native wasmrt on V8
   and JSC, 1 MiB at rest (loaders.md, phase 4). Linking added the same day (573,232 B).
-  **Levers done 12-18, uncommitted** (owner: "fix the remaining items from … W19"; loaders.md, phase 5): the
+  **Levers done 12-18, `b23055b`** (owner: "fix the remaining items from … W19"; loaders.md, phase 5): the
   stack 256 KiB (`build.rs`; measured per call level, 1,088 → 320 KiB at rest), the register machine (V8: `sum(1e7)`
   149 ms vs 183 at HEAD and 298 at 5.1; JSC 94 vs 255), a browser page (`js/index.html`, checked in headless
   Edge), and `scripts/web-check.ts` (builds and checks it; `--browser`). 600,896 B. Left, the owner's to decide:
@@ -81,7 +81,7 @@ the review's fixes (release.md).
   the wasmrt-web for loading modules"): CLI flag, contract v51 (§2.2 row, §2.4a's thirteenth name), tests
   `cli_preload.rs`, wasmtime 51 agrees; `wasmrt-web` links the same way (`wr_define`, one store, `wr_reset`).
   Released in 5.1.0 (C68 told, 12-17). wazmrt builds v51 (C64).
-- **C65 / W16 — interpreter speed** (**phases 2-3 BUILT 12-18, uncommitted**: see the end of this entry) (owner, 2026-12-04: "figure out where the extra slow down occurs, then
+- **C65 / W16 — interpreter speed** (**phases 2-3 BUILT 12-18, `b23055b`**: see the end of this entry) (owner, 2026-12-04: "figure out where the extra slow down occurs, then
   recommend"; then "I want all items that increase the speed"): [design-w16-interpreter-speed.md](design-w16-interpreter-speed.md).
   Items 1-5 built and measured (§5), `8d5eb38`, in 5.1.0: `sum` −26%, load/store −35%, sort + map −31% vs 5.0.3.
   Next: item 6, the register machine: SCOPED 2026-12-17 (owner: "scope the design"),

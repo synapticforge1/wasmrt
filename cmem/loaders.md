@@ -209,7 +209,7 @@ Not yet in a browser page; not in any gate; `publish = false`.
 publishes an instance under a name for later modules to import, `wr_reset` empties the store (`wr_drop` only forgets
 a handle). Checked on Deno and Bun: a module refused without its library, `go(21)` = 42 through it, a WASI command's
 status through it, memory steady over 200 resets. 573,232 B (+11,874 for the linker); timings unchanged.
-🆕 **Phase 5, W19 levers (2026-12-18; owner: "fix the remaining items from … W19"), uncommitted:**
+🆕 **Phase 5, W19 levers (2026-12-18; owner: "fix the remaining items from … W19"), `b23055b`:**
 - **Stack: 256 KiB** (`crates/wasmrt-web/build.rs`, wasm targets only; was the toolchain's 1 MiB). Measured on Bun with
   builds at 64 / 128 / 256 KiB, a fresh runner per probe: a guest call level costs the runner ~242 B (`call`),
   ~305 B (`call_indirect`; the same with a WASI write at the bottom), so the 512-deep cap needs ~156 KB. At 128 KiB
