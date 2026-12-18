@@ -135,6 +135,7 @@ cli	--no-verify, --yes
 cli	--pins <path>
 cli	--preload NAME=PATH
 cli	--ro-dir <host>[:<guest>]
+cli	--tcplisten <addr>
 cli	--verify off|warn|enforce
 cli	wasmrt -h | --help
 cli	wasmrt -v | --version
@@ -1376,6 +1377,7 @@ rust:wasmrt-core	impl wasmrt_core::linker::Linker
 rust:wasmrt-core	impl wasmrt_core::module::Code
 rust:wasmrt-core	impl wasmrt_core::module::CompType
 rust:wasmrt-core	impl wasmrt_core::module::Extern
+rust:wasmrt-core	impl wasmrt_core::module::LoadError
 rust:wasmrt-core	impl wasmrt_core::module::MemoryType
 rust:wasmrt-core	impl wasmrt_core::module::Module
 rust:wasmrt-core	impl wasmrt_core::module::Parsed<'_>
@@ -1508,6 +1510,7 @@ rust:wasmrt-core	pub const wasmrt_core::wasi::ERRNO_NOTCAPABLE: i32
 rust:wasmrt-core	pub const wasmrt_core::wasi::ERRNO_SUCCESS: i32
 rust:wasmrt-core	pub const wasmrt_core::wasi::NAMESPACES: [&str; 2]
 rust:wasmrt-core	pub const wasmrt_core::wasi::errno::ACCES: i32
+rust:wasmrt-core	pub const wasmrt_core::wasi::errno::AGAIN: i32
 rust:wasmrt-core	pub const wasmrt_core::wasi::errno::BADF: i32
 rust:wasmrt-core	pub const wasmrt_core::wasi::errno::EXIST: i32
 rust:wasmrt-core	pub const wasmrt_core::wasi::errno::FAULT: i32
@@ -1518,8 +1521,11 @@ rust:wasmrt-core	pub const wasmrt_core::wasi::errno::LOOP: i32
 rust:wasmrt-core	pub const wasmrt_core::wasi::errno::NOENT: i32
 rust:wasmrt-core	pub const wasmrt_core::wasi::errno::NOSYS: i32
 rust:wasmrt-core	pub const wasmrt_core::wasi::errno::NOTCAPABLE: i32
+rust:wasmrt-core	pub const wasmrt_core::wasi::errno::NOTCONN: i32
 rust:wasmrt-core	pub const wasmrt_core::wasi::errno::NOTDIR: i32
 rust:wasmrt-core	pub const wasmrt_core::wasi::errno::NOTEMPTY: i32
+rust:wasmrt-core	pub const wasmrt_core::wasi::errno::NOTSOCK: i32
+rust:wasmrt-core	pub const wasmrt_core::wasi::errno::NOTSUP: i32
 rust:wasmrt-core	pub const wasmrt_core::wasi::errno::PERM: i32
 rust:wasmrt-core	pub const wasmrt_core::wasi::errno::PIPE: i32
 rust:wasmrt-core	pub const wasmrt_core::wasi::errno::SPIPE: i32
@@ -1534,6 +1540,10 @@ rust:wasmrt-core	pub const wasmrt_core::wasi::fs::filetype::DIRECTORY: u8
 rust:wasmrt-core	pub const wasmrt_core::wasi::fs::filetype::REGULAR_FILE: u8
 rust:wasmrt-core	pub const wasmrt_core::wasi::fs::filetype::SYMBOLIC_LINK: u8
 rust:wasmrt-core	pub const wasmrt_core::wasi::fs::filetype::UNKNOWN: u8
+rust:wasmrt-core	pub const wasmrt_core::wasi::fs::fstflags::ATIM: u16
+rust:wasmrt-core	pub const wasmrt_core::wasi::fs::fstflags::ATIM_NOW: u16
+rust:wasmrt-core	pub const wasmrt_core::wasi::fs::fstflags::MTIM: u16
+rust:wasmrt-core	pub const wasmrt_core::wasi::fs::fstflags::MTIM_NOW: u16
 rust:wasmrt-core	pub const wasmrt_core::wasi::fs::oflags::CREAT: u16
 rust:wasmrt-core	pub const wasmrt_core::wasi::fs::oflags::DIRECTORY: u16
 rust:wasmrt-core	pub const wasmrt_core::wasi::fs::oflags::EXCL: u16
@@ -1745,6 +1755,7 @@ rust:wasmrt-core	pub fn wasmrt_core::module::Limits::fmt(&self, &mut core::fmt::
 rust:wasmrt-core	pub fn wasmrt_core::module::LoadError::clone(&self) -> Self
 rust:wasmrt-core	pub fn wasmrt_core::module::LoadError::eq(&self, &Self) -> bool
 rust:wasmrt-core	pub fn wasmrt_core::module::LoadError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+rust:wasmrt-core	pub fn wasmrt_core::module::LoadError::report(&self) -> alloc::string::String
 rust:wasmrt-core	pub fn wasmrt_core::module::Local::clone(&self) -> Self
 rust:wasmrt-core	pub fn wasmrt_core::module::Local::eq(&self, &Self) -> bool
 rust:wasmrt-core	pub fn wasmrt_core::module::Local::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -1792,6 +1803,7 @@ rust:wasmrt-core	pub fn wasmrt_core::module::TypeLinks::default() -> Self
 rust:wasmrt-core	pub fn wasmrt_core::module::TypeLinks::eq(&self, &Self) -> bool
 rust:wasmrt-core	pub fn wasmrt_core::module::TypeLinks::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 rust:wasmrt-core	pub fn wasmrt_core::module::decode(&[u8]) -> wasmrt_core::types::DecodeResult<wasmrt_core::module::Module>
+rust:wasmrt-core	pub fn wasmrt_core::module::decode_report(&wasmrt_core::types::DecodeError) -> alloc::string::String
 rust:wasmrt-core	pub fn wasmrt_core::module::decode_validated(&[u8], &wasmrt_core::features::Features) -> core::result::Result<wasmrt_core::module::Module, wasmrt_core::module::LoadError>
 rust:wasmrt-core	pub fn wasmrt_core::module::last_decode_offset() -> core::option::Option<u32>
 rust:wasmrt-core	pub fn wasmrt_core::module::parse(&[u8]) -> wasmrt_core::types::DecodeResult<wasmrt_core::module::Parsed<'_>>
@@ -1949,21 +1961,25 @@ rust:wasmrt-core	pub fn wasmrt_core::validate::ValidateError::clone(&self) -> Se
 rust:wasmrt-core	pub fn wasmrt_core::validate::ValidateError::eq(&self, &Self) -> bool
 rust:wasmrt-core	pub fn wasmrt_core::validate::ValidateError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 rust:wasmrt-core	pub fn wasmrt_core::validate::ValidateError::from(wasmrt_core::types::DecodeError) -> Self
+rust:wasmrt-core	pub fn wasmrt_core::validate::failure_report(&wasmrt_core::validate::ValidateError) -> alloc::string::String
 rust:wasmrt-core	pub fn wasmrt_core::validate::last_failure_func_index() -> core::option::Option<u32>
 rust:wasmrt-core	pub fn wasmrt_core::validate::last_failure_message() -> core::option::Option<alloc::string::String>
 rust:wasmrt-core	pub fn wasmrt_core::validate::last_failure_site() -> wasmrt_core::validate::FailureSite
 rust:wasmrt-core	pub fn wasmrt_core::validate::validate(&wasmrt_core::module::Module) -> wasmrt_core::validate::ValidateResult<()>
 rust:wasmrt-core	pub fn wasmrt_core::validate::validate_with_features(&wasmrt_core::module::Module, &wasmrt_core::features::Features) -> wasmrt_core::validate::ValidateResult<()>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::capture_output(self) -> wasmrt_core::wasi::WasiCtx
+rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::close_fds(&mut self)
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::deterministic([u8; 32]) -> wasmrt_core::wasi::WasiCtx
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::exit_code(&self) -> core::option::Option<i32>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::inherit_stdin(self) -> wasmrt_core::wasi::WasiCtx
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::new() -> core::option::Option<wasmrt_core::wasi::WasiCtx>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::preopen_dir(&mut self, &std::path::Path, &str, u64) -> core::result::Result<i32, i32>
+rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::preopen_listener(&mut self, std::net::tcp::TcpListener) -> i32
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::stderr(&self) -> core::option::Option<&[u8]>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::stdout(&self) -> core::option::Option<&[u8]>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::with_args<I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::AsRef<[u8]>>(self, I) -> wasmrt_core::wasi::WasiCtx
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::with_env<I, K, V>(self, I) -> wasmrt_core::wasi::WasiCtx where I: core::iter::traits::collect::IntoIterator<Item = (K, V)>, K: core::convert::AsRef<[u8]>, V: core::convert::AsRef<[u8]>
+rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::with_listener(self, std::net::tcp::TcpListener) -> wasmrt_core::wasi::WasiCtx
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::with_preopen(self, &std::path::Path, &str, u64) -> core::result::Result<wasmrt_core::wasi::WasiCtx, i32>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::with_stderr_writer(self, wasmrt_core::wasi::OutputWriter) -> wasmrt_core::wasi::WasiCtx
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::with_stdin(self, impl core::convert::AsRef<[u8]>) -> wasmrt_core::wasi::WasiCtx
@@ -1986,8 +2002,10 @@ rust:wasmrt-core	pub fn wasmrt_core::wasi::fs::canonical_root(&std::path::Path) 
 rust:wasmrt-core	pub fn wasmrt_core::wasi::fs::errno_for(&core::io::error::Error) -> i32
 rust:wasmrt-core	pub fn wasmrt_core::wasi::fs::escapes_relative(&[u8]) -> bool
 rust:wasmrt-core	pub fn wasmrt_core::wasi::fs::fd_fdstat_get(&wasmrt_core::wasi::fs::FdTable, &mut wasmrt_core::interp::Caller<'_>, &[wasmrt_core::interp::Value], &mut [wasmrt_core::interp::Value]) -> core::result::Result<(), wasmrt_core::interp::Trap>
+rust:wasmrt-core	pub fn wasmrt_core::wasi::fs::fd_fdstat_set_rights(&mut wasmrt_core::wasi::fs::FdTable, &[wasmrt_core::interp::Value], &mut [wasmrt_core::interp::Value]) -> core::result::Result<(), wasmrt_core::interp::Trap>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::fs::fd_filestat_get(&wasmrt_core::wasi::fs::FdTable, &mut wasmrt_core::interp::Caller<'_>, &[wasmrt_core::interp::Value], &mut [wasmrt_core::interp::Value]) -> core::result::Result<(), wasmrt_core::interp::Trap>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::fs::fd_filestat_set_size(&mut wasmrt_core::wasi::fs::FdTable, &[wasmrt_core::interp::Value], &mut [wasmrt_core::interp::Value]) -> core::result::Result<(), wasmrt_core::interp::Trap>
+rust:wasmrt-core	pub fn wasmrt_core::wasi::fs::fd_filestat_set_times(&wasmrt_core::wasi::fs::FdTable, &[wasmrt_core::interp::Value], &mut [wasmrt_core::interp::Value]) -> core::result::Result<(), wasmrt_core::interp::Trap>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::fs::fd_prestat_dir_name(&wasmrt_core::wasi::fs::FdTable, &mut wasmrt_core::interp::Caller<'_>, &[wasmrt_core::interp::Value], &mut [wasmrt_core::interp::Value]) -> core::result::Result<(), wasmrt_core::interp::Trap>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::fs::fd_prestat_get(&wasmrt_core::wasi::fs::FdTable, &mut wasmrt_core::interp::Caller<'_>, &[wasmrt_core::interp::Value], &mut [wasmrt_core::interp::Value]) -> core::result::Result<(), wasmrt_core::interp::Trap>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::fs::fd_read_file(&mut wasmrt_core::wasi::fs::FdTable, &mut wasmrt_core::interp::Caller<'_>, &[wasmrt_core::interp::Value], &mut [wasmrt_core::interp::Value], core::option::Option<u64>) -> core::result::Result<(), wasmrt_core::interp::Trap>
@@ -1999,6 +2017,7 @@ rust:wasmrt-core	pub fn wasmrt_core::wasi::fs::is_dot(&std::ffi::os_str::OsStr) 
 rust:wasmrt-core	pub fn wasmrt_core::wasi::fs::is_normalized(&std::path::Path) -> bool
 rust:wasmrt-core	pub fn wasmrt_core::wasi::fs::path_create_directory(&wasmrt_core::wasi::fs::FdTable, &mut wasmrt_core::interp::Caller<'_>, &[wasmrt_core::interp::Value], &mut [wasmrt_core::interp::Value]) -> core::result::Result<(), wasmrt_core::interp::Trap>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::fs::path_filestat_get(&wasmrt_core::wasi::fs::FdTable, &mut wasmrt_core::interp::Caller<'_>, &[wasmrt_core::interp::Value], &mut [wasmrt_core::interp::Value]) -> core::result::Result<(), wasmrt_core::interp::Trap>
+rust:wasmrt-core	pub fn wasmrt_core::wasi::fs::path_filestat_set_times(&wasmrt_core::wasi::fs::FdTable, &mut wasmrt_core::interp::Caller<'_>, &[wasmrt_core::interp::Value], &mut [wasmrt_core::interp::Value]) -> core::result::Result<(), wasmrt_core::interp::Trap>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::fs::path_open(&mut wasmrt_core::wasi::fs::FdTable, &mut wasmrt_core::interp::Caller<'_>, &[wasmrt_core::interp::Value], &mut [wasmrt_core::interp::Value]) -> core::result::Result<(), wasmrt_core::interp::Trap>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::fs::path_readlink(&wasmrt_core::wasi::fs::FdTable, &mut wasmrt_core::interp::Caller<'_>, &[wasmrt_core::interp::Value], &mut [wasmrt_core::interp::Value]) -> core::result::Result<(), wasmrt_core::interp::Trap>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::fs::path_remove_directory(&wasmrt_core::wasi::fs::FdTable, &mut wasmrt_core::interp::Caller<'_>, &[wasmrt_core::interp::Value], &mut [wasmrt_core::interp::Value]) -> core::result::Result<(), wasmrt_core::interp::Trap>
@@ -2045,6 +2064,7 @@ rust:wasmrt-core	pub mod wasmrt_core::wasi::errno
 rust:wasmrt-core	pub mod wasmrt_core::wasi::fs
 rust:wasmrt-core	pub mod wasmrt_core::wasi::fs::fdflags
 rust:wasmrt-core	pub mod wasmrt_core::wasi::fs::filetype
+rust:wasmrt-core	pub mod wasmrt_core::wasi::fs::fstflags
 rust:wasmrt-core	pub mod wasmrt_core::wasi::fs::oflags
 rust:wasmrt-core	pub mod wasmrt_core::wasi::fs::rights
 rust:wasmrt-core	pub mod wasmrt_core::wast
