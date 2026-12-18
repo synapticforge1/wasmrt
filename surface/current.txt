@@ -519,6 +519,8 @@ rust:wasmrt-core	impl core::clone::Clone for wasmrt_core::types::SectionId
 rust:wasmrt-core	impl core::clone::Clone for wasmrt_core::types::ValType
 rust:wasmrt-core	impl core::clone::Clone for wasmrt_core::validate::FailureSite
 rust:wasmrt-core	impl core::clone::Clone for wasmrt_core::validate::ValidateError
+rust:wasmrt-core	impl core::clone::Clone for wasmrt_core::wasi::vfs::VirtualDir
+rust:wasmrt-core	impl core::clone::Clone for wasmrt_core::wasi::vfs::VirtualEntry
 rust:wasmrt-core	impl core::clone::Clone for wasmrt_core::wast::Error
 rust:wasmrt-core	impl core::clone::Clone for wasmrt_core::wast::Summary
 rust:wasmrt-core	impl core::clone::Clone for wasmrt_core::wat::Error
@@ -581,6 +583,7 @@ rust:wasmrt-core	impl core::cmp::Eq for wasmrt_core::types::SectionId
 rust:wasmrt-core	impl core::cmp::Eq for wasmrt_core::types::ValType
 rust:wasmrt-core	impl core::cmp::Eq for wasmrt_core::validate::FailureSite
 rust:wasmrt-core	impl core::cmp::Eq for wasmrt_core::validate::ValidateError
+rust:wasmrt-core	impl core::cmp::Eq for wasmrt_core::wasi::vfs::VirtualEntry
 rust:wasmrt-core	impl core::cmp::Eq for wasmrt_core::wast::Error
 rust:wasmrt-core	impl core::cmp::Eq for wasmrt_core::wast::Summary
 rust:wasmrt-core	impl core::cmp::Eq for wasmrt_core::wat::Error
@@ -645,6 +648,7 @@ rust:wasmrt-core	impl core::cmp::PartialEq for wasmrt_core::types::SectionId
 rust:wasmrt-core	impl core::cmp::PartialEq for wasmrt_core::types::ValType
 rust:wasmrt-core	impl core::cmp::PartialEq for wasmrt_core::validate::FailureSite
 rust:wasmrt-core	impl core::cmp::PartialEq for wasmrt_core::validate::ValidateError
+rust:wasmrt-core	impl core::cmp::PartialEq for wasmrt_core::wasi::vfs::VirtualEntry
 rust:wasmrt-core	impl core::cmp::PartialEq for wasmrt_core::wast::Error
 rust:wasmrt-core	impl core::cmp::PartialEq for wasmrt_core::wast::Summary
 rust:wasmrt-core	impl core::cmp::PartialEq for wasmrt_core::wat::Error
@@ -663,6 +667,7 @@ rust:wasmrt-core	impl core::default::Default for wasmrt_core::module::TypeLinks
 rust:wasmrt-core	impl core::default::Default for wasmrt_core::pin::Db
 rust:wasmrt-core	impl core::default::Default for wasmrt_core::validate::FailureSite
 rust:wasmrt-core	impl core::default::Default for wasmrt_core::wasi::fs::FdTable
+rust:wasmrt-core	impl core::default::Default for wasmrt_core::wasi::vfs::VirtualDir
 rust:wasmrt-core	impl core::default::Default for wasmrt_core::wast::Summary
 rust:wasmrt-core	impl core::error::Error for wasmrt_core::features::IncoherentFeatures
 rust:wasmrt-core	impl core::error::Error for wasmrt_core::interp::Trap
@@ -735,6 +740,8 @@ rust:wasmrt-core	impl core::fmt::Debug for wasmrt_core::types::SectionId
 rust:wasmrt-core	impl core::fmt::Debug for wasmrt_core::types::ValType
 rust:wasmrt-core	impl core::fmt::Debug for wasmrt_core::validate::FailureSite
 rust:wasmrt-core	impl core::fmt::Debug for wasmrt_core::validate::ValidateError
+rust:wasmrt-core	impl core::fmt::Debug for wasmrt_core::wasi::vfs::VirtualDir
+rust:wasmrt-core	impl core::fmt::Debug for wasmrt_core::wasi::vfs::VirtualEntry
 rust:wasmrt-core	impl core::fmt::Debug for wasmrt_core::wast::Error
 rust:wasmrt-core	impl core::fmt::Debug for wasmrt_core::wast::Summary
 rust:wasmrt-core	impl core::fmt::Debug for wasmrt_core::wat::Error
@@ -865,6 +872,8 @@ rust:wasmrt-core	impl core::marker::Freeze for wasmrt_core::wasi::fs::FdEntry
 rust:wasmrt-core	impl core::marker::Freeze for wasmrt_core::wasi::fs::FdTable
 rust:wasmrt-core	impl core::marker::Freeze for wasmrt_core::wasi::fs::FileFd
 rust:wasmrt-core	impl core::marker::Freeze for wasmrt_core::wasi::fs::Walk
+rust:wasmrt-core	impl core::marker::Freeze for wasmrt_core::wasi::vfs::VirtualDir
+rust:wasmrt-core	impl core::marker::Freeze for wasmrt_core::wasi::vfs::VirtualEntry
 rust:wasmrt-core	impl core::marker::Freeze for wasmrt_core::wast::Error
 rust:wasmrt-core	impl core::marker::Freeze for wasmrt_core::wast::Summary
 rust:wasmrt-core	impl core::marker::Freeze for wasmrt_core::wat::Error
@@ -936,6 +945,8 @@ rust:wasmrt-core	impl core::marker::Send for wasmrt_core::wasi::fs::FdEntry
 rust:wasmrt-core	impl core::marker::Send for wasmrt_core::wasi::fs::FdTable
 rust:wasmrt-core	impl core::marker::Send for wasmrt_core::wasi::fs::FileFd
 rust:wasmrt-core	impl core::marker::Send for wasmrt_core::wasi::fs::Walk
+rust:wasmrt-core	impl core::marker::Send for wasmrt_core::wasi::vfs::VirtualDir
+rust:wasmrt-core	impl core::marker::Send for wasmrt_core::wasi::vfs::VirtualEntry
 rust:wasmrt-core	impl core::marker::Send for wasmrt_core::wast::Error
 rust:wasmrt-core	impl core::marker::Send for wasmrt_core::wast::Summary
 rust:wasmrt-core	impl core::marker::Send for wasmrt_core::wat::Error
@@ -998,6 +1009,7 @@ rust:wasmrt-core	impl core::marker::StructuralPartialEq for wasmrt_core::types::
 rust:wasmrt-core	impl core::marker::StructuralPartialEq for wasmrt_core::types::ValType
 rust:wasmrt-core	impl core::marker::StructuralPartialEq for wasmrt_core::validate::FailureSite
 rust:wasmrt-core	impl core::marker::StructuralPartialEq for wasmrt_core::validate::ValidateError
+rust:wasmrt-core	impl core::marker::StructuralPartialEq for wasmrt_core::wasi::vfs::VirtualEntry
 rust:wasmrt-core	impl core::marker::StructuralPartialEq for wasmrt_core::wast::Error
 rust:wasmrt-core	impl core::marker::StructuralPartialEq for wasmrt_core::wast::Summary
 rust:wasmrt-core	impl core::marker::StructuralPartialEq for wasmrt_core::wat::Error
@@ -1069,6 +1081,8 @@ rust:wasmrt-core	impl core::marker::Sync for wasmrt_core::wasi::fs::FdEntry
 rust:wasmrt-core	impl core::marker::Sync for wasmrt_core::wasi::fs::FdTable
 rust:wasmrt-core	impl core::marker::Sync for wasmrt_core::wasi::fs::FileFd
 rust:wasmrt-core	impl core::marker::Sync for wasmrt_core::wasi::fs::Walk
+rust:wasmrt-core	impl core::marker::Sync for wasmrt_core::wasi::vfs::VirtualDir
+rust:wasmrt-core	impl core::marker::Sync for wasmrt_core::wasi::vfs::VirtualEntry
 rust:wasmrt-core	impl core::marker::Sync for wasmrt_core::wast::Error
 rust:wasmrt-core	impl core::marker::Sync for wasmrt_core::wast::Summary
 rust:wasmrt-core	impl core::marker::Sync for wasmrt_core::wat::Error
@@ -1145,6 +1159,8 @@ rust:wasmrt-core	impl core::marker::Unpin for wasmrt_core::wasi::fs::FdEntry
 rust:wasmrt-core	impl core::marker::Unpin for wasmrt_core::wasi::fs::FdTable
 rust:wasmrt-core	impl core::marker::Unpin for wasmrt_core::wasi::fs::FileFd
 rust:wasmrt-core	impl core::marker::Unpin for wasmrt_core::wasi::fs::Walk
+rust:wasmrt-core	impl core::marker::Unpin for wasmrt_core::wasi::vfs::VirtualDir
+rust:wasmrt-core	impl core::marker::Unpin for wasmrt_core::wasi::vfs::VirtualEntry
 rust:wasmrt-core	impl core::marker::Unpin for wasmrt_core::wast::Error
 rust:wasmrt-core	impl core::marker::Unpin for wasmrt_core::wast::Summary
 rust:wasmrt-core	impl core::marker::Unpin for wasmrt_core::wat::Error
@@ -1221,6 +1237,8 @@ rust:wasmrt-core	impl core::marker::UnsafeUnpin for wasmrt_core::wasi::fs::FdEnt
 rust:wasmrt-core	impl core::marker::UnsafeUnpin for wasmrt_core::wasi::fs::FdTable
 rust:wasmrt-core	impl core::marker::UnsafeUnpin for wasmrt_core::wasi::fs::FileFd
 rust:wasmrt-core	impl core::marker::UnsafeUnpin for wasmrt_core::wasi::fs::Walk
+rust:wasmrt-core	impl core::marker::UnsafeUnpin for wasmrt_core::wasi::vfs::VirtualDir
+rust:wasmrt-core	impl core::marker::UnsafeUnpin for wasmrt_core::wasi::vfs::VirtualEntry
 rust:wasmrt-core	impl core::marker::UnsafeUnpin for wasmrt_core::wast::Error
 rust:wasmrt-core	impl core::marker::UnsafeUnpin for wasmrt_core::wast::Summary
 rust:wasmrt-core	impl core::marker::UnsafeUnpin for wasmrt_core::wat::Error
@@ -1292,6 +1310,8 @@ rust:wasmrt-core	impl core::panic::unwind_safe::RefUnwindSafe for wasmrt_core::w
 rust:wasmrt-core	impl core::panic::unwind_safe::RefUnwindSafe for wasmrt_core::wasi::fs::FdTable
 rust:wasmrt-core	impl core::panic::unwind_safe::RefUnwindSafe for wasmrt_core::wasi::fs::FileFd
 rust:wasmrt-core	impl core::panic::unwind_safe::RefUnwindSafe for wasmrt_core::wasi::fs::Walk
+rust:wasmrt-core	impl core::panic::unwind_safe::RefUnwindSafe for wasmrt_core::wasi::vfs::VirtualDir
+rust:wasmrt-core	impl core::panic::unwind_safe::RefUnwindSafe for wasmrt_core::wasi::vfs::VirtualEntry
 rust:wasmrt-core	impl core::panic::unwind_safe::RefUnwindSafe for wasmrt_core::wast::Error
 rust:wasmrt-core	impl core::panic::unwind_safe::RefUnwindSafe for wasmrt_core::wast::Summary
 rust:wasmrt-core	impl core::panic::unwind_safe::RefUnwindSafe for wasmrt_core::wat::Error
@@ -1363,6 +1383,8 @@ rust:wasmrt-core	impl core::panic::unwind_safe::UnwindSafe for wasmrt_core::wasi
 rust:wasmrt-core	impl core::panic::unwind_safe::UnwindSafe for wasmrt_core::wasi::fs::FdTable
 rust:wasmrt-core	impl core::panic::unwind_safe::UnwindSafe for wasmrt_core::wasi::fs::FileFd
 rust:wasmrt-core	impl core::panic::unwind_safe::UnwindSafe for wasmrt_core::wasi::fs::Walk
+rust:wasmrt-core	impl core::panic::unwind_safe::UnwindSafe for wasmrt_core::wasi::vfs::VirtualDir
+rust:wasmrt-core	impl core::panic::unwind_safe::UnwindSafe for wasmrt_core::wasi::vfs::VirtualEntry
 rust:wasmrt-core	impl core::panic::unwind_safe::UnwindSafe for wasmrt_core::wast::Error
 rust:wasmrt-core	impl core::panic::unwind_safe::UnwindSafe for wasmrt_core::wast::Summary
 rust:wasmrt-core	impl core::panic::unwind_safe::UnwindSafe for wasmrt_core::wat::Error
@@ -1397,6 +1419,7 @@ rust:wasmrt-core	impl wasmrt_core::wasi::WasiCtx
 rust:wasmrt-core	impl wasmrt_core::wasi::fs::FdEntry
 rust:wasmrt-core	impl wasmrt_core::wasi::fs::FdTable
 rust:wasmrt-core	impl wasmrt_core::wasi::fs::Walk
+rust:wasmrt-core	impl wasmrt_core::wasi::vfs::VirtualDir
 rust:wasmrt-core	impl wasmrt_core::wast::Summary
 rust:wasmrt-core	impl<'a> !core::panic::unwind_safe::UnwindSafe for wasmrt_core::interp::Caller<'a>
 rust:wasmrt-core	impl<'a> core::clone::Clone for wasmrt_core::reader::Reader<'a>
@@ -1582,6 +1605,8 @@ rust:wasmrt-core	pub const wasmrt_core::wasi::fs::rights::POLL_FD_READWRITE: u64
 rust:wasmrt-core	pub const wasmrt_core::wasi::fs::rights::READ_ONLY: u64
 rust:wasmrt-core	pub const wasmrt_core::wasi::fs::rights::READ_WRITE: u64
 rust:wasmrt-core	pub const wasmrt_core::wasi::fs::rights::WRITE_MASK: u64
+rust:wasmrt-core	pub const wasmrt_core::wasi::vfs::DEFAULT_LIMIT: u64
+rust:wasmrt-core	pub const wasmrt_core::wasi::vfs::NODE_COST: u64
 rust:wasmrt-core	pub const wasmrt_core::wat::BRANCH_HINT_SECTION: &[u8]
 rust:wasmrt-core	pub enum wasmrt_core::features::Feature
 rust:wasmrt-core	pub enum wasmrt_core::interp::Trap
@@ -1977,6 +2002,7 @@ rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::inherit_stdin(self) -> wasmr
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::new() -> core::option::Option<wasmrt_core::wasi::WasiCtx>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::preopen_dir(&mut self, &std::path::Path, &str, u64) -> core::result::Result<i32, i32>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::preopen_listener(&mut self, std::net::tcp::TcpListener) -> i32
+rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::preopen_virtual(&mut self, &wasmrt_core::wasi::vfs::VirtualDir, &str, u64) -> i32
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::stderr(&self) -> core::option::Option<&[u8]>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::stdout(&self) -> core::option::Option<&[u8]>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::with_args<I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::AsRef<[u8]>>(self, I) -> wasmrt_core::wasi::WasiCtx
@@ -1986,6 +2012,7 @@ rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::with_preopen(self, &std::pat
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::with_stderr_writer(self, wasmrt_core::wasi::OutputWriter) -> wasmrt_core::wasi::WasiCtx
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::with_stdin(self, impl core::convert::AsRef<[u8]>) -> wasmrt_core::wasi::WasiCtx
 rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::with_stdout_writer(self, wasmrt_core::wasi::OutputWriter) -> wasmrt_core::wasi::WasiCtx
+rust:wasmrt-core	pub fn wasmrt_core::wasi::WasiCtx::with_virtual_preopen(self, &wasmrt_core::wasi::vfs::VirtualDir, &str, u64) -> wasmrt_core::wasi::WasiCtx
 rust:wasmrt-core	pub fn wasmrt_core::wasi::add_to_linker(&mut wasmrt_core::linker::Linker, &wasmrt_core::wasi::SharedCtx)
 rust:wasmrt-core	pub fn wasmrt_core::wasi::define_namespaces(&mut wasmrt_core::linker::Linker, &wasmrt_core::wasi::SharedCtx)
 rust:wasmrt-core	pub fn wasmrt_core::wasi::fs::FdEntry::filetype(&self) -> u8
@@ -2029,6 +2056,22 @@ rust:wasmrt-core	pub fn wasmrt_core::wasi::fs::path_unlink_file(&wasmrt_core::wa
 rust:wasmrt-core	pub fn wasmrt_core::wasi::fs::walk(&std::path::Path, &[u8], bool) -> core::result::Result<wasmrt_core::wasi::fs::Walk, i32>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::link(&wasmrt_core::module::Module, &wasmrt_core::wasi::SharedCtx) -> core::result::Result<wasmrt_core::interp::Imports, wasmrt_core::interp::Trap>
 rust:wasmrt-core	pub fn wasmrt_core::wasi::shared(wasmrt_core::wasi::WasiCtx) -> wasmrt_core::wasi::SharedCtx
+rust:wasmrt-core	pub fn wasmrt_core::wasi::vfs::VirtualDir::clone(&self) -> Self
+rust:wasmrt-core	pub fn wasmrt_core::wasi::vfs::VirtualDir::create_dir_all(&self, &str) -> core::result::Result<(), i32>
+rust:wasmrt-core	pub fn wasmrt_core::wasi::vfs::VirtualDir::default() -> wasmrt_core::wasi::vfs::VirtualDir
+rust:wasmrt-core	pub fn wasmrt_core::wasi::vfs::VirtualDir::entries(&self) -> alloc::vec::Vec<wasmrt_core::wasi::vfs::VirtualEntry>
+rust:wasmrt-core	pub fn wasmrt_core::wasi::vfs::VirtualDir::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+rust:wasmrt-core	pub fn wasmrt_core::wasi::vfs::VirtualDir::limit(&self) -> u64
+rust:wasmrt-core	pub fn wasmrt_core::wasi::vfs::VirtualDir::new() -> wasmrt_core::wasi::vfs::VirtualDir
+rust:wasmrt-core	pub fn wasmrt_core::wasi::vfs::VirtualDir::read_file(&self, &str) -> core::result::Result<alloc::vec::Vec<u8>, i32>
+rust:wasmrt-core	pub fn wasmrt_core::wasi::vfs::VirtualDir::remove(&self, &str) -> core::result::Result<(), i32>
+rust:wasmrt-core	pub fn wasmrt_core::wasi::vfs::VirtualDir::same_tree(&self, &wasmrt_core::wasi::vfs::VirtualDir) -> bool
+rust:wasmrt-core	pub fn wasmrt_core::wasi::vfs::VirtualDir::used(&self) -> u64
+rust:wasmrt-core	pub fn wasmrt_core::wasi::vfs::VirtualDir::with_limit(u64) -> wasmrt_core::wasi::vfs::VirtualDir
+rust:wasmrt-core	pub fn wasmrt_core::wasi::vfs::VirtualDir::write_file(&self, &str, &[u8]) -> core::result::Result<(), i32>
+rust:wasmrt-core	pub fn wasmrt_core::wasi::vfs::VirtualEntry::clone(&self) -> Self
+rust:wasmrt-core	pub fn wasmrt_core::wasi::vfs::VirtualEntry::eq(&self, &Self) -> bool
+rust:wasmrt-core	pub fn wasmrt_core::wasi::vfs::VirtualEntry::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 rust:wasmrt-core	pub fn wasmrt_core::wast::Error::clone(&self) -> Self
 rust:wasmrt-core	pub fn wasmrt_core::wast::Error::eq(&self, &Self) -> bool
 rust:wasmrt-core	pub fn wasmrt_core::wast::Error::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -2069,6 +2112,7 @@ rust:wasmrt-core	pub mod wasmrt_core::wasi::fs::filetype
 rust:wasmrt-core	pub mod wasmrt_core::wasi::fs::fstflags
 rust:wasmrt-core	pub mod wasmrt_core::wasi::fs::oflags
 rust:wasmrt-core	pub mod wasmrt_core::wasi::fs::rights
+rust:wasmrt-core	pub mod wasmrt_core::wasi::vfs
 rust:wasmrt-core	pub mod wasmrt_core::wast
 rust:wasmrt-core	pub mod wasmrt_core::wat
 rust:wasmrt-core	pub struct wasmrt_core::features::Features
@@ -2123,6 +2167,8 @@ rust:wasmrt-core	pub struct wasmrt_core::wasi::fs::DirFd
 rust:wasmrt-core	pub struct wasmrt_core::wasi::fs::FdTable
 rust:wasmrt-core	pub struct wasmrt_core::wasi::fs::FileFd
 rust:wasmrt-core	pub struct wasmrt_core::wasi::fs::Walk
+rust:wasmrt-core	pub struct wasmrt_core::wasi::vfs::VirtualDir(_)
+rust:wasmrt-core	pub struct wasmrt_core::wasi::vfs::VirtualEntry
 rust:wasmrt-core	pub struct wasmrt_core::wast::Summary
 rust:wasmrt-core	pub type wasmrt_core::interp::Result<T> = core::result::Result<T, wasmrt_core::interp::Trap>
 rust:wasmrt-core	pub type wasmrt_core::interp::Value = u128
@@ -2873,6 +2919,9 @@ rust:wasmrt-core	pub wasmrt_core::wasi::fs::FileFd::rights_inheriting: u64
 rust:wasmrt-core	pub wasmrt_core::wasi::fs::Walk::dir: std::path::PathBuf
 rust:wasmrt-core	pub wasmrt_core::wasi::fs::Walk::final_is_symlink: bool
 rust:wasmrt-core	pub wasmrt_core::wasi::fs::Walk::name: std::ffi::os_str::OsString
+rust:wasmrt-core	pub wasmrt_core::wasi::vfs::VirtualEntry::is_dir: bool
+rust:wasmrt-core	pub wasmrt_core::wasi::vfs::VirtualEntry::path: alloc::string::String
+rust:wasmrt-core	pub wasmrt_core::wasi::vfs::VirtualEntry::size: u64
 rust:wasmrt-core	pub wasmrt_core::wast::Error::Parse(wasmrt_core::sexpr::ParseError)
 rust:wasmrt-core	pub wasmrt_core::wast::Summary::failed: usize
 rust:wasmrt-core	pub wasmrt_core::wast::Summary::failures: alloc::vec::Vec<alloc::string::String>
