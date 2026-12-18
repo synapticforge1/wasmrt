@@ -123,5 +123,16 @@ noisiest runs repeated).
 
 ## 7. Closure compilation (owner, 2026-12-18: "try the closure compilation")
 
-A spike after B: each lowered body turned into a tree of boxed closures, in safe Rust, measured against
-`eb5bf4a` on the five workloads, kept only on a measured gain. In progress.
+A spike after B (12-18), measured against `eb5bf4a`, **NOT KEPT: much slower**. A narrow body made only of the hot
+kinds (arithmetic, compares, branches, loads, stores, the fused pairs, `call`, `return`) became one boxed
+closure per op, its slots and immediates captured, the common opcodes (`mul`, `and`, `xor`, `shl`, the
+`br_if` compares) chosen at compile time; a loop called the op at `pc` and went where it answered. CPU time,
+min of 9, A/B/A/B:
+- closures taking `&mut Env` (slots inside), answering `Result<usize>`: `sum` 2.19×, `ldst` 1.51×, `fib(32)`
+  1.17×, `work` 1.08× (few of its bodies qualified), rust `fib` level;
+- slots passed apart (kept in registers), answering a plain `usize` (the trap set aside): `sum` 2.13×,
+  `ldst` 1.64×, `fib` 1.09×, `work` 1.09×.
+Why: the `match` loop keeps the slot pointer and the frame's state in registers across every arm and the
+compiler sees all of them; each closure is an opaque indirect call that saves and reloads them, so a cheap op
+costs a call. The gain other interpreters report is over a stack machine decoding bytes; the register machine
+already removed that decode. Reverted; closure compilation is not a route for wasmrt.
