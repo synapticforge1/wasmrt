@@ -35,12 +35,144 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use super::{
-    as_i32, as_i64, bin_i32, bin_i64, cmp_i32, cmp_i64, i32_value, i64_value, mem_at, Ctx, Decoded, Exception, Frame,
+    bin_i32, bin_i64, cmp_i32, cmp_i64, i32_value, i64_value, mem_at, Ctx, Decoded, Exception, Frame,
     Pools, Result, TailCall, Trap, Value, NULL_REF,
 };
 use crate::module::Module;
 use crate::opcode::{BlockType, CatchKind, Imm, Instr, Op};
 use crate::types::ValType;
+
+/// A frame's slot (W20 option B): [`Value`] (16 bytes) for any body, `u64` for one whose values are all numbers
+/// ([`narrow_fits`]), each held in the low 64 bits as a [`Value`] holds it. The register machine's loop is written
+/// once over it; at a boundary (a call, the generic op, an exception) a slot converts to and from a `Value`.
+pub(super) trait Slot: Copy + Default + PartialEq + 'static {
+    /// `ref.null` (only a 16-byte frame holds one).
+    const NULL: Self;
+    fn of(v: Value) -> Self;
+    fn val(self) -> Value;
+    fn bits(self) -> u64;
+    fn of_bits(b: u64) -> Self;
+    #[inline(always)]
+    fn i32(self) -> i32 {
+        self.bits() as u32 as i32
+    }
+    #[inline(always)]
+    fn i64(self) -> i64 {
+        self.bits() as i64
+    }
+    #[inline(always)]
+    fn of_i32(x: i32) -> Self {
+        Self::of_bits(u64::from(x as u32))
+    }
+    #[inline(always)]
+    fn of_i64(x: i64) -> Self {
+        Self::of_bits(x as u64)
+    }
+    /// `dst ← src`, the same length.
+    fn put(dst: &mut [Self], src: &[Value]);
+    /// Run `f` on these slots as values (a call's arguments).
+    fn call_with<R>(s: &[Self], store: &mut Pools, f: impl FnOnce(&mut Pools, &[Value]) -> R) -> R;
+    /// The `c` results in slots `b..`, as the values a call returns.
+    fn results(slots: &mut Vec<Self>, b: usize, c: usize, store: &mut Pools) -> Vec<Value>;
+    fn take(store: &mut Pools) -> Vec<Self>;
+    fn give(store: &mut Pools, v: Vec<Self>);
+}
+
+impl Slot for Value {
+    const NULL: Self = NULL_REF;
+    #[inline(always)]
+    fn of(v: Value) -> Self {
+        v
+    }
+    #[inline(always)]
+    fn val(self) -> Value {
+        self
+    }
+    #[inline(always)]
+    fn bits(self) -> u64 {
+        self as u64
+    }
+    #[inline(always)]
+    fn of_bits(b: u64) -> Self {
+        Value::from(b)
+    }
+    #[inline(always)]
+    fn put(dst: &mut [Self], src: &[Value]) {
+        dst.copy_from_slice(src);
+    }
+    #[inline(always)]
+    fn call_with<R>(s: &[Self], store: &mut Pools, f: impl FnOnce(&mut Pools, &[Value]) -> R) -> R {
+        f(store, s)
+    }
+    #[inline(always)]
+    fn results(slots: &mut Vec<Self>, b: usize, c: usize, _: &mut Pools) -> Vec<Value> {
+        // The frame's own vector carries the results back (W20): no second vector, no allocation.
+        slots.copy_within(b..b + c, 0);
+        slots.truncate(c);
+        core::mem::take(slots)
+    }
+    #[inline(always)]
+    fn take(store: &mut Pools) -> Vec<Self> {
+        store.take_values()
+    }
+    #[inline(always)]
+    fn give(store: &mut Pools, v: Vec<Self>) {
+        store.give_values(v);
+    }
+}
+
+impl Slot for u64 {
+    // Never held: a narrow body has no reference (`narrow_fits`). The low half of `NULL_REF`, for the arms
+    // that name it.
+    const NULL: Self = NULL_REF as u64;
+    #[inline(always)]
+    fn of(v: Value) -> Self {
+        v as u64
+    }
+    #[inline(always)]
+    fn val(self) -> Value {
+        Value::from(self)
+    }
+    #[inline(always)]
+    fn bits(self) -> u64 {
+        self
+    }
+    #[inline(always)]
+    fn of_bits(b: u64) -> Self {
+        b
+    }
+    #[inline(always)]
+    fn put(dst: &mut [Self], src: &[Value]) {
+        for (d, &v) in dst.iter_mut().zip(src) {
+            *d = v as u64;
+        }
+    }
+    #[inline(always)]
+    fn call_with<R>(s: &[Self], store: &mut Pools, f: impl FnOnce(&mut Pools, &[Value]) -> R) -> R {
+        let mut args = store.take_values();
+        args.extend(s.iter().map(|&x| Value::from(x)));
+        let r = f(store, &args);
+        store.give_values(args);
+        r
+    }
+    #[inline(always)]
+    fn results(slots: &mut Vec<Self>, b: usize, c: usize, store: &mut Pools) -> Vec<Value> {
+        let mut out = store.take_values();
+        out.extend(slots[b..b + c].iter().map(|&x| Value::from(x)));
+        out
+    }
+    #[inline(always)]
+    fn take(store: &mut Pools) -> Vec<Self> {
+        store.spare_narrow.pop().unwrap_or_default()
+    }
+    #[inline(always)]
+    fn give(store: &mut Pools, mut v: Vec<Self>) {
+        if store.spare_narrow.len() < Pools::SPARE_MAX && v.capacity() <= Pools::SPARE_CAP {
+            v.clear();
+            store.spare_narrow.push(v);
+        }
+    }
+}
 
 /// No destination: the `a` of an op that writes no slot, so no peephole can mistake it for one.
 const NO_SLOT: u32 = u32::MAX;
@@ -200,6 +332,8 @@ pub(super) struct Lowered {
     sites: Box<[(u32, u32)]>,
     /// How many legacy `try`s: each keeps the exception its `catch` caught, for `rethrow`.
     n_caught: u32,
+    /// Runs on 8-byte slots (W20 option B, [`narrow_fits`]).
+    narrow: bool,
 }
 
 /// No handler: an exception raised here leaves the function.
@@ -761,6 +895,49 @@ pub(super) fn lower(
         handlers: lw.handlers.into_boxed_slice(),
         sites: lw.sites.into_boxed_slice(),
         n_caught: lw.n_caught,
+        narrow: narrow_fits(ir, module, local_types, results),
+    })
+}
+
+/// W20 option B: whether a body runs on 8-byte slots. Only when every value it can hold is a number (`i32`,
+/// `i64`, `f32`, `f64`), each kept in the low 64 bits of a [`Value`]: its params, locals and results are numbers,
+/// and every instruction is one that takes and makes only numbers, every type it names (a block's, a callee's,
+/// a global's) numbers too. A reference (above 64 bits for a host or extern one), a `v128` or an exception never
+/// reaches such a frame. Anything else, or anything this check does not know, runs on the 16-byte slots.
+fn narrow_fits(ir: &[Instr], module: &Module, local_types: &[ValType], results: &[ValType]) -> bool {
+    let num = |t: &ValType| matches!(*t, ValType::I32 | ValType::I64 | ValType::F32 | ValType::F64);
+    let sig = |ft: &crate::module::FuncType| ft.params.iter().all(num) && ft.results.iter().all(num);
+    let func = |f: u32| module.func_type(f).is_some_and(|ft| sig(&ft));
+    let ty = |t: u32| module.func_sig_ref(t).is_some_and(sig);
+    let global = |g: u32| {
+        let imported = module.imports.iter().filter_map(|i| match &i.ty {
+            crate::module::Extern::Global(gt) => Some(gt),
+            _ => None,
+        });
+        imported.chain(module.globals.iter()).nth(g as usize).is_some_and(|gt| num(&gt.content))
+    };
+    if !local_types.iter().all(num) || !results.iter().all(num) {
+        return false;
+    }
+    ir.iter().all(|instr| {
+        let w = instr.op as u16;
+        match (instr.op, &instr.imm) {
+            (Op::Block | Op::Loop | Op::If, Imm::BlockType(bt)) => match *bt {
+                BlockType::Empty => true,
+                BlockType::Value(t) => num(&t),
+                BlockType::TypeIndex(t) => ty(t),
+                _ => false,
+            },
+            (Op::Call | Op::ReturnCall, &Imm::Func(f)) => func(f),
+            (Op::CallIndirect | Op::ReturnCallIndirect, Imm::CallIndirect(ci)) => ty(ci.type_index),
+            (Op::GlobalGet | Op::GlobalSet, &Imm::Global(g)) => global(g),
+            (Op::Unreachable | Op::Nop | Op::Else | Op::End | Op::Br | Op::BrIf | Op::BrTable | Op::Return, _) => true,
+            (Op::Drop | Op::Select | Op::LocalGet | Op::LocalSet | Op::LocalTee, _) => true,
+            (Op::MemoryInit | Op::DataDrop | Op::MemoryCopy | Op::MemoryFill, _) => true,
+            // Loads, stores, `memory.size` / `grow`, the constants and every numeric op (0x28-0xc4); the
+            // wide arithmetic and the saturating truncations.
+            _ => (0x28..=0xc4).contains(&w) || (0x129..=0x134).contains(&w),
+        }
     })
 }
 
@@ -1610,21 +1787,46 @@ pub(super) fn run(
     pc_out: &mut usize,
     tail_out: &mut Option<TailCall>,
 ) -> Result<Vec<Value>> {
+    // W20 option B: a body whose values are all numbers runs on 8-byte slots ([`narrow_fits`]); the loop is the
+    // same code, compiled for each width.
+    if lw.narrow {
+        run_s::<u64>(dec, lw, args, null_locals, code, host_funcs, store, inst, depth, pc_out, tail_out)
+    } else {
+        run_s::<Value>(dec, lw, args, null_locals, code, host_funcs, store, inst, depth, pc_out, tail_out)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_s<S: Slot>(
+    dec: &Decoded,
+    lw: &Lowered,
+    args: &[Value],
+    null_locals: &[u32],
+    code: &[super::InstanceData],
+    host_funcs: &[super::HostFunc],
+    store: &mut Pools,
+    inst: usize,
+    depth: usize,
+    pc_out: &mut usize,
+    tail_out: &mut Option<TailCall>,
+) -> Result<Vec<Value>> {
     let data = code.get(inst).ok_or(Trap::UndefinedFunc)?;
     let n = lw.n_slots as usize;
-    let mut slots = store.take_values();
+    let mut slots = S::take(store);
     // The whole frame at once, fallibly (C71, H5): nothing grows while the body runs.
     if slots.capacity() < n && slots.try_reserve_exact(n).is_err() {
-        store.give_values(slots);
+        S::give(store, slots);
         return Err(Trap::CallStackExhausted);
     }
-    slots.resize(n, 0);
+    slots.resize(n, S::default());
     let na = args.len().min(n);
-    slots[..na].copy_from_slice(&args[..na]);
-    // A reference local defaults to `ref.null`, not zero (zero is GC heap object 0).
+    for (s, &v) in slots[..na].iter_mut().zip(args) {
+        *s = S::of(v);
+    }
+    // A reference local defaults to `ref.null`, not zero (zero is GC heap object 0). A narrow body has none.
     for &i in null_locals {
         if let Some(s) = slots.get_mut(i as usize) {
-            *s = NULL_REF;
+            *s = S::NULL;
         }
     }
     let ops = &lw.ops[..];
@@ -1644,30 +1846,30 @@ pub(super) fn run(
             let (a, b, c) = (o.a as usize, o.b as usize, o.c as usize);
             match o.k {
                 K::Copy => slots[a] = slots[b],
-                K::Const => slots[a] = Value::from(o.x as u64),
-                K::Add32 => slots[a] = i32_value(as_i32(slots[b]).wrapping_add(as_i32(slots[c]))),
-                K::Add32Imm => slots[a] = i32_value(as_i32(slots[b]).wrapping_add(o.x as i32)),
-                K::Sub32 => slots[a] = i32_value(as_i32(slots[b]).wrapping_sub(as_i32(slots[c]))),
-                K::Sub32Imm => slots[a] = i32_value(as_i32(slots[b]).wrapping_sub(o.x as i32)),
-                K::Add64 => slots[a] = i64_value(as_i64(slots[b]).wrapping_add(as_i64(slots[c]))),
-                K::Add64Imm => slots[a] = i64_value(as_i64(slots[b]).wrapping_add(o.x)),
-                K::Sub64 => slots[a] = i64_value(as_i64(slots[b]).wrapping_sub(as_i64(slots[c]))),
-                K::Sub64Imm => slots[a] = i64_value(as_i64(slots[b]).wrapping_sub(o.x)),
-                K::Bin32 => slots[a] = i32_value(bin_i32(o.code, as_i32(slots[b]), as_i32(slots[c]))?),
-                K::Bin32Imm => slots[a] = i32_value(bin_i32(o.code, as_i32(slots[b]), o.x as i32)?),
-                K::Bin64 => slots[a] = i64_value(bin_i64(o.code, as_i64(slots[b]), as_i64(slots[c]))?),
-                K::Bin64Imm => slots[a] = i64_value(bin_i64(o.code, as_i64(slots[b]), o.x)?),
-                K::Cmp32 => slots[a] = i32_value(i32::from(cmp_i32(o.code, as_i32(slots[b]), as_i32(slots[c])))),
-                K::Cmp32Imm => slots[a] = i32_value(i32::from(cmp_i32(o.code, as_i32(slots[b]), o.x as i32))),
-                K::Cmp64 => slots[a] = i32_value(i32::from(cmp_i64(o.code, as_i64(slots[b]), as_i64(slots[c])))),
-                K::Cmp64Imm => slots[a] = i32_value(i32::from(cmp_i64(o.code, as_i64(slots[b]), o.x))),
-                K::Eqz32 => slots[a] = i32_value(i32::from(as_i32(slots[b]) == 0)),
-                K::Eqz64 => slots[a] = i32_value(i32::from(as_i64(slots[b]) == 0)),
-                K::ExtendU => slots[a] = i64_value(i64::from(as_i32(slots[b]) as u32)),
-                K::ExtendS => slots[a] = i64_value(i64::from(as_i32(slots[b]))),
-                K::Wrap => slots[a] = i32_value(as_i64(slots[b]) as i32),
+                K::Const => slots[a] = S::of_bits(o.x as u64),
+                K::Add32 => slots[a] = S::of_i32(slots[b].i32().wrapping_add(slots[c].i32())),
+                K::Add32Imm => slots[a] = S::of_i32(slots[b].i32().wrapping_add(o.x as i32)),
+                K::Sub32 => slots[a] = S::of_i32(slots[b].i32().wrapping_sub(slots[c].i32())),
+                K::Sub32Imm => slots[a] = S::of_i32(slots[b].i32().wrapping_sub(o.x as i32)),
+                K::Add64 => slots[a] = S::of_i64(slots[b].i64().wrapping_add(slots[c].i64())),
+                K::Add64Imm => slots[a] = S::of_i64(slots[b].i64().wrapping_add(o.x)),
+                K::Sub64 => slots[a] = S::of_i64(slots[b].i64().wrapping_sub(slots[c].i64())),
+                K::Sub64Imm => slots[a] = S::of_i64(slots[b].i64().wrapping_sub(o.x)),
+                K::Bin32 => slots[a] = S::of_i32(bin_i32(o.code, slots[b].i32(), slots[c].i32())?),
+                K::Bin32Imm => slots[a] = S::of_i32(bin_i32(o.code, slots[b].i32(), o.x as i32)?),
+                K::Bin64 => slots[a] = S::of_i64(bin_i64(o.code, slots[b].i64(), slots[c].i64())?),
+                K::Bin64Imm => slots[a] = S::of_i64(bin_i64(o.code, slots[b].i64(), o.x)?),
+                K::Cmp32 => slots[a] = S::of_i32(i32::from(cmp_i32(o.code, slots[b].i32(), slots[c].i32()))),
+                K::Cmp32Imm => slots[a] = S::of_i32(i32::from(cmp_i32(o.code, slots[b].i32(), o.x as i32))),
+                K::Cmp64 => slots[a] = S::of_i32(i32::from(cmp_i64(o.code, slots[b].i64(), slots[c].i64()))),
+                K::Cmp64Imm => slots[a] = S::of_i32(i32::from(cmp_i64(o.code, slots[b].i64(), o.x))),
+                K::Eqz32 => slots[a] = S::of_i32(i32::from(slots[b].i32() == 0)),
+                K::Eqz64 => slots[a] = S::of_i32(i32::from(slots[b].i64() == 0)),
+                K::ExtendU => slots[a] = S::of_i64(i64::from(slots[b].i32() as u32)),
+                K::ExtendS => slots[a] = S::of_i64(i64::from(slots[b].i32())),
+                K::Wrap => slots[a] = S::of_i32(slots[b].i64() as i32),
                 K::Select => {
-                    slots[a] = if as_i32(slots[o.x as usize]) != 0 { slots[b] } else { slots[c] };
+                    slots[a] = if slots[o.x as usize].i32() != 0 { slots[b] } else { slots[c] };
                 }
                 K::Br => {
                     if o.back {
@@ -1677,7 +1879,7 @@ pub(super) fn run(
                     continue;
                 }
                 K::BrNz | K::BrZ => {
-                    if (as_i32(slots[b]) != 0) == (o.k == K::BrNz) {
+                    if (slots[b].i32() != 0) == (o.k == K::BrNz) {
                         if o.back {
                             store.tick()?;
                         }
@@ -1689,8 +1891,8 @@ pub(super) fn run(
                     }
                 }
                 K::BrCmp32 | K::BrCmp32Imm => {
-                    let rhs = if o.k == K::BrCmp32 { as_i32(slots[b]) } else { o.x as i32 };
-                    if cmp_i32(o.code, as_i32(slots[a]), rhs) {
+                    let rhs = if o.k == K::BrCmp32 { slots[b].i32() } else { o.x as i32 };
+                    if cmp_i32(o.code, slots[a].i32(), rhs) {
                         if o.back {
                             store.tick()?;
                         }
@@ -1702,8 +1904,8 @@ pub(super) fn run(
                     }
                 }
                 K::BrCmp64 | K::BrCmp64Imm => {
-                    let rhs = if o.k == K::BrCmp64 { as_i64(slots[b]) } else { o.x };
-                    if cmp_i64(o.code, as_i64(slots[a]), rhs) {
+                    let rhs = if o.k == K::BrCmp64 { slots[b].i64() } else { o.x };
+                    if cmp_i64(o.code, slots[a].i64(), rhs) {
                         if o.back {
                             store.tick()?;
                         }
@@ -1716,73 +1918,73 @@ pub(super) fn run(
                 }
                 K::LoadI32 => {
                     let mem = store.memories.get(mem0).ok_or(Trap::NoMemory)?;
-                    let addr = if mem.is64 { as_i64(slots[b]) as u64 } else { u64::from(as_i32(slots[b]) as u32) };
-                    slots[a] = i32_value(i32::from_le_bytes(*window::<4>(&mem.bytes, addr, o.x as u64)?));
+                    let addr = if mem.is64 { slots[b].i64() as u64 } else { u64::from(slots[b].i32() as u32) };
+                    slots[a] = S::of_i32(i32::from_le_bytes(*window::<4>(&mem.bytes, addr, o.x as u64)?));
                 }
                 K::LoadI64 => {
                     let mem = store.memories.get(mem0).ok_or(Trap::NoMemory)?;
-                    let addr = if mem.is64 { as_i64(slots[b]) as u64 } else { u64::from(as_i32(slots[b]) as u32) };
-                    slots[a] = i64_value(i64::from_le_bytes(*window::<8>(&mem.bytes, addr, o.x as u64)?));
+                    let addr = if mem.is64 { slots[b].i64() as u64 } else { u64::from(slots[b].i32() as u32) };
+                    slots[a] = S::of_i64(i64::from_le_bytes(*window::<8>(&mem.bytes, addr, o.x as u64)?));
                 }
                 K::StoreI32 => {
                     let mem = store.memories.get_mut(mem0).ok_or(Trap::NoMemory)?;
-                    let addr = if mem.is64 { as_i64(slots[a]) as u64 } else { u64::from(as_i32(slots[a]) as u32) };
-                    *window_mut::<4>(&mut mem.bytes, addr, o.x as u64)? = as_i32(slots[b]).to_le_bytes();
+                    let addr = if mem.is64 { slots[a].i64() as u64 } else { u64::from(slots[a].i32() as u32) };
+                    *window_mut::<4>(&mut mem.bytes, addr, o.x as u64)? = slots[b].i32().to_le_bytes();
                 }
                 K::StoreI64 => {
                     let mem = store.memories.get_mut(mem0).ok_or(Trap::NoMemory)?;
-                    let addr = if mem.is64 { as_i64(slots[a]) as u64 } else { u64::from(as_i32(slots[a]) as u32) };
-                    *window_mut::<8>(&mut mem.bytes, addr, o.x as u64)? = as_i64(slots[b]).to_le_bytes();
+                    let addr = if mem.is64 { slots[a].i64() as u64 } else { u64::from(slots[a].i32() as u32) };
+                    *window_mut::<8>(&mut mem.bytes, addr, o.x as u64)? = slots[b].i64().to_le_bytes();
                 }
                 K::AddLoadI32 => {
                     let t = (o.x & 0xffff_ffff) as usize;
-                    slots[t] = i32_value(as_i32(slots[b]).wrapping_add(as_i32(slots[c])));
+                    slots[t] = S::of_i32(slots[b].i32().wrapping_add(slots[c].i32()));
                     // The load's own op, for a trap's offset.
                     pc += 1;
                     let mem = store.memories.get(mem0).ok_or(Trap::NoMemory)?;
-                    let addr = if mem.is64 { as_i64(slots[t]) as u64 } else { u64::from(as_i32(slots[t]) as u32) };
-                    slots[a] = i32_value(i32::from_le_bytes(*window::<4>(&mem.bytes, addr, (o.x as u64) >> 32)?));
+                    let addr = if mem.is64 { slots[t].i64() as u64 } else { u64::from(slots[t].i32() as u32) };
+                    slots[a] = S::of_i32(i32::from_le_bytes(*window::<4>(&mem.bytes, addr, (o.x as u64) >> 32)?));
                 }
                 K::LoadStoreI32 => {
                     let mem = store.memories.get_mut(mem0).ok_or(Trap::NoMemory)?;
-                    let addr = if mem.is64 { as_i64(slots[b]) as u64 } else { u64::from(as_i32(slots[b]) as u32) };
+                    let addr = if mem.is64 { slots[b].i64() as u64 } else { u64::from(slots[b].i32() as u32) };
                     let v = *window::<4>(&mem.bytes, addr, o.x as u64 & 0xffff_ffff)?;
-                    slots[a] = i32_value(i32::from_le_bytes(v));
+                    slots[a] = S::of_i32(i32::from_le_bytes(v));
                     // The store's own op, for a trap's offset.
                     pc += 1;
-                    let to = if mem.is64 { as_i64(slots[c]) as u64 } else { u64::from(as_i32(slots[c]) as u32) };
+                    let to = if mem.is64 { slots[c].i64() as u64 } else { u64::from(slots[c].i32() as u32) };
                     *window_mut::<4>(&mut mem.bytes, to, (o.x as u64) >> 32)? = v;
                 }
                 K::AddLoadI64 => {
                     let t = (o.x & 0xffff_ffff) as usize;
-                    slots[t] = i32_value(as_i32(slots[b]).wrapping_add(as_i32(slots[c])));
+                    slots[t] = S::of_i32(slots[b].i32().wrapping_add(slots[c].i32()));
                     // The load's own op, for a trap's offset.
                     pc += 1;
                     let mem = store.memories.get(mem0).ok_or(Trap::NoMemory)?;
-                    let addr = if mem.is64 { as_i64(slots[t]) as u64 } else { u64::from(as_i32(slots[t]) as u32) };
-                    slots[a] = i64_value(i64::from_le_bytes(*window::<8>(&mem.bytes, addr, (o.x as u64) >> 32)?));
+                    let addr = if mem.is64 { slots[t].i64() as u64 } else { u64::from(slots[t].i32() as u32) };
+                    slots[a] = S::of_i64(i64::from_le_bytes(*window::<8>(&mem.bytes, addr, (o.x as u64) >> 32)?));
                 }
                 K::LoadStoreI64 => {
                     let mem = store.memories.get_mut(mem0).ok_or(Trap::NoMemory)?;
-                    let addr = if mem.is64 { as_i64(slots[b]) as u64 } else { u64::from(as_i32(slots[b]) as u32) };
+                    let addr = if mem.is64 { slots[b].i64() as u64 } else { u64::from(slots[b].i32() as u32) };
                     let v = *window::<8>(&mem.bytes, addr, o.x as u64 & 0xffff_ffff)?;
-                    slots[a] = i64_value(i64::from_le_bytes(v));
+                    slots[a] = S::of_i64(i64::from_le_bytes(v));
                     // The store's own op, for a trap's offset.
                     pc += 1;
-                    let to = if mem.is64 { as_i64(slots[c]) as u64 } else { u64::from(as_i32(slots[c]) as u32) };
+                    let to = if mem.is64 { slots[c].i64() as u64 } else { u64::from(slots[c].i32() as u32) };
                     *window_mut::<8>(&mut mem.bytes, to, (o.x as u64) >> 32)? = v;
                 }
                 // The rare and large arms run out of line (`#[cold]`), so the hot arms keep the loop to themselves.
                 K::Load => load_any(&o, &mut slots, store, data)?,
                 K::Store => store_any(&o, &slots, store, data)?,
                 K::GlobalGet => {
-                    slots[a] = *store.globals.get(data.maps.global(o.x as u32)).ok_or(Trap::UndefinedGlobal)?;
+                    slots[a] = S::of(*store.globals.get(data.maps.global(o.x as u32)).ok_or(Trap::UndefinedGlobal)?);
                 }
                 K::GlobalSet => {
-                    *store.globals.get_mut(data.maps.global(o.x as u32)).ok_or(Trap::UndefinedGlobal)? = slots[b];
+                    *store.globals.get_mut(data.maps.global(o.x as u32)).ok_or(Trap::UndefinedGlobal)? = slots[b].val();
                 }
                 K::BrTable => {
-                    let i = as_i32(slots[a]) as u32 as usize;
+                    let i = slots[a].i32() as u32 as usize;
                     pc = lw.tables[b + i.min(c)] as usize;
                     continue;
                 }
@@ -1796,14 +1998,16 @@ pub(super) fn run(
                 }
                 K::Call => {
                     // A frame waiting on a call is charged what it holds (contract v50).
-                    let held = slots.capacity() * core::mem::size_of::<Value>();
+                    let held = slots.capacity() * core::mem::size_of::<S>();
                     store.charge_frame(held)?;
-                    let r = super::call_function(code, host_funcs, store, inst, o.x as u32, &slots[b..b + c], depth + 1);
+                    let r = S::call_with(&slots[b..b + c], store, |store, args| {
+                        super::call_function(code, host_funcs, store, inst, o.x as u32, args, depth + 1)
+                    });
                     store.stack_bytes -= held;
                     match r {
                         Ok(results) => {
                             let nr = results.len();
-                            slots.get_mut(b..b + nr).ok_or(Trap::StackUnderflow)?.copy_from_slice(&results);
+                            S::put(slots.get_mut(b..b + nr).ok_or(Trap::StackUnderflow)?, &results);
                             store.give_values(results);
                         }
                         Err(e) => {
@@ -1812,15 +2016,10 @@ pub(super) fn run(
                         }
                     }
                 }
-                K::Return => {
-                    // The frame's own vector carries the results back (W20): no second vector, no allocation.
-                    slots.copy_within(b..b + c, 0);
-                    slots.truncate(c);
-                    return Ok(core::mem::take(&mut slots));
-                }
+                K::Return => return Ok(S::results(&mut slots, b, c, store)),
                 K::Unreachable => return Err(Trap::Unreachable),
                 K::BrNull | K::BrNonNull => {
-                    if (slots[b] == NULL_REF) == (o.k == K::BrNull) {
+                    if (slots[b] == S::NULL) == (o.k == K::BrNull) {
                         pc = c;
                         continue;
                     }
@@ -1854,7 +2053,7 @@ pub(super) fn run(
     *pc_out = pc;
     // Empty when a `Return` handed the frame's vector over as the results.
     if slots.capacity() != 0 {
-        store.give_values(slots);
+        S::give(store, slots);
     }
     r
 }
@@ -1884,30 +2083,30 @@ fn window_mut<const N: usize>(bytes: &mut [u8], addr: u64, off: u64) -> Result<&
 /// `K::Load`: any load, on any memory, by its opcode.
 #[cold]
 #[inline(never)]
-fn load_any(o: &SOp, slots: &mut [Value], store: &Pools, data: &super::InstanceData) -> Result<()> {
+fn load_any<S: Slot>(o: &SOp, slots: &mut [S], store: &Pools, data: &super::InstanceData) -> Result<()> {
     let mem = store.memories.get(data.maps.mem(o.c)).ok_or(Trap::NoMemory)?;
     let b = o.b as usize;
-    let addr = if mem.is64 { as_i64(slots[b]) as u64 } else { u64::from(as_i32(slots[b]) as u32) };
+    let addr = if mem.is64 { slots[b].i64() as u64 } else { u64::from(slots[b].i32() as u32) };
     let w = access_width(o.code);
     let at = mem_at(addr, o.x as u64, w, mem.bytes.len())?;
     let mut raw = [0u8; 8];
     raw[..w].copy_from_slice(&mem.bytes[at..at + w]);
-    slots[o.a as usize] = loaded(o.code, u64::from_le_bytes(raw));
+    slots[o.a as usize] = S::of(loaded(o.code, u64::from_le_bytes(raw)));
     Ok(())
 }
 
 /// `K::Store`: any store, on any memory, by its opcode.
 #[cold]
 #[inline(never)]
-fn store_any(o: &SOp, slots: &[Value], store: &mut Pools, data: &super::InstanceData) -> Result<()> {
+fn store_any<S: Slot>(o: &SOp, slots: &[S], store: &mut Pools, data: &super::InstanceData) -> Result<()> {
     let mem = store.memories.get_mut(data.maps.mem(o.c)).ok_or(Trap::NoMemory)?;
     let a = o.a as usize;
-    let addr = if mem.is64 { as_i64(slots[a]) as u64 } else { u64::from(as_i32(slots[a]) as u32) };
+    let addr = if mem.is64 { slots[a].i64() as u64 } else { u64::from(slots[a].i32() as u32) };
     let w = access_width(o.code);
     let at = mem_at(addr, o.x as u64, w, mem.bytes.len())?;
     // Every value's bits sit in the slot's low end (an i32 zero-extended, a float as its bits), so the low `w`
     // bytes are what each store writes.
-    mem.bytes[at..at + w].copy_from_slice(&(slots[o.b as usize] as u64).to_le_bytes()[..w]);
+    mem.bytes[at..at + w].copy_from_slice(&slots[o.b as usize].bits().to_le_bytes()[..w]);
     Ok(())
 }
 
@@ -1926,7 +2125,7 @@ fn scratch_frame(scratch: &mut Option<Frame>, need: usize) -> Result<&mut Frame>
 /// slots, its result (if any) written to `a`.
 #[cold]
 #[inline(never)]
-fn fixed(o: &SOp, slots: &mut [Value], scratch: &mut Option<Frame>, dec: &Decoded, ctx: &Ctx, store: &mut Pools) -> Result<()> {
+fn fixed<S: Slot>(o: &SOp, slots: &mut [S], scratch: &mut Option<Frame>, dec: &Decoded, ctx: &Ctx, store: &mut Pools) -> Result<()> {
     let instr = dec.ir.get(o.pc as usize).ok_or(Trap::UnsupportedInstruction)?;
     let n = o.code & 0xf;
     let (a, b, c) = (o.a as usize, o.b as usize, o.c as usize);
@@ -1936,32 +2135,32 @@ fn fixed(o: &SOp, slots: &mut [Value], scratch: &mut Option<Frame>, dec: &Decode
     match (instr.op, &instr.imm, n, o.code >> 4) {
         (Op::StructGet | Op::StructGetS | Op::StructGetU, &Imm::GcField { type_index, field }, 1, 1) => {
             let signed = instr.op == Op::StructGetS;
-            slots[a] = super::gc_load(ctx.code, ctx.inst, store, slots[b], type_index, field, 0, signed)?;
+            slots[a] = S::of(super::gc_load(ctx.code, ctx.inst, store, slots[b].val(), type_index, field, 0, signed)?);
             return Ok(());
         }
         (Op::StructSet, &Imm::GcField { type_index, field }, 2, 0) => {
-            return super::gc_store(ctx.code, ctx.inst, store, slots[b], type_index, field, 0, slots[c]);
+            return super::gc_store(ctx.code, ctx.inst, store, slots[b].val(), type_index, field, 0, slots[c].val());
         }
         (Op::ArrayGet | Op::ArrayGetS | Op::ArrayGetU, &Imm::GcType(ti), 2, 1) => {
-            let index = as_i32(slots[c]) as u32 as usize;
-            slots[a] = super::gc_load(ctx.code, ctx.inst, store, slots[b], ti, 0, index, instr.op == Op::ArrayGetS)?;
+            let index = slots[c].i32() as u32 as usize;
+            slots[a] = S::of(super::gc_load(ctx.code, ctx.inst, store, slots[b].val(), ti, 0, index, instr.op == Op::ArrayGetS)?);
             return Ok(());
         }
         (Op::ArraySet, &Imm::GcType(ti), 3, 0) => {
-            let index = as_i32(slots[c]) as u32 as usize;
-            return super::gc_store(ctx.code, ctx.inst, store, slots[b], ti, 0, index, slots[o.x as usize]);
+            let index = slots[c].i32() as u32 as usize;
+            return super::gc_store(ctx.code, ctx.inst, store, slots[b].val(), ti, 0, index, slots[o.x as usize].val());
         }
         _ => {}
     }
     let f = scratch_frame(scratch, 4)?;
     if n > 0 {
-        f.vstack.push(slots[o.b as usize]);
+        f.vstack.push(slots[o.b as usize].val());
     }
     if n > 1 {
-        f.vstack.push(slots[o.c as usize]);
+        f.vstack.push(slots[o.c as usize].val());
     }
     if n > 2 {
-        f.vstack.push(slots[o.x as usize]);
+        f.vstack.push(slots[o.x as usize].val());
     }
     super::exec_fixed(f, ctx, store, instr)?;
     let pushes = usize::from(o.code >> 4);
@@ -1970,7 +2169,7 @@ fn fixed(o: &SOp, slots: &mut [Value], scratch: &mut Option<Frame>, dec: &Decode
         return Err(Trap::StackUnderflow);
     }
     if pushes == 1 {
-        slots[o.a as usize] = f.vstack[0];
+        slots[o.a as usize] = S::of(f.vstack[0]);
     }
     Ok(())
 }
@@ -1978,30 +2177,32 @@ fn fixed(o: &SOp, slots: &mut [Value], scratch: &mut Option<Frame>, dec: &Decode
 /// `K::Exec`: the same for any count, the `c` operands from slots `b..` and the `x` results back to `b..`.
 #[cold]
 #[inline(never)]
-fn exec(o: &SOp, slots: &mut [Value], scratch: &mut Option<Frame>, dec: &Decoded, ctx: &Ctx, store: &mut Pools) -> Result<()> {
+fn exec<S: Slot>(o: &SOp, slots: &mut [S], scratch: &mut Option<Frame>, dec: &Decoded, ctx: &Ctx, store: &mut Pools) -> Result<()> {
     let (b, n, m) = (o.b as usize, o.c as usize, o.x as usize);
     let f = scratch_frame(scratch, n.max(m))?;
-    f.vstack.extend_from_slice(&slots[b..b + n]);
+    f.vstack.extend(slots[b..b + n].iter().map(|s| s.val()));
     let instr = dec.ir.get(o.pc as usize).ok_or(Trap::UnsupportedInstruction)?;
     super::exec_fixed(f, ctx, store, instr)?;
     if f.vstack.len() != m {
         return Err(Trap::StackUnderflow);
     }
-    slots[b..b + m].copy_from_slice(&f.vstack);
+    S::put(&mut slots[b..b + m], &f.vstack);
     Ok(())
 }
 
 /// Call function `f` of instance `owner` with the `c` arguments in slots `b..`; its results land in slots `b..`.
-fn call_into(o: &SOp, slots: &mut Vec<Value>, ctx: &Ctx, store: &mut Pools, depth: usize, owner: usize, f: u32) -> Result<()> {
+fn call_into<S: Slot>(o: &SOp, slots: &mut Vec<S>, ctx: &Ctx, store: &mut Pools, depth: usize, owner: usize, f: u32) -> Result<()> {
     let (b, c) = (o.b as usize, o.c as usize);
     // A frame waiting on a call is charged what it holds (contract v50).
-    let held = slots.capacity() * core::mem::size_of::<Value>();
+    let held = slots.capacity() * core::mem::size_of::<S>();
     store.charge_frame(held)?;
-    let r = super::call_function(ctx.code, ctx.host_funcs, store, owner, f, &slots[b..b + c], depth + 1);
+    let r = S::call_with(&slots[b..b + c], store, |store, args| {
+        super::call_function(ctx.code, ctx.host_funcs, store, owner, f, args, depth + 1)
+    });
     store.stack_bytes -= held;
     let results = r?;
     let nr = results.len();
-    slots.get_mut(b..b + nr).ok_or(Trap::StackUnderflow)?.copy_from_slice(&results);
+    S::put(slots.get_mut(b..b + nr).ok_or(Trap::StackUnderflow)?, &results);
     store.give_values(results);
     Ok(())
 }
@@ -2009,11 +2210,11 @@ fn call_into(o: &SOp, slots: &mut Vec<Value>, ctx: &Ctx, store: &mut Pools, dept
 /// `K::CallIndirect`: the callee through the table, checked ([`super::indirect_target`]), then called.
 #[cold]
 #[inline(never)]
-fn call_indirect(o: &SOp, slots: &mut Vec<Value>, dec: &Decoded, ctx: &Ctx, store: &mut Pools, depth: usize) -> Result<()> {
+fn call_indirect<S: Slot>(o: &SOp, slots: &mut Vec<S>, dec: &Decoded, ctx: &Ctx, store: &mut Pools, depth: usize) -> Result<()> {
     let Some(Imm::CallIndirect(ci)) = dec.ir.get(o.pc as usize).map(|i| &i.imm) else {
         return Err(Trap::UnsupportedInstruction);
     };
-    let (owner, f, _) = super::indirect_target(ctx, store, ci, slots[o.a as usize])?;
+    let (owner, f, _) = super::indirect_target(ctx, store, ci, slots[o.a as usize].val())?;
     call_into(o, slots, ctx, store, depth, owner, f)
 }
 
@@ -2029,40 +2230,40 @@ fn funcref_target(r: Value) -> Result<(usize, u32)> {
 /// `K::CallRef`: `call_ref` through the funcref in slot `a`.
 #[cold]
 #[inline(never)]
-fn call_ref(o: &SOp, slots: &mut Vec<Value>, ctx: &Ctx, store: &mut Pools, depth: usize) -> Result<()> {
-    let (owner, f) = funcref_target(slots[o.a as usize])?;
+fn call_ref<S: Slot>(o: &SOp, slots: &mut Vec<S>, ctx: &Ctx, store: &mut Pools, depth: usize) -> Result<()> {
+    let (owner, f) = funcref_target(slots[o.a as usize].val())?;
     call_into(o, slots, ctx, store, depth, owner, f)
 }
 
 /// The tail calls: the callee and its arguments, which [`super::call_function`] runs in this frame's place.
 #[cold]
 #[inline(never)]
-fn tail_call(o: &SOp, slots: &[Value], dec: &Decoded, ctx: &Ctx, store: &Pools) -> Result<TailCall> {
+fn tail_call<S: Slot>(o: &SOp, slots: &[S], dec: &Decoded, ctx: &Ctx, store: &Pools) -> Result<TailCall> {
     let (inst, func) = match o.k {
         K::TailCall => (ctx.inst, o.x as u32),
         K::TailCallIndirect => {
             let Some(Imm::CallIndirect(ci)) = dec.ir.get(o.pc as usize).map(|i| &i.imm) else {
                 return Err(Trap::UnsupportedInstruction);
             };
-            let (owner, f, _) = super::indirect_target(ctx, store, ci, slots[o.a as usize])?;
+            let (owner, f, _) = super::indirect_target(ctx, store, ci, slots[o.a as usize].val())?;
             (owner, f)
         }
-        _ => funcref_target(slots[o.a as usize])?,
+        _ => funcref_target(slots[o.a as usize].val())?,
     };
     let (b, c) = (o.b as usize, o.c as usize);
-    Ok(TailCall { inst, func, args: slots[b..b + c].to_vec() })
+    Ok(TailCall { inst, func, args: slots[b..b + c].iter().map(|s| s.val()).collect() })
 }
 
 /// `K::BrCast` / `K::BrCastDesc`: whether the jump is taken, by the cast target of the `br_on_cast*` at `o.pc`.
 #[cold]
 #[inline(never)]
-fn cast_jumps(o: &SOp, slots: &[Value], dec: &Decoded, ctx: &Ctx, store: &Pools) -> Result<bool> {
+fn cast_jumps<S: Slot>(o: &SOp, slots: &[S], dec: &Decoded, ctx: &Ctx, store: &Pools) -> Result<bool> {
     let Some(Imm::BrCast(bc)) = dec.ir.get(o.pc as usize).map(|i| &i.imm) else {
         return Err(Trap::UnsupportedInstruction);
     };
-    let v = slots[o.a as usize];
+    let v = slots[o.a as usize].val();
     let matched = if o.k == K::BrCastDesc {
-        let desc = slots[o.b as usize];
+        let desc = slots[o.b as usize].val();
         if desc == NULL_REF {
             return Err(Trap::NullDescriptor);
         }
@@ -2076,14 +2277,14 @@ fn cast_jumps(o: &SOp, slots: &[Value], dec: &Decoded, ctx: &Ctx, store: &Pools)
 /// The exception `throw`, `throw_ref` or `rethrow` raises.
 #[cold]
 #[inline(never)]
-fn thrown(o: &SOp, slots: &[Value], ctx: &Ctx, store: &Pools, caught: &[Option<Exception>]) -> Result<Exception> {
+fn thrown<S: Slot>(o: &SOp, slots: &[S], ctx: &Ctx, store: &Pools, caught: &[Option<Exception>]) -> Result<Exception> {
     match o.k {
         K::Throw => {
             let (b, c) = (o.b as usize, o.c as usize);
-            Ok(Exception { tag: ctx.maps.tag(o.x as u32), values: slots[b..b + c].to_vec() })
+            Ok(Exception { tag: ctx.maps.tag(o.x as u32), values: slots[b..b + c].iter().map(|s| s.val()).collect() })
         }
         K::ThrowRef => {
-            let r = slots[o.a as usize];
+            let r = slots[o.a as usize].val();
             if r == NULL_REF {
                 return Err(Trap::NullReference);
             }
@@ -2176,7 +2377,7 @@ fn on_call_error(
 /// `K::CatchVals`: a landing pad takes the pending exception: its values into slots `a..`, then its exnref.
 #[cold]
 #[inline(never)]
-fn catch_vals(o: &SOp, slots: &mut [Value], store: &mut Pools, pending: &mut Option<Exception>) -> Result<()> {
+fn catch_vals<S: Slot>(o: &SOp, slots: &mut [S], store: &mut Pools, pending: &mut Option<Exception>) -> Result<()> {
     let exn = pending.take().ok_or(Trap::UncaughtException)?;
     let (a, c) = (o.a as usize, o.c as usize);
     // A `catch_all` takes none of the values (`b` 0); a `catch` takes all of them, its tag's count.
@@ -2184,7 +2385,7 @@ fn catch_vals(o: &SOp, slots: &mut [Value], store: &mut Pools, pending: &mut Opt
         if exn.values.len() != c {
             return Err(Trap::StackUnderflow);
         }
-        slots[a..a + c].copy_from_slice(&exn.values);
+        S::put(&mut slots[a..a + c], &exn.values);
     }
     if o.x == 1 {
         let ei = store.exn_store.len();
@@ -2192,7 +2393,7 @@ fn catch_vals(o: &SOp, slots: &mut [Value], store: &mut Pools, pending: &mut Opt
             return Err(Trap::ExnStoreExhausted);
         }
         store.exn_store.push(exn);
-        slots[a + c] = ei as Value;
+        slots[a + c] = S::of(ei as Value);
     }
     Ok(())
 }
@@ -2240,5 +2441,65 @@ mod tests {
             admitted += usize::from(want.is_some());
         }
         assert!(admitted > 100, "only {admitted} admitted");
+    }
+
+    /// Every instruction [`narrow_fits`] admits by its opcode range takes and makes only numbers (an address is an
+    /// `i32` or an `i64`), by the shared definitions (D1): none can put a reference or a `v128` in a narrow slot.
+    #[test]
+    fn the_narrow_ranges_hold_only_numbers() {
+        let mut seen = 0;
+        for d in crate::definitions::OPCODES {
+            let Some(o) = Op::from_text_name(d.name) else { continue };
+            let w = o as u16;
+            let bulk = matches!(o, Op::MemoryInit | Op::DataDrop | Op::MemoryCopy | Op::MemoryFill);
+            if !((0x28..=0xc4).contains(&w) || (0x129..=0x134).contains(&w) || bulk) {
+                continue;
+            }
+            let (ins, outs) = d.signature.unwrap_or_else(|| panic!("{} has no signature", d.name));
+            for t in ins.iter().chain(outs) {
+                assert!(matches!(*t, "i32" | "i64" | "f32" | "f64" | "addr" | "len"), "{}: {t}", d.name);
+            }
+            seen += 1;
+        }
+        // 0x28-0xc4 (157), the wide arithmetic and saturating truncations (12), the four bulk memory ops.
+        assert_eq!(seen, 173);
+    }
+
+    /// Which bodies run narrow: numbers only, every type they name (a block's, a callee's, a global's) numbers too.
+    #[test]
+    fn a_body_naming_a_reference_or_a_vector_stays_wide() {
+        let src = r#"(module
+          (type $n (func (param i32) (result i32)))
+          (type $r (func (param externref) (result i32)))
+          (table 1 funcref)
+          (global $gi (mut i32) (i32.const 0))
+          (global $gr (mut externref) (ref.null extern))
+          (func $num (type $n) (i32.add (local.get 0) (global.get $gi)))
+          (func $ref (type $r) (ref.is_null (local.get 0)))
+          (func $calls_num (result i32) (call $num (i32.const 1)))
+          (func $calls_ref (result i32) (call $ref (ref.null extern)))
+          (func $reads_gr (result i32) (ref.is_null (global.get $gr)))
+          (func $ind_num (result i32) (call_indirect (type $n) (i32.const 1) (i32.const 0)))
+          (func $ind_ref (result i32) (call_indirect (type $r) (ref.null extern) (i32.const 0)))
+          (func $block_num (result i32) (block (type $n) (i32.const 1)))
+          (func $block_v128 (result i32) (block (result v128) (v128.const i64x2 0 0)) (drop) (i32.const 0))
+          (func $local_ref (local externref) (i32.const 0) (drop))
+          (func $mem (param i32) (result i64) (memory.fill (i32.const 0) (i32.const 0) (i32.const 0))
+            (i64.load (local.get 0)))
+          (memory 1))"#;
+        let bytes = crate::wat::assemble(src.as_bytes()).expect("assemble");
+        let module = crate::module::decode(&bytes).expect("decode");
+        let narrow: Vec<bool> = (0..module.code.len())
+            .map(|i| {
+                let ty = module.func_sig_ref(module.functions[i]).expect("type");
+                let code = &module.code[i];
+                let mut types = ty.params.clone();
+                for l in &code.locals {
+                    types.extend(core::iter::repeat_n(l.ty, l.count as usize));
+                }
+                narrow_fits(&code.decode_ir().expect("ir"), &module, &types, &ty.results)
+            })
+            .collect();
+        assert_eq!(narrow, [true, false, true, false, false, true, false, true, false, false, true]);
     }
 }

@@ -657,6 +657,8 @@ struct Pools {
     /// number and in each one's capacity, so a deep recursion or a huge frame does not keep its memory. Placed
     /// last, with the other fields not read per instruction.
     spare_values: Vec<Vec<Value>>,
+    /// The same for the register machine's 8-byte frames (W20 option B).
+    spare_narrow: Vec<Vec<u64>>,
 }
 
 /// The memory and table slots one instantiation defined — the unit [`ResourceLimits::max_memory_bytes`]

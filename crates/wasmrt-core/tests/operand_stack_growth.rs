@@ -39,13 +39,14 @@ unsafe impl GlobalAlloc for Refusing {
 #[global_allocator]
 static A: Refusing = Refusing;
 
-/// rsxtk's `ops.wat` shape: each call pushes 300 values, then calls itself. A frame's stack must grow to 512 slots
-/// (8 KiB), which the armed host refuses.
+/// rsxtk's `ops.wat` shape, larger: each call pushes 600 values, then calls itself. A frame needs about 600 slots,
+/// 4.8 KiB even at 8 bytes a slot (a body of numbers only, W20 option B; rsxtk's 300 fit in 4 KiB there), which the
+/// armed host refuses.
 #[test]
 fn an_operand_stack_the_host_cannot_grow_is_call_stack_exhausted() {
     use wasmrt_core::interp::{i32_value, Instance, Trap};
 
-    let n = 300;
+    let n = 600;
     let mut src = String::from("(module (func $f (export \"f\") (param $n i32) (result i32)\n");
     for i in 0..n {
         src.push_str(&format!("i64.const {i}\n"));
@@ -62,7 +63,7 @@ fn an_operand_stack_the_host_cannot_grow_is_call_stack_exhausted() {
     let md = wasmrt_core::module::decode(&bytes).expect("decode");
     let mut inst = Instance::new(md).expect("instantiate");
 
-    // Unarmed: decodes the body (its first call) and runs one frame, which grows its stack to 512 slots.
+    // Unarmed: decodes the body (its first call) and runs one frame, which grows its frame to about 600 slots.
     inst.invoke("f", &[i32_value(0)]).expect("the unarmed call");
 
     // Armed: the first frame reuses that stack; the second starts small and must grow past 4 KiB.
