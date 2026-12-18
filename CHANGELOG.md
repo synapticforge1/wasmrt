@@ -64,6 +64,15 @@ The three crates share one version and are released together: `wasmrt` (CLI), `w
 
 ### Changed
 
+- **Functions run on a register machine, about twice as fast** (W16 item 6, phases 0 and 1). A function is
+  translated at its first call into operations on slots (its locals and one per operand-stack height) instead
+  of pushing and popping a stack. It covers the core instruction set, floats, multi-value, every load and store,
+  globals, `br_table`, `call_indirect`, bulk memory and the table instructions; a function using anything else
+  (references, SIMD, exceptions, tail calls, GC, atomics) runs on the stack interpreter as before, and the two
+  call each other freely. Results, traps, trap offsets, the iteration budget, the call-depth cap and the frame
+  memory charge are unchanged. Measured against 5.1.2 (CPU time, best of 9): `sum` 2.6x, a load/store loop
+  2.3x, `fib` 1.8x, a Rust program 2.2x; the CLI is 5% larger. Checked with the spec suite on both paths and
+  `scripts/regs-diff.ts` (generated modules, the two paths compared).
 - **`wasmrt-core` declares `(MIT OR Apache-2.0) AND Apache-2.0`** (C71, C3): its two wabt-derived data files,
   `tables.rs` (shipped) and `definitions.rs` (tests), are Apache-2.0 only, as `NOTICE` said; `MIT OR Apache-2.0`
   alone offered them under MIT, and a licence tool that reads only the declaration could not see it. The other

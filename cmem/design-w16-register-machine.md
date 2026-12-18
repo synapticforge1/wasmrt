@@ -1,6 +1,7 @@
 # W16 item 6 — a register machine: the scope
 
-Status: SCOPED and DECIDED, 2026-12-17 (§7): the spike (phase 0) is built after W18. Nothing is built yet. Follows
+Status (2026-12-18): phase 0 BUILT and past its gate (12-17: `sum` 2.87x, load/store 2.29x vs 5.1.2, `a82560f`);
+phase 1 BUILT, uncommitted (§8). Decided 2026-12-17 (§7). Follows
 [design-w16-interpreter-speed.md](design-w16-interpreter-speed.md) §4 item 6 and §5 (items 1-5 built: `sum` −26%,
 load/store −35%, sort + map −31%, `fib` level against 5.0.3). Facts below are from the tree at `dbc6e21`.
 
@@ -103,3 +104,21 @@ The questions as asked:
    size for −11% on `sum`). Suggested: go on if `sum` and the load/store loop are at least 1.5x faster, with size
    growth reported, not capped.
 4. **Order against W18** (WASI preview 0 / 1, open-work.md): the spike first, or W18 first.
+
+## 8. What phases 0 and 1 built (2026-12-17 / 12-18)
+
+- **Shape as §4**, in `src/regs.rs` (a child module of `interp`): lowered at the first call into `Decoded::lowered`;
+  a body it does not cover answers `None` and runs on `run`; `WASMRT_NO_REGS` (std only) turns it off.
+- **Phase 1 additions:** floats; multi-value; an `if` with parameters copies them to save slots (numbered above
+  the operand stack when its peak is known) and back at the `else`; loads / stores of every width on any memory
+  (full-width i32 / i64 on memory 0 apart, hot); globals; `br_table` through per-target stubs; `call_indirect`.
+- **One generic op, `K::Fixed`,** instead of a second copy of the numeric, bulk-memory, table and segment
+  instructions: the operands go on a scratch frame and `exec_fixed` runs the stack loop's own code. Admitted by
+  `fixed_effect` (opcode ranges), held to the shared definitions by a unit test. Shared with `run`:
+  `indirect_target` and `exec_tables_and_segments`, moved out of its big match unchanged.
+- **Placement matters:** splitting out the load / store kinds cost `sum` 375 to 438 ms though its loop has none;
+  moving the rare arms to `#[cold]` helpers brought it to 406. Measure every arm added to `run`'s match.
+- **Checking:** `scripts/regs-diff.ts` runs `wasm-tools smith` modules with the machine on and off and requires
+  identical output (straight-line modules for values, full ones for control flow and traps). A planted defect in
+  the generic op was caught in 7 modules; one in `add`-with-immediate was not (random code rarely makes it): the
+  spec suite and the workloads cover what the generator does not.

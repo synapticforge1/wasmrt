@@ -1,13 +1,13 @@
 # STATE: wasmrt
 
-Updated: 2026-12-17: after 5.1.2, toward 5.2.0 (a MINOR: the surface gained 20 items): C71's four fixes, W18
-(WASI preview 0 and 1 complete, contract v54), W16's register-machine spike (passed: 2.3-2.9x), the headroom fix
+Updated: 2026-12-18: toward 5.2.0 (a MINOR): C71, W18 and the spike committed (`46b20ea`); the register machine's
+phase 1 built and checked, UNCOMMITTED (2.3-2.6x vs 5.1.2), with a no_std fix to `46b20ea`
 
 ## Version
 - Released: 5.1.2 on 2026-12-17 (UTC); tag `v5.1.2` on `5096869`, crates.io ×3, run `50180948052`; read back as a
   user (`wasmrt 5.1.2 (abi 1)`); released surface `392f1b9`
-- Previous: 5.1.1 on 2026-12-17 (tag on `ef636ea`). Working branch: `main`; pushed at `d359d13`
-  (12-17: `a82560f` C71, W18, the spike, the headroom fix; `d359d13` the surface, 20 new), read back
+- Previous: 5.1.1 on 2026-12-17 (tag on `ef636ea`). Working branch: `main`; pushed at `46b20ea`
+  (12-17: `a82560f` C71, W18, the spike; `d359d13` the surface, 20 new; `46b20ea` memory), read back
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -27,7 +27,7 @@ Updated: 2026-12-17: after 5.1.2, toward 5.2.0 (a MINOR: the surface gained 20 i
   `scripts/headers.ts` in the gate; the behaviour corpus has a generated PROVENANCE.md (licensing.md)
 ## Review
 - Open issues: none at or above the floor; recorded notes not acted on are in review-issues.md and open-work.md.
-  `v5.1.2..d359d13` (C71, W18, the spike) is NOT reviewed yet; the release review covers it.
+  `v5.1.2..` (C71, W18, the register machine) is NOT reviewed yet; the release review covers it.
   Earlier reviews (W12, W13, 5.0.0, 5.0.2, 5.1.0) are in release.md and review-issues.md.
 - The 5.1.2 review over `v5.1.1..7444f14` (W16 item 6's scope, H49's headers, C66 H3 / H4, contract v53): B-F1,
   B-F2, H-F1, H-F2, then HR-F1 (the path cap); re-review 2 EMPTY; full suite PASSED on both (gate 25 / 25, 694 and
@@ -37,14 +37,13 @@ Updated: 2026-12-17: after 5.1.2, toward 5.2.0 (a MINOR: the surface gained 20 i
 
 ## Next
 Owner, 12-17: "proceed with items 1 through 5 before we do the next release", W20 added as the sixth. Done: 1
-(W18), 5 (the below-floor notes), and item 2's spike gate. Left, in order:
-1. W16 item 6, phases 1-3 of the register machine (open-work.md; design-w16-register-machine.md); first, how
-   many functions the spike lowers in the Rust workloads
-2. W17 P0 (fuse the `if`-shaped loop); P1 waits on binaryang's release tag (C67)
+(W18), 5 (the below-floor notes), item 2's spike gate and its phase 1 (12-18, UNCOMMITTED, with the no_std
+fix to pushed `46b20ea`; open-work.md W16). Owner, 12-18: a new session before the wasmtime runs. Left:
+1. W20 next (owner): wasmrt against wasmtime over the test files (`scripts/speed.ts`; its `--wasmtime` must
+   name the real executable, not a package manager's shim), then the gaps and memory
+2. W16 phases 2-3 (design-w16-register-machine.md); W17 P0 (P1 waits on binaryang's tag, C67)
 3. W19's levers for `wasmrt-web` (loaders.md)
-4. W20: wasmrt against wasmtime over the test files (`scripts/speed.ts`; its `--wasmtime` must name the real
-   executable, not a package manager's shim), then the gaps and memory
-5. Then: the surface re-baseline (committed), a full review, release 5.2.0 (level the owner's), C71's answer.
+4. Then: a full review, release 5.2.0 (level the owner's), C71's answer.
    Waiting on others: C66 and C65 (rsxtk closes), C64 (wazmrt mirrors v48-v54), H47 (wazmrt's part), C72
 
 ## Waiting on owner

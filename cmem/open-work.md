@@ -74,14 +74,21 @@ the review's fixes (release.md).
   Next: item 6, the register machine: SCOPED 2026-12-17 (owner: "scope the design"),
   [design-w16-register-machine.md](design-w16-register-machine.md); decided (§7, owner 12-17): a measured spike,
   after W18; the slot ops private (outside H10); on past the spike at 1.5x or better. C65 answered.
-  **Spike PASSED the gate, 2026-12-17** (uncommitted, `src/regs.rs`, 880 lines, wired in `call_function`; a
-  body it cannot lower runs on the stack path; `WASMRT_NO_REGS` set turns it off). CPU min of 9 vs 5.1.2:
-  `sum(5e7)` 359 vs 1031 ms (2.87x), `ldst(5e7)` 813 vs 1859 (2.29x), `fib(30)` 63 vs 156 (2.48x). CLI +64,512
-  bytes (+5.2%, W18 included). Spec 64,603/0/0 and 708 tests pass with it on AND off. Phases 1-3 go on.
-  The stack path's ~12% loss to C71 H5's per-instruction headroom check: FIXED 12-17 (owner: "fix the headroom
-  check first"), the check only on ops that can push more than they pop (`room!`): `sum` 1031 vs 1063, `ldst`
-  1813 vs 1875, `fib` 156 = 156 (spike off, vs 5.1.2). Spec 64,603/0/0 both modes with the push assert made hard.
-  Noted for W20: peak memory ~0.5-0.8 MiB above 5.1.2 on these workloads (5.0-5.4 MiB vs 4.5), cause not found yet.
+  **Phase 0 (spike) PASSED the gate, 12-17** (`a82560f`): `sum` 2.87x, `ldst` 2.29x vs 5.1.2. The stack path's
+  ~12% loss to C71 H5's per-instruction check FIXED (`room!`, level with 5.1.2).
+  **Phase 1 BUILT 12-18, UNCOMMITTED** (design §8): every MVP op, floats, multi-value (`if` with parameters via
+  save slots), all loads / stores, globals, `br_table`, `call_indirect`, and one generic op (`K::Fixed`) running
+  the stack loop's own code for the numeric classes, bulk memory, tables and segments (`exec_fixed`;
+  `indirect_target` and `exec_tables_and_segments` moved out of `run`, shared). Both Rust workloads lower
+  100%; the MVP spec files too, but for their reference-type cases (phase 2). vs 5.1.2, CPU min of 9: `sum`
+  406 vs 1047 (2.58x), `ldst` 797 vs 1859 (2.33x), `fib` 78 vs 141 (1.81x), rust `work` 172 vs 375 (2.18x); CLI
+  1,305,600 bytes (+5.1% on 5.1.2's 1,242,112). Checked: 709 tests and spec 64,603/0/0 with it on AND off,
+  clippy std and no_std, `scripts/regs-diff.ts` (NEW: on vs off over `wasm-tools smith` modules) 500 modules,
+  0 differences. Open: `sum` was 375 before the full-width load / store kinds were split out (placement; the
+  rare arms now `#[cold]`); phase 2 (references, SIMD, exceptions, tail calls, GC, atomics), phase 3.
+  ⚠️ `46b20ea` (pushed) breaks the gate's no_std build (`regs_disabled` used `std`): FIXED in this tree.
+  Noted for W20: peak memory ~0.3-0.8 MiB above 5.1.2 on these workloads, cause not found yet; `TableCopy`
+  between two tables copies through an infallible `to_vec()` (an H5-class abort, pre-existing).
 - **C66 — rsxtk's S1 and H1** (owner, 2026-12-04: "review and fix the found items"): both fixed with tests that
   fail on 5.0.3 (`8d5eb38`); `security-model.md` corrected. H2, added later (frames' memory unbounded): fixed, frames
   waiting on calls charged against `max_memory_bytes` (contract v50), and the grow regression H1 had made fixed with

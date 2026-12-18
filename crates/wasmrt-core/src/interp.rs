@@ -1060,10 +1060,17 @@ fn lower_body(ir: &[Instr], module: &Module, defined: usize, code: &crate::modul
     regs::lower(ir, module, arity, &types, &ty.results)
 }
 
-/// The spike's switch: set `WASMRT_NO_REGS` to run every function on the stack machine (read once).
+/// The register machine's switch: set `WASMRT_NO_REGS` to run every function on the stack machine (read once),
+/// so the two can be timed and tested against each other in one build. Without `std` (the freestanding build)
+/// there is no environment, and the register machine is always on.
+#[cfg(feature = "std")]
 fn regs_disabled() -> bool {
     static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OFF.get_or_init(|| std::env::var_os("WASMRT_NO_REGS").is_some())
+}
+#[cfg(not(feature = "std"))]
+fn regs_disabled() -> bool {
+    false
 }
 
 impl Decoded {
@@ -3287,7 +3294,7 @@ fn call_function(
     // W16 item 6, phase 0: a body the register machine covers runs there.
     if let Some(lw) = dec.lowered.as_deref() {
         let mut at = 0usize;
-        return match regs::run(lw, args, code, host_funcs, store, inst, depth, &mut at) {
+        return match regs::run(dec, lw, args, code, host_funcs, store, inst, depth, &mut at) {
             Ok(r) => Ok(r),
             Err(e) => {
                 let offset = ir
@@ -4010,18 +4017,8 @@ fn run(
                     frame.push_i64((r >> 64) as u64 as i64);
                     pc += 1;
                 }
-                Op::MemoryInit => {
-                    exec_memory_init(frame, ctx, store, instr)?;
-                    pc += 1;
-                }
-                Op::DataDrop => {
-                    let Imm::Data(d) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    *store
-                        .data_dropped
-                        .get_mut(ctx.maps.data(d))
-                        .ok_or(Trap::UndefinedData)? = true;
+                Op::MemoryInit | Op::DataDrop => {
+                    exec_tables_and_segments(frame, ctx, store, instr)?;
                     pc += 1;
                 }
 
@@ -4128,71 +4125,7 @@ fn run(
                     let Imm::CallIndirect(ci) = &instr.imm else {
                         return Err(Trap::UnsupportedInstruction);
                     };
-                    let ti = ctx.maps.table(ci.table);
-                    let is64 = store.tables.get(ti).ok_or(Trap::NoTable)?.is64;
-                    // 🔒 The index is the TABLE's, so a 64-bit table's `2^32` is out of bounds and
-                    // must TRAP. Truncating it to 32 bits made it slot 0 — a call to a function
-                    // the guest did not name, which is the silent-wrong-call class.
-                    // Past the table's end is the spec's "undefined element", not a table-access
-                    // bounds trap.
-                    let slot = table_slot(frame.pop_table(is64)).map_err(|_| Trap::UndefinedTableElement)?;
-                    let entry = *store
-                        .tables
-                        .get(ti)
-                        .ok_or(Trap::NoTable)?
-                        .entries
-                        .get(slot)
-                        .ok_or(Trap::UndefinedTableElement)?;
-                    if entry == NULL_REF {
-                        return Err(Trap::UninitializedElement);
-                    }
-                    // Unpacked, so a reference that arrived through a table another instance also holds
-                    // dispatches to ITS function — the whole reason a funcref carries its owner. Before
-                    // this, `entry as u32` resolved against the *calling* instance: a silent wrong call.
-                    let owner = funcref_instance(entry);
-                    let f = funcref_index(entry);
-                    let want = ctx.module.func_sig_ref(ci.type_index).ok_or(Trap::UndefinedType)?;
-                    let owner_data = ctx.code.get(owner).ok_or(Trap::UndefinedFunc)?;
-                    let &(np, _) = owner_data.arity.get(f as usize).ok_or(Trap::UndefinedFunc)?;
-                    // The callee's whole type only for the structural fallback below (an import).
-                    let got_equal = || owner_data.module.func_type(f).is_some_and(|got| ctx.module.func_types_equal(want, &got));
-                    // Matched on **type identity with subtyping**, by index — not by comparing the two
-                    // signatures' shapes. Same lesson as import matching, and the third site to need it:
-                    // two functions can both be `(func)` and still be different types, because rec-group
-                    // membership is part of identity and only the index carries it. §4.4.8 wants the
-                    // callee's type to be a *subtype* of the declared one, which is also why equality was
-                    // wrong in the permissive direction (`assert_trap` cases returning a result).
-                    //
-                    // When the callee belongs to ANOTHER instance the two type indices are in different
-                    // modules, so they are compared through the store-wide registry — the same mechanism
-                    // import matching uses. Same-instance stays on the cheaper module-local path.
-                    let matched = if owner == ctx.inst {
-                        match ctx.module.func_type_index(f) {
-                            Some(got_ti) => ctx.module.is_subtype(got_ti, ci.type_index),
-                            // An *imported* function has no defining type index in this module. Fall back
-                            // to the structural comparison, which `func_types_equal` decides canonically.
-                            None => got_equal(),
-                        }
-                    } else {
-                        match (
-                            ctx.code[ctx.inst]
-                                .type_ids
-                                .get(ci.type_index as usize)
-                                .copied(),
-                            owner_data
-                                .module
-                                .func_type_index(f)
-                                .and_then(|ti| owner_data.type_ids.get(ti as usize).copied()),
-                        ) {
-                            (Some(want_id), Some(got_id)) => store.types.is_subtype(got_id, want_id),
-                            // No store-wide id on one side (a re-exported import has no defining type
-                            // index): fall back to the structural comparison rather than refusing.
-                            _ => got_equal(),
-                        }
-                    };
-                    if !matched {
-                        return Err(Trap::IndirectTypeMismatch);
-                    }
+                    let (owner, f, np) = indirect_target(ctx, store, ci, frame.pop())?;
                     let base = frame.stack_base(np as usize)?;
                     // The tail form replaces the frame instead of stacking one — and note it inherits
                     // the cross-instance `owner` above, so a tail call THROUGH a shared table lands in
@@ -4228,150 +4161,10 @@ fn run(
                     pc += 1;
                 }
 
-                // --- Table access ---
-                Op::TableGet => {
-                    let ti = ctx.maps.table(table_imm(instr)?);
-                    let is64 = store.tables.get(ti).ok_or(Trap::NoTable)?.is64;
-                    let i = table_slot(frame.pop_table(is64))?;
-                    let v = *store
-                        .tables
-                        .get(ti)
-                        .ok_or(Trap::NoTable)?
-                        .entries
-                        .get(i)
-                        .ok_or(Trap::TableOutOfBounds)?;
-                    frame.push(v);
-                    pc += 1;
-                }
-                Op::TableSet => {
-                    let ti = ctx.maps.table(table_imm(instr)?);
-                    let is64 = store.tables.get(ti).ok_or(Trap::NoTable)?.is64;
-                    let v = frame.pop();
-                    let i = table_slot(frame.pop_table(is64))?;
-                    let slot = store
-                        .tables
-                        .get_mut(ti)
-                        .ok_or(Trap::NoTable)?
-                        .entries
-                        .get_mut(i)
-                        .ok_or(Trap::TableOutOfBounds)?;
-                    *slot = v;
-                    pc += 1;
-                }
-                Op::TableSize => {
-                    let ti = ctx.maps.table(table_imm(instr)?);
-                    let t = store.tables.get(ti).ok_or(Trap::NoTable)?;
-                    let (len, is64) = (t.entries.len(), t.is64);
-                    // A 64-bit table's size is an `i64`, which is what the validator typed this
-                    // instruction as — pushing an `i32` leaves the two disagreeing about the value
-                    // on the stack.
-                    frame.push_table_len(is64, len as u64 as i64);
-                    pc += 1;
-                }
-                Op::TableGrow => {
-                    let ti = ctx.maps.table(table_imm(instr)?);
-                    let is64 = store.tables.get(ti).ok_or(Trap::NoTable)?.is64;
-                    // A delta wider than `usize` cannot be satisfied; it is a refusal (`-1`), not
-                    // a trap, so it must survive as an unsatisfiable number rather than wrap.
-                    let delta = usize::try_from(frame.pop_table(is64)).unwrap_or(usize::MAX);
-                    let init = frame.pop();
-                    // Read the ceiling before borrowing the table: `limits` and `tables` are
-                    // sibling fields, so taking `&mut` on one would block reading the other. Two
-                    // ceilings of the defining instance: its table entries (C57), and its ONE byte
-                    // budget, which its memories share at TABLE_ENTRY_BYTES an entry (H47, 5.0.0).
-                    let b = store.table_owner.get(ti).copied();
-                    let old = store.tables.get(ti).ok_or(Trap::NoTable)?.entries.len();
-                    let by_entries = store.limits.max_table_elems.saturating_sub(store.budget_entries(b, old));
-                    let by_bytes =
-                        store.limits.max_memory_bytes.saturating_sub(store.budget_bytes(b, 0, old)) / TABLE_ENTRY_BYTES;
-                    let ceiling = by_entries.min(by_bytes);
-                    let table = store.tables.get_mut(ti).ok_or(Trap::NoTable)?;
-                    let limit = table.max.map_or(ceiling, |m| m as usize).min(ceiling);
-                    match old.checked_add(delta).filter(|&n| n <= limit) {
-                        // A grow the HOST cannot satisfy is refused like one past the ceiling (letter C66, H3,
-                        // as H1 did for `memory.grow`): `resize` alone aborted the process.
-                        Some(new_len) if table.entries.try_reserve(delta).is_ok() => {
-                            table.entries.resize(new_len, init);
-                            store.budget_grew(b, true, old, new_len);
-                            frame.push_table_len(is64, old as u64 as i64);
-                        }
-                        _ => frame.push_table_len(is64, -1), // refused: past a ceiling, or the host has no memory
-                    }
-                    pc += 1;
-                }
-                Op::TableFill => {
-                    let ti = ctx.maps.table(table_imm(instr)?);
-                    let is64 = store.tables.get(ti).ok_or(Trap::NoTable)?.is64;
-                    let n = table_slot(frame.pop_table(is64))?;
-                    let val = frame.pop();
-                    let dst = table_slot(frame.pop_table(is64))?;
-                    let table = store.tables.get_mut(ti).ok_or(Trap::NoTable)?;
-                    let end = dst.checked_add(n).filter(|&e| e <= table.entries.len());
-                    let end = end.ok_or(Trap::TableOutOfBounds)?;
-                    table.entries[dst..end].fill(val);
-                    pc += 1;
-                }
-                Op::TableInit => {
-                    let Imm::TableInit { elem, table } = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let (ei, ti) = (ctx.maps.elem(elem), ctx.maps.table(table));
-                    let dropped = *store.elem_dropped.get(ei).ok_or(Trap::UndefinedElement)?;
-                    let is64 = store.tables.get(ti).ok_or(Trap::NoTable)?.is64;
-                    // `n` and the segment offset are i32 whatever the table is — a segment is not
-                    // addressed by the table's index type. Only the DESTINATION is.
-                    let n = frame.pop_i32() as u32 as usize;
-                    let src = frame.pop_i32() as u32 as usize;
-                    let dst = table_slot(frame.pop_table(is64))?;
-                    let items = ElemItems::of(ctx.code, store.elems.get(ei).ok_or(Trap::UndefinedElement)?);
-                    let seg_len = if dropped { 0 } else { items.len() };
-                    let tbl_len = store.tables.get(ti).ok_or(Trap::NoTable)?.entries.len();
-                    if src.checked_add(n).is_none_or(|e| e > seg_len)
-                        || dst.checked_add(n).is_none_or(|e| e > tbl_len)
-                    {
-                        return Err(Trap::TableOutOfBounds);
-                    }
-                    // (n is 0 when the segment is dropped: the bounds check above allows nothing else)
-                    for k in 0..n {
-                        store.tables[ti].entries[dst + k] = items.get(src + k);
-                    }
-                    pc += 1;
-                }
-                Op::ElemDrop => {
-                    let Imm::Elem(e) = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    *store
-                        .elem_dropped
-                        .get_mut(ctx.maps.elem(e))
-                        .ok_or(Trap::UndefinedElement)? = true;
-                    pc += 1;
-                }
-                Op::TableCopy => {
-                    let Imm::TableCopy { dst, src } = instr.imm else {
-                        return Err(Trap::UnsupportedInstruction);
-                    };
-                    let (di, si) = (ctx.maps.table(dst), ctx.maps.table(src));
-                    // Each operand takes its OWN table's index type, and `n` the NARROWER of the
-                    // two — the same rule the validator applies, so a 32↔64 copy agrees end to end.
-                    let d64 = store.tables.get(di).ok_or(Trap::NoTable)?.is64;
-                    let s64 = store.tables.get(si).ok_or(Trap::NoTable)?.is64;
-                    let n = table_slot(frame.pop_table(d64 && s64))?;
-                    let s = table_slot(frame.pop_table(s64))?;
-                    let d = table_slot(frame.pop_table(d64))?;
-                    let src_len = store.tables.get(si).ok_or(Trap::NoTable)?.entries.len();
-                    let dst_len = store.tables.get(di).ok_or(Trap::NoTable)?.entries.len();
-                    if s.checked_add(n).is_none_or(|e| e > src_len)
-                        || d.checked_add(n).is_none_or(|e| e > dst_len)
-                    {
-                        return Err(Trap::TableOutOfBounds);
-                    }
-                    if di == si {
-                        store.tables[di].entries.copy_within(s..s + n, d);
-                    } else {
-                        let tmp = store.tables[si].entries[s..s + n].to_vec();
-                        store.tables[di].entries[d..d + n].copy_from_slice(&tmp);
-                    }
+                // --- Table access, and the element segments: `exec_tables_and_segments` ---
+                Op::TableGet | Op::TableSet | Op::TableSize | Op::TableGrow | Op::TableFill | Op::TableInit
+                | Op::ElemDrop | Op::TableCopy => {
+                    exec_tables_and_segments(frame, ctx, store, instr)?;
                     pc += 1;
                 }
 
@@ -4831,6 +4624,80 @@ fn block_type(instr: &Instr) -> Result<BlockType> {
         Err(Trap::UnsupportedInstruction)
     }
 }
+
+/// `call_indirect`'s callee: the table entry at `index` (the operand, in the table's index type), checked
+/// against type `ci.type_index` with subtyping, across instances; `(owner instance, function, parameter count)`.
+/// One place for both interpreters (W16 item 6): the stack loop pops the operand, the register machine reads it.
+fn indirect_target(ctx: &Ctx, store: &Pools, ci: &crate::opcode::CallIndirect, index: Value) -> Result<(usize, u32, u32)> {
+    let ti = ctx.maps.table(ci.table);
+    let is64 = store.tables.get(ti).ok_or(Trap::NoTable)?.is64;
+    // 🔒 The index is the TABLE's, so a 64-bit table's `2^32` is out of bounds and
+    // must TRAP. Truncating it to 32 bits made it slot 0 — a call to a function
+    // the guest did not name, which is the silent-wrong-call class.
+    // Past the table's end is the spec's "undefined element", not a table-access
+    // bounds trap.
+    let raw = if is64 { as_i64(index) as u64 } else { u64::from(as_i32(index) as u32) };
+    let slot = table_slot(raw).map_err(|_| Trap::UndefinedTableElement)?;
+    let entry = *store
+        .tables
+        .get(ti)
+        .ok_or(Trap::NoTable)?
+        .entries
+        .get(slot)
+        .ok_or(Trap::UndefinedTableElement)?;
+    if entry == NULL_REF {
+        return Err(Trap::UninitializedElement);
+    }
+    // Unpacked, so a reference that arrived through a table another instance also holds
+    // dispatches to ITS function — the whole reason a funcref carries its owner. Before
+    // this, `entry as u32` resolved against the *calling* instance: a silent wrong call.
+    let owner = funcref_instance(entry);
+    let f = funcref_index(entry);
+    let want = ctx.module.func_sig_ref(ci.type_index).ok_or(Trap::UndefinedType)?;
+    let owner_data = ctx.code.get(owner).ok_or(Trap::UndefinedFunc)?;
+    let &(np, _) = owner_data.arity.get(f as usize).ok_or(Trap::UndefinedFunc)?;
+    // The callee's whole type only for the structural fallback below (an import).
+    let got_equal = || owner_data.module.func_type(f).is_some_and(|got| ctx.module.func_types_equal(want, &got));
+    // Matched on **type identity with subtyping**, by index — not by comparing the two
+    // signatures' shapes. Same lesson as import matching, and the third site to need it:
+    // two functions can both be `(func)` and still be different types, because rec-group
+    // membership is part of identity and only the index carries it. §4.4.8 wants the
+    // callee's type to be a *subtype* of the declared one, which is also why equality was
+    // wrong in the permissive direction (`assert_trap` cases returning a result).
+    //
+    // When the callee belongs to ANOTHER instance the two type indices are in different
+    // modules, so they are compared through the store-wide registry — the same mechanism
+    // import matching uses. Same-instance stays on the cheaper module-local path.
+    let matched = if owner == ctx.inst {
+        match ctx.module.func_type_index(f) {
+            Some(got_ti) => ctx.module.is_subtype(got_ti, ci.type_index),
+            // An *imported* function has no defining type index in this module. Fall back
+            // to the structural comparison, which `func_types_equal` decides canonically.
+            None => got_equal(),
+        }
+    } else {
+        match (
+            ctx.code[ctx.inst]
+                .type_ids
+                .get(ci.type_index as usize)
+                .copied(),
+            owner_data
+                .module
+                .func_type_index(f)
+                .and_then(|ti| owner_data.type_ids.get(ti as usize).copied()),
+        ) {
+            (Some(want_id), Some(got_id)) => store.types.is_subtype(got_id, want_id),
+            // No store-wide id on one side (a re-exported import has no defining type
+            // index): fall back to the structural comparison rather than refusing.
+            _ => got_equal(),
+        }
+    };
+    if !matched {
+        return Err(Trap::IndirectTypeMismatch);
+    }
+    Ok((owner, f, np))
+}
+
 /// A table index/count as a host `usize`, or `TableOutOfBounds`.
 ///
 /// On a 64-bit table the operand is a full `u64`: anything a `usize` cannot hold is beyond any
@@ -4901,6 +4768,189 @@ fn mem_store<const N: usize>(
     let at = mem_at(addr, ma.offset, N, mem.bytes.len())?;
     mem.bytes[at..at + N].copy_from_slice(&bytes);
     Ok(())
+}
+
+/// The table instructions and the segment ones (`memory.init`, `data.drop`, `elem.drop`), on `frame`'s operand
+/// stack: moved here unchanged from `run`'s big match, which calls this, so the register machine's generic op
+/// (W16 item 6, phase 1; [`exec_fixed`]) runs the same code.
+fn exec_tables_and_segments(frame: &mut Frame, ctx: &Ctx, store: &mut Pools, instr: &Instr) -> Result<()> {
+    match instr.op {
+        Op::MemoryInit => {
+            exec_memory_init(frame, ctx, store, instr)?;
+        }
+        Op::DataDrop => {
+            let Imm::Data(d) = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            *store
+                .data_dropped
+                .get_mut(ctx.maps.data(d))
+                .ok_or(Trap::UndefinedData)? = true;
+        }
+
+        Op::TableGet => {
+            let ti = ctx.maps.table(table_imm(instr)?);
+            let is64 = store.tables.get(ti).ok_or(Trap::NoTable)?.is64;
+            let i = table_slot(frame.pop_table(is64))?;
+            let v = *store
+                .tables
+                .get(ti)
+                .ok_or(Trap::NoTable)?
+                .entries
+                .get(i)
+                .ok_or(Trap::TableOutOfBounds)?;
+            frame.push(v);
+        }
+        Op::TableSet => {
+            let ti = ctx.maps.table(table_imm(instr)?);
+            let is64 = store.tables.get(ti).ok_or(Trap::NoTable)?.is64;
+            let v = frame.pop();
+            let i = table_slot(frame.pop_table(is64))?;
+            let slot = store
+                .tables
+                .get_mut(ti)
+                .ok_or(Trap::NoTable)?
+                .entries
+                .get_mut(i)
+                .ok_or(Trap::TableOutOfBounds)?;
+            *slot = v;
+        }
+        Op::TableSize => {
+            let ti = ctx.maps.table(table_imm(instr)?);
+            let t = store.tables.get(ti).ok_or(Trap::NoTable)?;
+            let (len, is64) = (t.entries.len(), t.is64);
+            // A 64-bit table's size is an `i64`, which is what the validator typed this
+            // instruction as — pushing an `i32` leaves the two disagreeing about the value
+            // on the stack.
+            frame.push_table_len(is64, len as u64 as i64);
+        }
+        Op::TableGrow => {
+            let ti = ctx.maps.table(table_imm(instr)?);
+            let is64 = store.tables.get(ti).ok_or(Trap::NoTable)?.is64;
+            // A delta wider than `usize` cannot be satisfied; it is a refusal (`-1`), not
+            // a trap, so it must survive as an unsatisfiable number rather than wrap.
+            let delta = usize::try_from(frame.pop_table(is64)).unwrap_or(usize::MAX);
+            let init = frame.pop();
+            // Read the ceiling before borrowing the table: `limits` and `tables` are
+            // sibling fields, so taking `&mut` on one would block reading the other. Two
+            // ceilings of the defining instance: its table entries (C57), and its ONE byte
+            // budget, which its memories share at TABLE_ENTRY_BYTES an entry (H47, 5.0.0).
+            let b = store.table_owner.get(ti).copied();
+            let old = store.tables.get(ti).ok_or(Trap::NoTable)?.entries.len();
+            let by_entries = store.limits.max_table_elems.saturating_sub(store.budget_entries(b, old));
+            let by_bytes =
+                store.limits.max_memory_bytes.saturating_sub(store.budget_bytes(b, 0, old)) / TABLE_ENTRY_BYTES;
+            let ceiling = by_entries.min(by_bytes);
+            let table = store.tables.get_mut(ti).ok_or(Trap::NoTable)?;
+            let limit = table.max.map_or(ceiling, |m| m as usize).min(ceiling);
+            match old.checked_add(delta).filter(|&n| n <= limit) {
+                // A grow the HOST cannot satisfy is refused like one past the ceiling (letter C66, H3,
+                // as H1 did for `memory.grow`): `resize` alone aborted the process.
+                Some(new_len) if table.entries.try_reserve(delta).is_ok() => {
+                    table.entries.resize(new_len, init);
+                    store.budget_grew(b, true, old, new_len);
+                    frame.push_table_len(is64, old as u64 as i64);
+                }
+                _ => frame.push_table_len(is64, -1), // refused: past a ceiling, or the host has no memory
+            }
+        }
+        Op::TableFill => {
+            let ti = ctx.maps.table(table_imm(instr)?);
+            let is64 = store.tables.get(ti).ok_or(Trap::NoTable)?.is64;
+            let n = table_slot(frame.pop_table(is64))?;
+            let val = frame.pop();
+            let dst = table_slot(frame.pop_table(is64))?;
+            let table = store.tables.get_mut(ti).ok_or(Trap::NoTable)?;
+            let end = dst.checked_add(n).filter(|&e| e <= table.entries.len());
+            let end = end.ok_or(Trap::TableOutOfBounds)?;
+            table.entries[dst..end].fill(val);
+        }
+        Op::TableInit => {
+            let Imm::TableInit { elem, table } = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            let (ei, ti) = (ctx.maps.elem(elem), ctx.maps.table(table));
+            let dropped = *store.elem_dropped.get(ei).ok_or(Trap::UndefinedElement)?;
+            let is64 = store.tables.get(ti).ok_or(Trap::NoTable)?.is64;
+            // `n` and the segment offset are i32 whatever the table is — a segment is not
+            // addressed by the table's index type. Only the DESTINATION is.
+            let n = frame.pop_i32() as u32 as usize;
+            let src = frame.pop_i32() as u32 as usize;
+            let dst = table_slot(frame.pop_table(is64))?;
+            let items = ElemItems::of(ctx.code, store.elems.get(ei).ok_or(Trap::UndefinedElement)?);
+            let seg_len = if dropped { 0 } else { items.len() };
+            let tbl_len = store.tables.get(ti).ok_or(Trap::NoTable)?.entries.len();
+            if src.checked_add(n).is_none_or(|e| e > seg_len)
+                || dst.checked_add(n).is_none_or(|e| e > tbl_len)
+            {
+                return Err(Trap::TableOutOfBounds);
+            }
+            // (n is 0 when the segment is dropped: the bounds check above allows nothing else)
+            for k in 0..n {
+                store.tables[ti].entries[dst + k] = items.get(src + k);
+            }
+        }
+        Op::ElemDrop => {
+            let Imm::Elem(e) = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            *store
+                .elem_dropped
+                .get_mut(ctx.maps.elem(e))
+                .ok_or(Trap::UndefinedElement)? = true;
+        }
+        Op::TableCopy => {
+            let Imm::TableCopy { dst, src } = instr.imm else {
+                return Err(Trap::UnsupportedInstruction);
+            };
+            let (di, si) = (ctx.maps.table(dst), ctx.maps.table(src));
+            // Each operand takes its OWN table's index type, and `n` the NARROWER of the
+            // two — the same rule the validator applies, so a 32↔64 copy agrees end to end.
+            let d64 = store.tables.get(di).ok_or(Trap::NoTable)?.is64;
+            let s64 = store.tables.get(si).ok_or(Trap::NoTable)?.is64;
+            let n = table_slot(frame.pop_table(d64 && s64))?;
+            let s = table_slot(frame.pop_table(s64))?;
+            let d = table_slot(frame.pop_table(d64))?;
+            let src_len = store.tables.get(si).ok_or(Trap::NoTable)?.entries.len();
+            let dst_len = store.tables.get(di).ok_or(Trap::NoTable)?.entries.len();
+            if s.checked_add(n).is_none_or(|e| e > src_len)
+                || d.checked_add(n).is_none_or(|e| e > dst_len)
+            {
+                return Err(Trap::TableOutOfBounds);
+            }
+            if di == si {
+                store.tables[di].entries.copy_within(s..s + n, d);
+            } else {
+                let tmp = store.tables[si].entries[s..s + n].to_vec();
+                store.tables[di].entries[d..d + n].copy_from_slice(&tmp);
+            }
+        }
+        _ => return Err(Trap::UnsupportedInstruction),
+    }
+    Ok(())
+}
+
+/// One instruction with a fixed stack signature, on `frame`'s operand stack: the register machine's generic op
+/// (W16 item 6, `regs::K::Fixed`), so each of these instructions keeps ONE implementation, this loop's. Only what
+/// `regs::fixed_effect` admits reaches it: the numeric classes, `memory.size` / `grow` / `copy` / `fill`, the
+/// table instructions and the segment ones.
+fn exec_fixed(frame: &mut Frame, ctx: &Ctx, store: &mut Pools, instr: &Instr) -> Result<()> {
+    match instr.op {
+        Op::MemorySize | Op::MemoryGrow => exec_memory(frame, store, ctx.maps, instr),
+        Op::MemoryCopy => exec_memory_copy(frame, store, ctx.maps, instr),
+        Op::MemoryFill => exec_memory_fill(frame, store, ctx.maps, instr),
+        Op::TableGet
+        | Op::TableSet
+        | Op::TableSize
+        | Op::TableGrow
+        | Op::TableFill
+        | Op::TableInit
+        | Op::ElemDrop
+        | Op::TableCopy
+        | Op::MemoryInit
+        | Op::DataDrop => exec_tables_and_segments(frame, ctx, store, instr),
+        op => exec_numeric(frame, op),
+    }
 }
 
 /// `memory.size` / `memory.grow` (the loads and stores are `run`'s own arms, through [`mem_load`] / [`mem_store`]).

@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! W16 item 6, phase 0 (the SPIKE): a **register machine** for the functions it covers.
+//! W16 item 6, phases 0 and 1: a **register machine** for the functions it covers.
 //!
 //! A covered function is lowered once, at its first call, from the stack IR into [`SOp`]s whose operands are
 //! **slots** in one per-frame array: the locals first, then one slot for each operand-stack height
 //! (`design-w16-register-machine.md` §4). Every other function runs on [`super::run`] as before; a lowered
 //! function calls them, and they call it, through [`super::call_function`], so the two mix freely.
 //!
-//! **What phase 0 covers:** i32 / i64 constants, arithmetic, comparisons, `eqz`, `extend` / `wrap`, locals,
-//! `drop`, `select`, `block` / `loop` / `if` / `else` / `end` with no parameters and at most one result, `br`,
-//! `br_if`, `return`, `call`, `nop`, `unreachable`, and i32 / i64 loads and stores. A body with anything else,
-//! or with a local or result that is not a number, is not lowered ([`lower`] answers `None`).
+//! **What it covers (phase 1, the core):** i32 / i64 / f32 / f64 locals, results and constants; `block`,
+//! `loop` and `if` / `else` with any numeric block type (parameters and multi-value included); `br`, `br_if`,
+//! `br_table`, `return`, `call`, `call_indirect`, `drop`, `select`, `nop`, `unreachable`; globals; every load and
+//! store, on any memory; and through one generic op ([`K::Fixed`]) every other instruction of the numeric
+//! classes (core, sign extension, saturating conversions), `memory.size` / `grow` / `copy` / `fill` / `init`,
+//! `data.drop`, the table instructions and `elem.drop`, run by the stack loop's own code ([`super::exec_fixed`])
+//! so each keeps one implementation. A body with anything else, or a local or result that is not a number, is
+//! not lowered ([`lower`] answers `None`) and runs on [`super::run`]; phase 2 takes the rest.
 //!
 //! **The translation.** The operand stack becomes slot `locals + height`, so every value has a home that the
 //! lowering knows. A `local.get` or a constant emits nothing: it stays a reference to the local's slot or an
@@ -32,12 +36,19 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use super::{
-    as_i32, as_i64, bin_i32, bin_i64, cmp_i32, cmp_i64, i32_value, i64_value, mem_at, Pools, Result, Trap,
-    Value,
+    as_i32, as_i64, bin_i32, bin_i64, cmp_i32, cmp_i64, i32_value, i64_value, mem_at, Ctx, Decoded, Frame, Pools,
+    Result, Trap, Value,
 };
 use crate::module::Module;
 use crate::opcode::{BlockType, Imm, Instr, Op};
 use crate::types::ValType;
+
+/// No destination: the `a` of an op that writes no slot, so no peephole can mistake it for one.
+const NO_SLOT: u32 = u32::MAX;
+
+/// The mark of a save slot's number while a body is lowered (only `K::Copy` carries one); [`lower`] renumbers
+/// them above the operand stack's slots at the end.
+const SAVE: u32 = 1 << 31;
 
 /// One slot op. `a`, `b`, `c` are slots or targets as [`K`] says; `x` an immediate; `pc` the index in the stack IR
 /// of the instruction this op came from, for the trap offset.
@@ -99,20 +110,52 @@ enum K {
     BrCmp64Imm,
     /// call function `x` with the `c` arguments in slots `b..`; its results land in slots `b..`
     Call,
+    /// `call_indirect` (the stack IR's instruction at `pc` holds its immediate) through the table index in slot
+    /// `a`, with the `c` arguments in slots `b..`; its results land in slots `b..`
+    CallIndirect,
+    /// jump to `tables[b + min(slot a, c)]`: `c` labels, then the default
+    BrTable,
     /// return the `c` values in slots `b..`
     Return,
-    /// `a ← memory0[b + x]`, by `code` (the load's opcode)
+    /// `a ← memory c [b + x]`, by `code` (the load's opcode, 0x28-0x35); `c` the module's memory index
     Load,
-    /// `memory0[a + x] ← b`, by `code` (the store's opcode)
+    /// The full-width `i32.load` / `i64.load` on memory 0, apart: the common case, without `Load`'s width
+    /// and sign lookups (`a ← memory0[b + x]`)
+    LoadI32,
+    LoadI64,
+    /// `memory c [a + x] ← b`, by `code` (the store's opcode, 0x36-0x3e)
     Store,
+    /// `i32.store` / `i64.store` on memory 0 (`memory0[a + x] ← b`)
+    StoreI32,
+    StoreI64,
+    /// `a ← global x` / `global x ← b` (the module's index)
+    GlobalGet,
+    GlobalSet,
+    /// The stack IR's instruction at `pc`, run by [`super::exec_fixed`] on a scratch operand stack: its operands
+    /// from slots `b`, `c`, `x` (`code & 0xf` of them), its result, when `code >> 4` is 1, into `a`
+    Fixed,
     Unreachable,
+}
+
+impl SOp {
+    /// The slot this op writes, if it writes one (and nothing else): what a peephole may retarget.
+    fn dst(&self) -> Option<u32> {
+        match self.k {
+            K::Br | K::BrNz | K::BrZ | K::BrCmp32 | K::BrCmp32Imm | K::BrCmp64 | K::BrCmp64Imm | K::Call
+            | K::CallIndirect | K::BrTable | K::Return | K::Store | K::StoreI32 | K::StoreI64 | K::GlobalSet
+            | K::Unreachable => None,
+            K::Fixed if self.code >> 4 == 0 => None,
+            _ => Some(self.a),
+        }
+    }
 }
 
 /// A lowered body: its ops, and how many slots a frame of it needs.
 pub(super) struct Lowered {
     ops: Box<[SOp]>,
+    /// `br_table`'s jump tables, one after another: each entry the op index of a target's stub.
+    tables: Box<[u32]>,
     n_slots: u32,
-    n_results: u32,
 }
 
 impl Lowered {
@@ -135,8 +178,10 @@ enum Opnd {
 
 struct Ctrl {
     is_loop: bool,
-    /// The stack height at the construct's start: its results go to the slots from here.
+    /// The stack height at the construct's start, below its parameters: its results go to the slots from here,
+    /// and a `loop`'s parameters too, when a branch goes back to it.
     height: u32,
+    params: u32,
     results: u32,
     /// Where a branch to a `loop` jumps.
     start: u32,
@@ -144,6 +189,8 @@ struct Ctrl {
     fixups: Vec<usize>,
     /// An `if`'s branch to its `else` (or its `end`, with no `else`).
     else_fixup: Option<usize>,
+    /// An `if` with parameters: the first of the save slots its parameters were copied to, for its `else`.
+    saved: Option<u32>,
 }
 
 struct Lowering<'m> {
@@ -151,16 +198,20 @@ struct Lowering<'m> {
     arity: &'m [(u32, u32)],
     locals: u32,
     ops: Vec<SOp>,
+    tables: Vec<u32>,
     stack: Vec<Opnd>,
     ctrls: Vec<Ctrl>,
     max_height: u32,
+    /// Save slots handed out (an `if`'s parameters): numbered from [`SAVE`] while lowering, placed above the
+    /// operand stack's slots once its peak height is known.
+    saves: u32,
     /// `ops.len()` when a label was last bound: an op at or after it may be reached by a jump, so no peephole
     /// may merge it with the op before.
     label_at: usize,
     pc: u32,
 }
 
-/// Why a body is not lowered: phase 0 covers only part of the language.
+/// Why a body is not lowered: the register machine does not cover all of the language yet.
 struct NotCovered;
 
 type L<T> = core::result::Result<T, NotCovered>;
@@ -272,15 +323,11 @@ impl Lowering<'_> {
         // The peephole: the op that just computed the value writes the local itself.
         if v == Opnd::Home && !others_refer
             && let Some(i) = self.last_mergeable()
+            && self.ops[i].dst() == Some(home)
         {
-            let last = self.ops[i];
-            let writes_home = !matches!(last.k, K::Br | K::BrNz | K::BrZ | K::BrCmp32 | K::BrCmp32Imm | K::BrCmp64
-                | K::BrCmp64Imm | K::Call | K::Return | K::Store | K::Unreachable);
-            if writes_home && last.a == home {
-                self.ops[i].a = l;
-                self.push_after_set(l, tee);
-                return Ok(());
-            }
+            self.ops[i].a = l;
+            self.push_after_set(l, tee);
+            return Ok(());
         }
         self.protect_local(l);
         match v {
@@ -305,11 +352,18 @@ impl Lowering<'_> {
         }
     }
 
-    /// The result count of a block type phase 0 covers: no parameters, at most one numeric result.
-    fn block_results(&self, bt: BlockType) -> L<u32> {
+    /// A block type's parameter and result counts, when every one is a number.
+    fn block_sig(&self, bt: BlockType) -> L<(u32, u32)> {
         match bt {
-            BlockType::Empty => Ok(0),
-            BlockType::Value(ValType::I32 | ValType::I64) => Ok(1),
+            BlockType::Empty => Ok((0, 0)),
+            BlockType::Value(t) if numeric(&t) => Ok((0, 1)),
+            BlockType::TypeIndex(ti) => {
+                let ft = self.module.func_sig_ref(ti).ok_or(NotCovered)?;
+                if !ft.params.iter().all(numeric) || !ft.results.iter().all(numeric) {
+                    return Err(NotCovered);
+                }
+                Ok((ft.params.len() as u32, ft.results.len() as u32))
+            }
             _ => Err(NotCovered),
         }
     }
@@ -354,7 +408,7 @@ impl Lowering<'_> {
     fn branch_arity(&self, depth: u32) -> L<(u32, u32)> {
         let t = self.ctrls.len().checked_sub(1 + depth as usize).ok_or(NotCovered)?;
         let c = &self.ctrls[t];
-        Ok((if c.is_loop { 0 } else { c.results }, c.height))
+        Ok((if c.is_loop { c.params } else { c.results }, c.height))
     }
 
     /// A conditional jump on the popped condition, `when_nonzero` or on zero; a compare or `eqz` that just
@@ -486,7 +540,6 @@ pub(super) fn lower(
     local_types: &[ValType],
     results: &[ValType],
 ) -> Option<Lowered> {
-    let numeric = |t: &ValType| matches!(*t, ValType::I32 | ValType::I64);
     if !local_types.iter().all(numeric) || !results.iter().all(numeric) {
         return None;
     }
@@ -497,14 +550,16 @@ pub(super) fn lower(
         arity,
         locals,
         ops: Vec::new(),
+        tables: Vec::new(),
         stack: Vec::new(),
         ctrls: Vec::new(),
         max_height: 0,
+        saves: 0,
         label_at: 0,
         pc: 0,
     };
     // The function itself is the outermost block: a branch to it returns.
-    lw.ctrls.push(Ctrl { is_loop: false, height: 0, results: n_results, start: 0, fixups: Vec::new(), else_fixup: None });
+    lw.ctrls.push(Ctrl { is_loop: false, height: 0, params: 0, results: n_results, start: 0, fixups: Vec::new(), else_fixup: None, saved: None });
     let mut i = 0usize;
     while i < ir.len() {
         lw.pc = i as u32;
@@ -512,9 +567,90 @@ pub(super) fn lower(
             return None;
         }
     }
-    let n_slots = locals.checked_add(lw.max_height)?;
-    let _ = lw.module;
-    Some(Lowered { ops: lw.ops.into_boxed_slice(), n_slots, n_results })
+    // The save slots go above the operand stack's: renumber them now that its peak is known.
+    let save_base = locals.checked_add(lw.max_height)?;
+    let n_slots = save_base.checked_add(lw.saves)?;
+    for o in lw.ops.iter_mut().filter(|o| o.k == K::Copy) {
+        if o.a & SAVE != 0 {
+            o.a = save_base + (o.a & !SAVE);
+        }
+        if o.b & SAVE != 0 {
+            o.b = save_base + (o.b & !SAVE);
+        }
+    }
+    Some(Lowered { ops: lw.ops.into_boxed_slice(), tables: lw.tables.into_boxed_slice(), n_slots })
+}
+
+/// A value the register machine holds in a slot: a number (a slot is untyped, as the stack loop's are).
+fn numeric(t: &ValType) -> bool {
+    matches!(*t, ValType::I32 | ValType::I64 | ValType::F32 | ValType::F64)
+}
+
+/// The stack effect of an instruction the generic op ([`K::Fixed`]) runs: `pops | pushes << 4`, or `None`: the
+/// numeric classes of the core (`0x45`-`0xc4`, every one a single byte whose `Op` is that byte), sign extension
+/// and the saturating conversions, the four memory instructions, the table instructions and the segment ones
+/// [`super::exec_fixed`] takes. Anything else is not admitted, so it never reaches `exec_fixed`. Held to the
+/// shared definitions' signatures (D1), both ways, by `the_generic_ops_stack_effects_are_the_definitions` (the
+/// table instructions' signatures are open there, their index and reference types being the table's; the test
+/// pins their counts).
+fn fixed_effect(o: Op) -> Option<u8> {
+    const UN: u8 = 0x11; // one operand, one result
+    const BIN: u8 = 0x12;
+    match o {
+        Op::MemorySize | Op::TableSize => return Some(0x10),
+        Op::MemoryGrow | Op::TableGet => return Some(UN),
+        Op::TableGrow => return Some(BIN),
+        Op::TableSet => return Some(0x02),
+        Op::MemoryCopy | Op::MemoryFill | Op::MemoryInit | Op::TableFill | Op::TableCopy | Op::TableInit => {
+            return Some(0x03);
+        }
+        Op::DataDrop | Op::ElemDrop => return Some(0x00),
+        Op::I32TruncSatF32S
+        | Op::I32TruncSatF32U
+        | Op::I32TruncSatF64S
+        | Op::I32TruncSatF64U
+        | Op::I64TruncSatF32S
+        | Op::I64TruncSatF32U
+        | Op::I64TruncSatF64S
+        | Op::I64TruncSatF64U => return Some(UN),
+        _ => {}
+    }
+    Some(match o as u16 {
+        0x45 | 0x50 => UN,                                                      // eqz
+        0x46..=0x4f | 0x51..=0x5a | 0x5b..=0x66 => BIN,                         // compares
+        0x67..=0x69 | 0x79..=0x7b | 0x8b..=0x91 | 0x99..=0x9f => UN,            // unary
+        0x6a..=0x78 | 0x7c..=0x8a | 0x92..=0x98 | 0xa0..=0xa6 => BIN,           // binary
+        0xa7..=0xc4 => UN, // conversions (to 0xbf), sign extension (0xc0-0xc4)
+        _ => return None,
+    })
+}
+
+/// A load's or store's width in bytes, by opcode.
+fn access_width(code: u8) -> usize {
+    match code {
+        0x2c | 0x2d | 0x30 | 0x31 | 0x3a | 0x3c => 1,
+        0x2e | 0x2f | 0x32 | 0x33 | 0x3b | 0x3d => 2,
+        0x28 | 0x2a | 0x34 | 0x35 | 0x36 | 0x38 | 0x3e => 4,
+        _ => 8,
+    }
+}
+
+/// A loaded value of `w` bytes, `raw` zero-extended, as the load `code` makes it.
+fn loaded(code: u8, raw: u64) -> Value {
+    match code {
+        0x28 => i32_value(raw as u32 as i32),
+        0x2a => Value::from(raw as u32),
+        0x2c => i32_value(i32::from(raw as u8 as i8)),
+        0x2d => i32_value(i32::from(raw as u8)),
+        0x2e => i32_value(i32::from(raw as u16 as i16)),
+        0x2f => i32_value(i32::from(raw as u16)),
+        0x30 => i64_value(i64::from(raw as u8 as i8)),
+        0x32 => i64_value(i64::from(raw as u16 as i16)),
+        0x34 => i64_value(i64::from(raw as u32 as i32)),
+        0x2b => Value::from(raw),
+        // 0x29 i64.load and the zero-extending 0x31 / 0x33 / 0x35: the raw bits are the value
+        _ => i64_value(raw as i64),
+    }
 }
 
 /// Lower `ir[*i]` and advance `*i` (past dead code after an unconditional branch, too).
@@ -539,6 +675,29 @@ fn lower_one(lw: &mut Lowering, ir: &[Instr], i: &mut usize) -> L<()> {
         Op::I64Const => {
             let Imm::I64(v) = instr.imm else { return Err(NotCovered) };
             lw.push(Opnd::Imm(v));
+        }
+        // A float constant is its bits, as the stack loop pushes it (`Value::from(bits)`).
+        Op::F32Const => {
+            let Imm::F32(bits) = instr.imm else { return Err(NotCovered) };
+            lw.push(Opnd::Imm(i64::from(bits)));
+        }
+        Op::F64Const => {
+            let Imm::F64(bits) = instr.imm else { return Err(NotCovered) };
+            lw.push(Opnd::Imm(bits as i64));
+        }
+        Op::GlobalGet => {
+            let Imm::Global(g) = instr.imm else { return Err(NotCovered) };
+            // Into a fresh slot above every live value, read now: a later `global.set` cannot change it.
+            let h = lw.height();
+            let dst = lw.home(h);
+            lw.emit(op(K::GlobalGet, dst, 0, 0, i64::from(g), pc));
+            lw.push(Opnd::Home);
+        }
+        Op::GlobalSet => {
+            let Imm::Global(g) = instr.imm else { return Err(NotCovered) };
+            let (h, v) = lw.pop()?;
+            let r = lw.reg(h, v);
+            lw.emit(op(K::GlobalSet, NO_SLOT, r, 0, i64::from(g), pc));
         }
         Op::Drop => {
             lw.pop()?;
@@ -579,23 +738,22 @@ fn lower_one(lw: &mut Lowering, ir: &[Instr], i: &mut usize) -> L<()> {
                 lw.binop(K::Cmp32, K::Cmp32Imm, code)?;
             }
         }
-        Op::I32Load | Op::I64Load | Op::I32Store | Op::I64Store => {
+        // Every load (0x28-0x35) and store (0x36-0x3e): a single byte each, whose `Op` is that byte.
+        o if (0x28..=0x3e).contains(&(o as u16)) => {
             let Imm::Mem(ma) = instr.imm else { return Err(NotCovered) };
-            if ma.memory != 0 {
-                return Err(NotCovered);
-            }
-            let off = i64::try_from(ma.offset).map_err(|_| NotCovered)?;
-            let code = match instr.op {
-                Op::I32Load => 0x28,
-                Op::I64Load => 0x29,
-                Op::I32Store => 0x36,
-                _ => 0x37,
-            };
-            if matches!(instr.op, Op::I32Load | Op::I64Load) {
+            // The offset's bits: `run` reads them back `as u64`, so a memory64 offset past `i64::MAX` survives.
+            let off = ma.offset as i64;
+            let code = o as u16 as u8;
+            if code <= 0x35 {
                 let (h, a) = lw.pop()?;
                 let ra = lw.reg(h, a);
                 let dst = lw.home(h);
-                let mut o = op(K::Load, dst, ra, 0, off, pc);
+                let k = match (code, ma.memory) {
+                    (0x28, 0) => K::LoadI32,
+                    (0x29, 0) => K::LoadI64,
+                    _ => K::Load,
+                };
+                let mut o = op(k, dst, ra, ma.memory, off, pc);
                 o.code = code;
                 lw.emit(o);
                 lw.push(Opnd::Home);
@@ -604,27 +762,45 @@ fn lower_one(lw: &mut Lowering, ir: &[Instr], i: &mut usize) -> L<()> {
                 let (ha, a) = lw.pop()?;
                 let rv = lw.reg(hv, v);
                 let ra = lw.reg(ha, a);
-                let mut o = op(K::Store, ra, rv, 0, off, pc);
+                let k = match (code, ma.memory) {
+                    (0x36, 0) => K::StoreI32,
+                    (0x37, 0) => K::StoreI64,
+                    _ => K::Store,
+                };
+                let mut o = op(k, ra, rv, ma.memory, off, pc);
                 o.code = code;
                 lw.emit(o);
             }
         }
         Op::Block | Op::Loop => {
             let Imm::BlockType(bt) = instr.imm else { return Err(NotCovered) };
-            let results = lw.block_results(bt)?;
+            let (params, results) = lw.block_sig(bt)?;
+            // Every value into its home, the parameters included: a branch back to a `loop` puts its parameters
+            // in those same slots, so both ways in agree.
             lw.canonical();
             let start = lw.bind_label();
-            let height = lw.height();
-            lw.ctrls.push(Ctrl { is_loop: instr.op == Op::Loop, height, results, start, fixups: Vec::new(), else_fixup: None });
+            let height = lw.height().checked_sub(params).ok_or(NotCovered)?;
+            let is_loop = instr.op == Op::Loop;
+            lw.ctrls.push(Ctrl { is_loop, height, params, results, start, fixups: Vec::new(), else_fixup: None, saved: None });
         }
         Op::If => {
             let Imm::BlockType(bt) = instr.imm else { return Err(NotCovered) };
-            let results = lw.block_results(bt)?;
+            let (params, results) = lw.block_sig(bt)?;
             let j = lw.cond_jump(false)?;
             lw.canonical();
+            let height = lw.height().checked_sub(params).ok_or(NotCovered)?;
+            // With parameters, the `else` arm needs them as they were, and the `then` arm may overwrite their
+            // slots: they are copied to save slots here, on both paths, and back at the `else`. (Without an `else`
+            // the false path reaches the `end` with them untouched, and there they are the results.)
+            let saved = (params != 0).then_some(lw.saves);
+            for i in 0..params {
+                let from = lw.home(height + i);
+                lw.emit(op(K::Copy, SAVE | (lw.saves + i), from, 0, 0, pc));
+            }
+            lw.saves = lw.saves.checked_add(params).filter(|&s| s < SAVE).ok_or(NotCovered)?;
             let at = lw.emit(j);
-            let height = lw.height();
-            lw.ctrls.push(Ctrl { is_loop: false, height, results, start: 0, fixups: Vec::new(), else_fixup: Some(at) });
+            let else_fixup = Some(at);
+            lw.ctrls.push(Ctrl { is_loop: false, height, params, results, start: 0, fixups: Vec::new(), else_fixup, saved });
         }
         Op::Else => {
             let c = lw.ctrls.last().ok_or(NotCovered)?;
@@ -639,7 +815,16 @@ fn lower_one(lw: &mut Lowering, ir: &[Instr], i: &mut usize) -> L<()> {
             if let Some(e) = c.else_fixup.take() {
                 lw.ops[e].c = here;
             }
+            let (params, saved) = (c.params, c.saved);
             lw.stack.truncate(height as usize);
+            // The `else` arm starts from the parameters as the `if` found them.
+            if let Some(s) = saved {
+                for i in 0..params {
+                    let to = lw.home(height + i);
+                    lw.emit(op(K::Copy, to, SAVE | (s + i), 0, 0, pc));
+                    lw.push(Opnd::Home);
+                }
+            }
         }
         Op::End => {
             let c = lw.ctrls.pop().ok_or(NotCovered)?;
@@ -708,11 +893,70 @@ fn lower_one(lw: &mut Lowering, ir: &[Instr], i: &mut usize) -> L<()> {
                 lw.push(Opnd::Home);
             }
         }
+        Op::BrTable => {
+            let Imm::BrTable(bt) = &instr.imm else { return Err(NotCovered) };
+            let (hi, idx) = lw.pop()?;
+            let ri = lw.reg(hi, idx);
+            let (n, _) = lw.branch_arity(bt.default)?;
+            let base = u32::try_from(lw.tables.len()).map_err(|_| NotCovered)?;
+            let count = u32::try_from(bt.labels.len()).map_err(|_| NotCovered)?;
+            lw.emit(op(K::BrTable, ri, base, count, 0, pc));
+            // One stub per entry, the default last: the moves that target's arity needs, then the jump. The stack
+            // is the same for each (moving does not change it), and each stub is a label of its own.
+            for &d in bt.labels.iter().chain(core::iter::once(&bt.default)) {
+                let (nd, to) = lw.branch_arity(d)?;
+                if nd != n {
+                    return Err(NotCovered);
+                }
+                let stub = lw.bind_label();
+                lw.tables.push(stub);
+                lw.move_results(n, to);
+                lw.jump(op(K::Br, 0, 0, 0, 0, pc), d)?;
+            }
+            after_jump = true;
+        }
+        Op::CallIndirect => {
+            let Imm::CallIndirect(ci) = &instr.imm else { return Err(NotCovered) };
+            let ft = lw.module.func_sig_ref(ci.type_index).ok_or(NotCovered)?;
+            let (np, nr) = (ft.params.len() as u32, ft.results.len() as u32);
+            let (hi, idx) = lw.pop()?;
+            let ri = lw.reg(hi, idx);
+            let top = lw.height();
+            let base = top.checked_sub(np).ok_or(NotCovered)?;
+            for h in base..top {
+                lw.materialize(h);
+            }
+            let start = lw.home(base);
+            lw.emit(op(K::CallIndirect, ri, start, np, 0, pc));
+            lw.stack.truncate(base as usize);
+            for _ in 0..nr {
+                lw.push(Opnd::Home);
+            }
+        }
         Op::Unreachable => {
             lw.emit(op(K::Unreachable, 0, 0, 0, 0, pc));
             after_jump = true;
         }
-        _ => return Err(NotCovered),
+        o => {
+            // The generic op: any other instruction with a fixed stack effect the stack loop's code runs.
+            let effect = fixed_effect(o).ok_or(NotCovered)?;
+            let (pops, pushes) = (u32::from(effect & 0xf), u32::from(effect >> 4));
+            let top = lw.height();
+            let base = top.checked_sub(pops).ok_or(NotCovered)?;
+            let mut src = [0u32; 3];
+            for (k, h) in (base..top).enumerate() {
+                let o = lw.stack[h as usize];
+                src[k] = lw.reg(h, o);
+            }
+            lw.stack.truncate(base as usize);
+            let dst = if pushes == 1 { lw.home(base) } else { NO_SLOT };
+            let mut s = op(K::Fixed, dst, src[0], src[1], i64::from(src[2]), pc);
+            s.code = effect;
+            lw.emit(s);
+            if pushes == 1 {
+                lw.push(Opnd::Home);
+            }
+        }
     }
     *i += 1;
     if after_jump {
@@ -733,6 +977,7 @@ fn lower_one(lw: &mut Lowering, ir: &[Instr], i: &mut usize) -> L<()> {
 /// Run a lowered body to its end. `pc_out` is the op it stopped at, for the trap offset.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run(
+    dec: &Decoded,
     lw: &Lowered,
     null_free_args: &[Value],
     code: &[super::InstanceData],
@@ -753,9 +998,12 @@ pub(super) fn run(
     slots.resize(n, 0);
     let na = null_free_args.len().min(n);
     slots[..na].copy_from_slice(&null_free_args[..na]);
-    let mem0 = data.maps.mem(0);
     let ops = &lw.ops[..];
+    let ctx = Ctx { module: &data.module, arity: &data.arity, maps: &data.maps, code, host_funcs, inst };
     let mut pc = 0usize;
+    // The generic op's operand stack: a frame of the stack loop's shape, made at its first use (most bodies never
+    // need one), its four slots reserved fallibly (C71, H5); `exec_fixed` pops before it pushes, so it never grows.
+    let mut scratch: Option<Frame> = None;
     let r = (|| -> Result<Vec<Value>> {
         loop {
             let o = ops[pc];
@@ -823,32 +1071,50 @@ pub(super) fn run(
                         continue;
                     }
                 }
-                K::Load => {
-                    let mem = store.memories.get(mem0).ok_or(Trap::NoMemory)?;
+                K::LoadI32 => {
+                    let mem = store.memories.get(data.maps.mem(0)).ok_or(Trap::NoMemory)?;
                     let addr = if mem.is64 { as_i64(slots[b]) as u64 } else { u64::from(as_i32(slots[b]) as u32) };
-                    if o.code == 0x28 {
-                        let at = mem_at(addr, o.x as u64, 4, mem.bytes.len())?;
-                        let mut w = [0u8; 4];
-                        w.copy_from_slice(&mem.bytes[at..at + 4]);
-                        slots[a] = i32_value(i32::from_le_bytes(w));
-                    } else {
-                        let at = mem_at(addr, o.x as u64, 8, mem.bytes.len())?;
-                        let mut w = [0u8; 8];
-                        w.copy_from_slice(&mem.bytes[at..at + 8]);
-                        slots[a] = i64_value(i64::from_le_bytes(w));
-                    }
+                    let at = mem_at(addr, o.x as u64, 4, mem.bytes.len())?;
+                    let mut w = [0u8; 4];
+                    w.copy_from_slice(&mem.bytes[at..at + 4]);
+                    slots[a] = i32_value(i32::from_le_bytes(w));
                 }
-                K::Store => {
-                    let mem = store.memories.get_mut(mem0).ok_or(Trap::NoMemory)?;
+                K::LoadI64 => {
+                    let mem = store.memories.get(data.maps.mem(0)).ok_or(Trap::NoMemory)?;
+                    let addr = if mem.is64 { as_i64(slots[b]) as u64 } else { u64::from(as_i32(slots[b]) as u32) };
+                    let at = mem_at(addr, o.x as u64, 8, mem.bytes.len())?;
+                    let mut w = [0u8; 8];
+                    w.copy_from_slice(&mem.bytes[at..at + 8]);
+                    slots[a] = i64_value(i64::from_le_bytes(w));
+                }
+                K::StoreI32 => {
+                    let mem = store.memories.get_mut(data.maps.mem(0)).ok_or(Trap::NoMemory)?;
                     let addr = if mem.is64 { as_i64(slots[a]) as u64 } else { u64::from(as_i32(slots[a]) as u32) };
-                    if o.code == 0x36 {
-                        let at = mem_at(addr, o.x as u64, 4, mem.bytes.len())?;
-                        mem.bytes[at..at + 4].copy_from_slice(&as_i32(slots[b]).to_le_bytes());
-                    } else {
-                        let at = mem_at(addr, o.x as u64, 8, mem.bytes.len())?;
-                        mem.bytes[at..at + 8].copy_from_slice(&as_i64(slots[b]).to_le_bytes());
-                    }
+                    let at = mem_at(addr, o.x as u64, 4, mem.bytes.len())?;
+                    mem.bytes[at..at + 4].copy_from_slice(&as_i32(slots[b]).to_le_bytes());
                 }
+                K::StoreI64 => {
+                    let mem = store.memories.get_mut(data.maps.mem(0)).ok_or(Trap::NoMemory)?;
+                    let addr = if mem.is64 { as_i64(slots[a]) as u64 } else { u64::from(as_i32(slots[a]) as u32) };
+                    let at = mem_at(addr, o.x as u64, 8, mem.bytes.len())?;
+                    mem.bytes[at..at + 8].copy_from_slice(&as_i64(slots[b]).to_le_bytes());
+                }
+                // The rare and large arms run out of line (`#[cold]`), so the hot arms keep the loop to themselves.
+                K::Load => load_any(&o, &mut slots, store, data)?,
+                K::Store => store_any(&o, &slots, store, data)?,
+                K::GlobalGet => {
+                    slots[a] = *store.globals.get(data.maps.global(o.x as u32)).ok_or(Trap::UndefinedGlobal)?;
+                }
+                K::GlobalSet => {
+                    *store.globals.get_mut(data.maps.global(o.x as u32)).ok_or(Trap::UndefinedGlobal)? = slots[b];
+                }
+                K::BrTable => {
+                    let i = as_i32(slots[a]) as u32 as usize;
+                    pc = lw.tables[b + i.min(c)] as usize;
+                    continue;
+                }
+                K::Fixed => fixed(&o, &mut slots, &mut scratch, dec, &ctx, store)?,
+                K::CallIndirect => call_indirect(&o, &mut slots, dec, &ctx, store, depth)?,
                 K::Call => {
                     // A frame waiting on a call is charged what it holds (contract v50).
                     let held = slots.capacity() * core::mem::size_of::<Value>();
@@ -866,7 +1132,6 @@ pub(super) fn run(
                         return Err(Trap::CallStackExhausted);
                     }
                     out.extend_from_slice(&slots[b..b + c]);
-                    let _ = lw.n_results;
                     return Ok(out);
                 }
                 K::Unreachable => return Err(Trap::Unreachable),
@@ -877,4 +1142,139 @@ pub(super) fn run(
     *pc_out = pc;
     store.give_values(slots);
     r
+}
+
+/// `K::Load`: any load, on any memory, by its opcode.
+#[cold]
+#[inline(never)]
+fn load_any(o: &SOp, slots: &mut [Value], store: &Pools, data: &super::InstanceData) -> Result<()> {
+    let mem = store.memories.get(data.maps.mem(o.c)).ok_or(Trap::NoMemory)?;
+    let b = o.b as usize;
+    let addr = if mem.is64 { as_i64(slots[b]) as u64 } else { u64::from(as_i32(slots[b]) as u32) };
+    let w = access_width(o.code);
+    let at = mem_at(addr, o.x as u64, w, mem.bytes.len())?;
+    let mut raw = [0u8; 8];
+    raw[..w].copy_from_slice(&mem.bytes[at..at + w]);
+    slots[o.a as usize] = loaded(o.code, u64::from_le_bytes(raw));
+    Ok(())
+}
+
+/// `K::Store`: any store, on any memory, by its opcode.
+#[cold]
+#[inline(never)]
+fn store_any(o: &SOp, slots: &[Value], store: &mut Pools, data: &super::InstanceData) -> Result<()> {
+    let mem = store.memories.get_mut(data.maps.mem(o.c)).ok_or(Trap::NoMemory)?;
+    let a = o.a as usize;
+    let addr = if mem.is64 { as_i64(slots[a]) as u64 } else { u64::from(as_i32(slots[a]) as u32) };
+    let w = access_width(o.code);
+    let at = mem_at(addr, o.x as u64, w, mem.bytes.len())?;
+    // Every value's bits sit in the slot's low end (an i32 zero-extended, a float as its bits), so the low `w`
+    // bytes are what each store writes.
+    mem.bytes[at..at + w].copy_from_slice(&(slots[o.b as usize] as u64).to_le_bytes()[..w]);
+    Ok(())
+}
+
+/// `K::Fixed`: the stack IR's instruction at `o.pc` on the scratch operand stack (made at its first use).
+#[cold]
+#[inline(never)]
+fn fixed<'d>(
+    o: &SOp,
+    slots: &mut [Value],
+    scratch: &mut Option<Frame<'d>>,
+    dec: &'d Decoded,
+    ctx: &Ctx,
+    store: &mut Pools,
+) -> Result<()> {
+    let f = match scratch {
+        Some(f) => f,
+        None => {
+            let mut vstack = Vec::new();
+            vstack.try_reserve_exact(4).map_err(|_| Trap::CallStackExhausted)?;
+            scratch.insert(Frame { body: dec, ir: &dec.ir, locals: Vec::new(), vstack, labels: Vec::new() })
+        }
+    };
+    f.vstack.clear();
+    let n = o.code & 0xf;
+    if n > 0 {
+        f.vstack.push(slots[o.b as usize]);
+    }
+    if n > 1 {
+        f.vstack.push(slots[o.c as usize]);
+    }
+    if n > 2 {
+        f.vstack.push(slots[o.x as usize]);
+    }
+    let instr = dec.ir.get(o.pc as usize).ok_or(Trap::UnsupportedInstruction)?;
+    super::exec_fixed(f, ctx, store, instr)?;
+    if o.code >> 4 == 1 {
+        slots[o.a as usize] = f.vstack.pop().unwrap_or(0);
+    }
+    Ok(())
+}
+
+/// `K::CallIndirect`: the callee through the table, checked as the stack loop checks it, then called.
+#[cold]
+#[inline(never)]
+fn call_indirect(o: &SOp, slots: &mut Vec<Value>, dec: &Decoded, ctx: &Ctx, store: &mut Pools, depth: usize) -> Result<()> {
+    let Some(Imm::CallIndirect(ci)) = dec.ir.get(o.pc as usize).map(|i| &i.imm) else {
+        return Err(Trap::UnsupportedInstruction);
+    };
+    let (b, c) = (o.b as usize, o.c as usize);
+    let (owner, f, _) = super::indirect_target(ctx, store, ci, slots[o.a as usize])?;
+    // A frame waiting on a call is charged what it holds (contract v50).
+    let held = slots.capacity() * core::mem::size_of::<Value>();
+    store.charge_frame(held)?;
+    let r = super::call_function(ctx.code, ctx.host_funcs, store, owner, f, &slots[b..b + c], depth + 1);
+    store.stack_bytes -= held;
+    let results = r?;
+    let nr = results.len();
+    slots[b..b + nr].copy_from_slice(&results);
+    store.give_values(results);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The generic op's table ([`fixed_effect`]) against the shared definitions (D1), both ways: every instruction
+    /// of the admitted classes and features, with a fixed signature of at most three operands and one result, is
+    /// admitted with exactly its signature's counts; and nothing else is admitted.
+    #[test]
+    fn the_generic_ops_stack_effects_are_the_definitions() {
+        let mut admitted = 0;
+        for d in crate::definitions::OPCODES {
+            let Some(o) = Op::from_text_name(d.name) else { continue };
+            let numeric_class = matches!(
+                d.class,
+                "numeric-binary" | "numeric-compare" | "numeric-convert" | "numeric-test" | "numeric-unary"
+            ) && matches!(d.feature, None | Some("signExtension" | "satFloatToInt"));
+            let memory = matches!(
+                d.name,
+                "memory.size" | "memory.grow" | "memory.copy" | "memory.fill" | "memory.init" | "data.drop" | "elem.drop"
+            );
+            // Open in the definitions (the table's index and reference types vary), fixed in count: the spec's.
+            let table = match d.name {
+                "table.get" => Some(0x11),
+                "table.set" => Some(0x02),
+                "table.size" => Some(0x10),
+                "table.grow" => Some(0x12),
+                "table.fill" | "table.copy" | "table.init" => Some(0x03),
+                _ => None,
+            };
+            let want = match d.signature {
+                _ if table.is_some() => {
+                    assert!(d.signature.is_none(), "{} has a signature now: take it from there", d.name);
+                    table
+                }
+                Some((ins, outs)) if (numeric_class || memory) && ins.len() <= 3 && outs.len() <= 1 => {
+                    Some(ins.len() as u8 | (outs.len() as u8) << 4)
+                }
+                _ => None,
+            };
+            assert_eq!(fixed_effect(o), want, "{}", d.name);
+            admitted += usize::from(want.is_some());
+        }
+        assert!(admitted > 100, "only {admitted} admitted");
+    }
 }
