@@ -23,7 +23,12 @@ the review's fixes (release.md).
   efficiency"). Before the next release, after W18 (owner, 12-17: "proceed with items 1 through 5 before we do the
   next release", this added as the sixth). A timed run of both engines over the test programs (CPU time, best-of,
   alternating; vision.md's method), then profile the largest gaps and fix them; measure memory too. Builds on C65 /
-  W16's figures (design-w16-interpreter-speed.md).
+  W16's figures (design-w16-interpreter-speed.md). **RUN AND BUILT 12-18, `8c942d5`** ([design-w20-speed.md](design-w20-speed.md)):
+  compute gap, floor subtracted, `sum` ~29x, `ldst` ~42x, `fib` ~17x, rust `work` ~7x; wasmrt ahead on start-up
+  and rust `fib`, 3-7x less memory. Built: loop rotation (exact budget, new test), memory 0 looked up once, one range
+  check per load / store, `Return` reuses the frame, cross-memory / cross-table copies without a temporary; `sum`
+  −20%, `ldst` / `fib` −5%, `work` −2%. All checks green, `exec-diff` 0 differences. Left (§5, owner's): calls
+  without recursion, 8-byte slots (a MAJOR), superinstructions, a JIT.
 - **🆕 W21 — buffer a guest's stdout by default when it is not a terminal** (owner, 2026-12-18: "buffered by
   default when output isn't a terminal"). Not started, not scheduled. Measured (loaders.md, phase 5): unbuffered
   `fd_write` costs 372 ns (NUL), 1,605 (pipe), 13,691 (file); buffered ~110 in all three. Shape, as C's stdio: a
@@ -119,8 +124,9 @@ the review's fixes (release.md).
   0 differences. Open: `sum` was 375 before the full-width load / store kinds were split out (placement; the
   rare arms now `#[cold]`); phase 2 (references, SIMD, exceptions, tail calls, GC, atomics), phase 3.
   ⚠️ `46b20ea` (pushed) breaks the gate's no_std build (`regs_disabled` used `std`): FIXED in this tree.
-  Noted for W20: peak memory ~0.3-0.8 MiB above 5.1.2 on these workloads, cause not found yet; `TableCopy`
-  between two tables copies through an infallible `to_vec()` (an H5-class abort, pre-existing).
+  Noted for W20: peak memory ~0.3-0.8 MiB above 5.1.2 on these workloads (after phase 3: +0.2 / −0.2, see below);
+  `TableCopy` between two tables copied through an infallible `to_vec()`: FIXED in W20 (12-18, `8c942d5`), with
+  its twin in `memory.copy` between two memories (design-w20-speed.md §3).
   **Phase 2 BUILT 12-18** (design §8): everything else lowers (control flow of every kind, `br_on_*`, calls,
   tail calls, both exception encodings via handler tables and landing pads; every data instruction through
   `K::Fixed` / `K::Exec` on `exec_fixed`; a final "fits" check). 0 spec bodies unlowered. **Phase 3 BUILT 12-18**:

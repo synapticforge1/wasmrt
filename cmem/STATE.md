@@ -2,7 +2,7 @@
 
 Updated: 2026-12-18: toward 5.2.0 (a MINOR). Pushed through `5ce688a` (12-18, read back): `c6bb05f` W19 step 3 phase 1
 (owner: "D1: in the runner, D2: yes, D3: Additive, D4: Build Phase 1 before W20"); before, `b23055b` (owner, 12-18: "fix the W18 gaps then fix the remaining items from W16, W17, and W19 before W20"):
-W18's two gaps, W16 phases 2-3 (the stack loop removed), W17 P0 met, W19's levers; all checked (open-work.md); `5041d28` the surface (2 new)
+W18's two gaps, W16 phases 2-3 (the stack loop removed), W17 P0 met, W19's levers; all checked (open-work.md); `5041d28` the surface (2 new). Then `8c942d5` W20 (12-18), not pushed
 
 ## Version
 - Released: 5.1.2 on 2026-12-17 (UTC); tag `v5.1.2` on `5096869`, crates.io ×3, run `50180948052`; read back as a
@@ -42,8 +42,8 @@ W18's two gaps, W16 phases 2-3 (the stack loop removed), W17 P0 met, W19's lever
 Owner, 12-17: "proceed with items 1 through 5 before we do the next release", W20 the sixth. Done: 1 (W18, its
 gaps 12-18), 5, 2 (W16 item 6, all phases), W17 P0 (the register machine), W19's levers but step 3. Left:
 1. W19 step 3: D1-D4 decided 12-18; phase 1 (virtual directory) in `c6bb05f` (design-w19-wasi-backend.md §7); phases 2-4, steps 2, 4, 5 later
-2. W20 next (owner): wasmrt against wasmtime over the test files (`scripts/speed.ts`; its `--wasmtime` must
-   name the real executable, not a package manager's shim), then the gaps and memory
+2. W20 (owner, 12-18: "proceed with W20"): run, five changes built, all checks green, `8c942d5` (design-w20-speed.md);
+   waiting on the owner's pick among its §5 structural options; not pushed
 3. Then: a full review, release 5.2.0 (level the owner's), C71's answer. W17 P1-P6 wait on binaryang's tag (C67).
    Waiting on others: C66 and C65 (rsxtk closes), C64 (wazmrt mirrors v48-v54), H47 (wazmrt's part), C72
 4. W21, not scheduled: guest stdout buffered when not a terminal, strictly first in first out (owner, 12-18)
