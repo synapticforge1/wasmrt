@@ -1,15 +1,17 @@
 # STATE: wasmrt
 
-Updated: 2026-12-18: toward 5.2.0 (a MINOR). Pushed through `5ce688a` (12-18, read back): `c6bb05f` W19 step 3 phase 1
+Updated: 2026-12-18: toward 5.2.0 (a MINOR). Pushed (owner, 12-18: "commit and push") through W20: `8c942d5`, `fe68918`,
+`eb5bf4a` and their memory, ending with the commit that wrote this line. Before, `5ce688a`: `c6bb05f` W19 step 3 phase 1
 (owner: "D1: in the runner, D2: yes, D3: Additive, D4: Build Phase 1 before W20"); before, `b23055b` (owner, 12-18: "fix the W18 gaps then fix the remaining items from W16, W17, and W19 before W20"):
-W18's two gaps, W16 phases 2-3 (the stack loop removed), W17 P0 met, W19's levers; all checked (open-work.md); `5041d28` the surface (2 new). Then `8c942d5` W20 (12-18), not pushed
+W18's two gaps, W16 phases 2-3 (the stack loop removed), W17 P0 met, W19's levers; all checked (open-work.md); `5041d28` the surface (2 new).
 
 ## Version
 - Released: 5.1.2 on 2026-12-17 (UTC); tag `v5.1.2` on `5096869`, crates.io ×3, run `50180948052`; read back as a
   user (`wasmrt 5.1.2 (abi 1)`); released surface `392f1b9`
-- Previous: 5.1.1 on 2026-12-17 (tag on `ef636ea`). Working branch: `main`; pushed at `5ce688a`
+- Previous: 5.1.1 on 2026-12-17 (tag on `ef636ea`). Working branch: `main`; pushed through W20 (below)
   (12-17: `a82560f` C71, W18, the spike; `d359d13` the surface; 12-18: `0a21858`, `b23055b`, `5041d28`; memory after each);
-  then `c6bb05f` W19 step 3 phase 1, `a26525e` its surface (49 new), memory `7b71f36`, `a1c2a81`, `5ce688a`
+  then `c6bb05f` W19 step 3 phase 1, `a26525e` its surface (49 new), memory `7b71f36`, `a1c2a81`, `5ce688a`;
+  then W20 (12-18): `8c942d5`, `0c1902d`, `fe68918`, `1c7e9e8`, `eb5bf4a`, `48dd1da`, and this memory commit
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
@@ -43,7 +45,8 @@ Owner, 12-17: "proceed with items 1 through 5 before we do the next release", W2
 gaps 12-18), 5, 2 (W16 item 6, all phases), W17 P0 (the register machine), W19's levers but step 3. Left:
 1. W19 step 3: D1-D4 decided 12-18; phase 1 (virtual directory) in `c6bb05f` (design-w19-wasi-backend.md §7); phases 2-4, steps 2, 4, 5 later
 2. W20 (owner, 12-18: "proceed with W20"): run, five changes built, all checks green, `8c942d5` (design-w20-speed.md);
-   then A / B / C measured (§6): C kept (`fe68918`), A dropped, B built (`eb5bf4a`, 8-byte slots, `fib` −15%); D skipped (owner, 12-18); not pushed
+   then A / B / C measured (§6): C kept (`fe68918`), A dropped, B built (`eb5bf4a`, 8-byte slots, `fib` −15%); D skipped (owner, 12-18); pushed.
+   Next (owner, 12-18: "then try the closure compilation"): a closure-compilation spike, kept only on a measured gain
 3. Then: a full review, release 5.2.0 (level the owner's), C71's answer. W17 P1-P6 wait on binaryang's tag (C67).
    Waiting on others: C66 and C65 (rsxtk closes), C64 (wazmrt mirrors v48-v54), H47 (wazmrt's part), C72
 4. W21, not scheduled: guest stdout buffered when not a terminal, strictly first in first out (owner, 12-18)

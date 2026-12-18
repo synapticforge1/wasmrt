@@ -36,7 +36,8 @@ the review's fixes (release.md).
   −16%, `fib` −15%) and buildable with NO public change (slots narrow inside the register machine only): the
   build proposed; owner, 12-18: "start building B": BUILT, `eb5bf4a` (`fib` −15%, `ldst` −9%, `work` −8%, `sum` −4% vs
   `fe68918`; all checks green; §6). D skipped (owner, 12-18), to come back to only if nothing better is found;
-  closure compilation in safe Rust is the one route the rules allow (a spike, the owner's call).
+  closure compilation in safe Rust is the one route the rules allow: owner, 12-18: "try the closure
+  compilation": a spike, IN PROGRESS (design-w20-speed.md §7).
 - **🆕 W21 — buffer a guest's stdout by default when it is not a terminal** (owner, 2026-12-18: "buffered by
   default when output isn't a terminal"). Not started, not scheduled. Measured (loaders.md, phase 5): unbuffered
   `fd_write` costs 372 ns (NUL), 1,605 (pipe), 13,691 (file); buffered ~110 in all three. Shape, as C's stdio: a

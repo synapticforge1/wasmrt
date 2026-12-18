@@ -120,3 +120,8 @@ noisiest runs repeated).
   the size goal, no wasm32 or wasmrt-web); AOT to C or Rust run as a separate process (native speed, no unsafe code,
   but a toolchain at run time, not a JIT, no use in a browser); closure compilation in safe Rust (fits every rule;
   its gain unmeasured: a possible spike after B, the owner's call).
+
+## 7. Closure compilation (owner, 2026-12-18: "try the closure compilation")
+
+A spike after B: each lowered body turned into a tree of boxed closures, in safe Rust, measured against
+`eb5bf4a` on the five workloads, kept only on a measured gain. In progress.
