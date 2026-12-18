@@ -98,10 +98,25 @@ noisiest runs repeated).
   loop with `u64` slots, converting at calls. vs `8c942d5`: `sum` −16%, `ldst` −10%, `fib(32)` −15%, rust `fib`
   −5..−9%, `work` −1..−5% (few of its bodies qualified). The same small loop on 16-byte values was SLOWER than
   today's (`sum` 1,454 vs 1,210), so the width is the gain, not the smaller loop.
-  **The build (owner, 12-18: "start building B"; in progress):** no public change: `Value` stays `u128` at every API (invoke, host
-  functions, the C ABI); only the register machine's slots narrow. `run` generic over the slot type, compiled
-  twice: `u64` for a body with no `v128` anywhere, `u128` otherwise. Needs a SOUND test for "no `v128`": the
-  lowering would have to know each operand's type, or prove it from the signatures (locals, params, results,
-  block types, every call's type, globals, tags, GC fields, the SIMD opcodes); one missed case truncates a value
-  silently, so it gets its own differential runs with `--all-features`. Size: the run loop twice (measured then).
-- **D, a JIT: not started** (`forbid(unsafe_code)`; the owner's to lift).
+  **BUILT 12-18 (owner: "start building B"), `eb5bf4a`:** no public change: `Value` stays `u128` at every
+  API; only the register machine's slots narrow. `regs::Slot` (for `Value` and `u64`), `run` picks
+  `run_s::<u64>` or `run_s::<Value>` by `Lowered.narrow`: one loop, compiled twice; the helpers are generic,
+  converting at a call (`Slot::call_with`, `put`, `results`), the generic op, an exception. Found while
+  building: not only `v128` is wide: a host reference (`HOST_TAG` 1<<64) and an externref wrapper (`EXTERN_TAG`
+  1<<65) sit above 64 bits. So the rule (`narrow_fits`) is a WHITELIST: params, locals, results all i32 / i64 /
+  f32 / f64, and every instruction is control without a typed select or exceptions, locals, `drop`, untyped
+  `select`, loads / stores / constants / numeric ops (opcodes 0x28-0xc4, 0x129-0x134), the four bulk memory ops,
+  and calls, `call_indirect`, the two tail calls, block types and globals only when their types are numbers.
+  Anything else stays wide. A narrow frame is charged 8 bytes a slot (contract v50 charges what a frame holds).
+  vs `fe68918` (CPU time, min of 9-15 runs, A/B/A/B): `fib(32)` −15%, `ldst` −9%, `work` −8%, `sum` −4%,
+  rust `fib` level; the spike's `sum` −16% was its small loop. CLI +21 KB (1,343,488 B, +1.6%). Tests:
+  `narrow_slots.rs` (64-bit values across every boundary; an externref above 64 bits across narrow calls),
+  unit tests (every op the ranges admit has a numbers-only signature in the definitions, 173; which bodies of a
+  module run narrow); `operand_stack_growth.rs` grown to 600 values (300 fit in 4 KiB at 8 bytes). Gate green
+  to the publish dry run (dirty tree), spec 64,603 / 0 / 0, `exec-diff` against `fe68918`: 600 modules, 2,842
+  calls, 0 differences (core and `--all-features`), web-check, headers, privacy clean.
+- **D, a JIT: skipped by the owner (2026-12-18)**, to come back to only if nothing better is found. The routes
+  weighed: a JIT dependency such as Cranelift (native speed; its unsafe code still runs, a large dependency against
+  the size goal, no wasm32 or wasmrt-web); AOT to C or Rust run as a separate process (native speed, no unsafe code,
+  but a toolchain at run time, not a JIT, no use in a browser); closure compilation in safe Rust (fits every rule;
+  its gain unmeasured: a possible spike after B, the owner's call).

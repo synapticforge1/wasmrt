@@ -43,7 +43,7 @@ Owner, 12-17: "proceed with items 1 through 5 before we do the next release", W2
 gaps 12-18), 5, 2 (W16 item 6, all phases), W17 P0 (the register machine), W19's levers but step 3. Left:
 1. W19 step 3: D1-D4 decided 12-18; phase 1 (virtual directory) in `c6bb05f` (design-w19-wasi-backend.md §7); phases 2-4, steps 2, 4, 5 later
 2. W20 (owner, 12-18: "proceed with W20"): run, five changes built, all checks green, `8c942d5` (design-w20-speed.md);
-   then A / B / C measured (§6): C kept (`fe68918`), A dropped, B proved; B being built (owner, 12-18); not pushed
+   then A / B / C measured (§6): C kept (`fe68918`), A dropped, B built (`eb5bf4a`, 8-byte slots, `fib` −15%); D skipped (owner, 12-18); not pushed
 3. Then: a full review, release 5.2.0 (level the owner's), C71's answer. W17 P1-P6 wait on binaryang's tag (C67).
    Waiting on others: C66 and C65 (rsxtk closes), C64 (wazmrt mirrors v48-v54), H47 (wazmrt's part), C72
 4. W21, not scheduled: guest stdout buffered when not a terminal, strictly first in first out (owner, 12-18)

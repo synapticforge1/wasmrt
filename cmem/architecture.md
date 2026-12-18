@@ -207,7 +207,9 @@ run on a scratch operand stack (`Frame`). A frame's slots are reserved whole at 
 🆕 *(12-18, W20: after lowering, `rotate_loops` turns a loop's `br` back into its exit test, inverted (the
 iteration still spent on both outcomes, `exit_tick`), and `fuse` makes `add` + load and load + store one op when
 nothing jumps to the second, which stays for a trap's offset. A `Return` hands the frame's vector back as the
-results. Calls still recurse natively: a frame stack measured slower (design-w20-speed.md §6).)*
+results. Calls still recurse natively: a frame stack measured slower (design-w20-speed.md §6). A body whose values
+are all numbers (`regs::narrow_fits`, a whitelist) runs on 8-byte slots: `run_s::<u64>`, the same loop as
+`run_s::<Value>`; references (`HOST_TAG` / `EXTERN_TAG` sit above bit 63) and `v128` keep 16.)*
 **Not a JIT/AOT** — a native codegen backend violates smallest-binary *and* can't run on the
 `wasm32`-freestanding self-embed target. 🆕 *(2026-10-23, owner: the long-run target is wasmtime, so
 the perf ladder is now the plan. A JIT stays out unless the owner decides otherwise once the A.5 and B
