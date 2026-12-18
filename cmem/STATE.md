@@ -1,17 +1,14 @@
 # STATE: wasmrt
 
-Updated: 2026-12-18: toward 5.2.0 (a MINOR). Pushed (owner, 12-18: "commit and push") through W20: `8c942d5`, `fe68918`,
-`eb5bf4a` and their memory, ending with the commit that wrote this line. Before, `5ce688a`: `c6bb05f` W19 step 3 phase 1
-(owner: "D1: in the runner, D2: yes, D3: Additive, D4: Build Phase 1 before W20"); before, `b23055b` (owner, 12-18: "fix the W18 gaps then fix the remaining items from W16, W17, and W19 before W20"):
-W18's two gaps, W16 phases 2-3 (the stack loop removed), W17 P0 met, W19's levers; all checked (open-work.md); `5041d28` the surface (2 new).
+Updated: 2026-12-18: toward 5.2.0 (a MINOR). Pushed through W20 (owner, 12-18: "commit and push"; read back at
+`10a8ab4`): `8c942d5`, `fe68918`, `eb5bf4a` and their memory. Before: W19 step 3 phase 1, W18, W16, W17 P0 (Version).
 
 ## Version
 - Released: 5.1.2 on 2026-12-17 (UTC); tag `v5.1.2` on `5096869`, crates.io ×3, run `50180948052`; read back as a
   user (`wasmrt 5.1.2 (abi 1)`); released surface `392f1b9`
 - Previous: 5.1.1 on 2026-12-17 (tag on `ef636ea`). Working branch: `main`; pushed through W20 (below)
   (12-17: `a82560f` C71, W18, the spike; `d359d13` the surface; 12-18: `0a21858`, `b23055b`, `5041d28`; memory after each);
-  then `c6bb05f` W19 step 3 phase 1, `a26525e` its surface (49 new), memory `7b71f36`, `a1c2a81`, `5ce688a`;
-  then W20 (12-18): `8c942d5`, `0c1902d`, `fe68918`, `1c7e9e8`, `eb5bf4a`, `48dd1da`, and this memory commit
+  then `c6bb05f` W19 step 3 phase 1, `a26525e` its surface, memory to `5ce688a`; W20 (12-18) `8c942d5` to `10a8ab4`
 
 ## Now
 - Toolchains (owner, 2026-11-24): gnu on both OSes, the same versions — stable 1.100.0 (the MSRV, `rust-version`)
